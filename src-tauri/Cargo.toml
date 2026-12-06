@@ -1,9 +1,13 @@
 [package]
 name = "steam-launcher"
 version = "0.1.0"
-description = "Personal Steam Game Launcher"
-authors = ["User"]
+description = "Kuro — Minimalist PC Game Launcher, Optimizer & GPU Replay Studio"
+authors = ["blasteur1916"]
 edition = "2021"
+
+[[bin]]
+name = "Kuro"
+path = "src/main.rs"
 
 [lib]
 name = "steam_launcher_lib"

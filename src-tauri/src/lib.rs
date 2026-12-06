@@ -25,7 +25,7 @@ use commands::{
     reset_custom_heroes, restore_boost, run_manual_boost, save_replay_clip, save_settings,
     send_capture_to_discord_webhook, set_custom_hero, set_game_boost_config, share_clip_link,
     start_replay_buffer, stop_game, stop_replay_buffer, take_screenshot,
-    test_overlay_notification, toggle_favorite, toggle_pin_capture, trim_clip,
+    test_overlay_notification, toggle_favorite, toggle_pin_capture, trim_clip, uninstall_app,
     update_boost_settings, update_capture_settings, update_discord_settings, update_preferences,
     update_profile_customization,
 };
@@ -96,6 +96,7 @@ pub fn run() {
             set_custom_hero,
             open_game_folder,
             open_app_data_folder,
+            uninstall_app,
             reset_custom_heroes,
             install_cs2_gsi,
             install_dota2_gsi,

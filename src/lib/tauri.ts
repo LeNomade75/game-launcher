@@ -119,6 +119,7 @@ export const api = {
   listCaptures: () => invoke<CaptureItem[]>("list_captures"),
   deleteCapture: (path: string) => invoke<void>("delete_capture", { path }),
   openCapturesFolder: () => invoke<void>("open_captures_folder"),
+  uninstallApp: () => invoke<void>("uninstall_app"),
 };
 
 export function resolveImageSrc(url: string | null | undefined): string {

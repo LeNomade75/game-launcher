@@ -880,6 +880,59 @@ pub fn open_app_data_folder(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn uninstall_app(app: AppHandle) -> Result<(), String> {
+    capture::stop_replay_buffer_process();
+    discord_rpc::disconnect_discord_rpc();
+    let _ = optimizer::restore_after_game();
+
+    if let Ok(dir) = app.path().app_data_dir() {
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Check Windows Uninstall registry for an MSI/NSIS uninstaller first
+    let uninstall_roots = [
+        (winreg::enums::HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg::enums::HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ];
+    for (hive, subkey) in uninstall_roots {
+        if let Ok(root) = winreg::RegKey::predef(hive).open_subkey(subkey) {
+            for key_name in root.enum_keys().flatten() {
+                if let Ok(entry) = root.open_subkey(&key_name) {
+                    let display_name: String = entry.get_value("DisplayName").unwrap_or_default();
+                    if display_name.eq_ignore_ascii_case("Kuro")
+                        || display_name.eq_ignore_ascii_case("steam-launcher")
+                    {
+                        let uninstall_cmd: String =
+                            entry.get_value("UninstallString").unwrap_or_default();
+                        if !uninstall_cmd.trim().is_empty() {
+                            let _ = Command::new("cmd")
+                                .args(["/C", &uninstall_cmd])
+                                .creation_flags(CREATE_NO_WINDOW)
+                                .spawn();
+                            app.exit(0);
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Portable/standalone executable: schedule self-delete after process exits
+    if let Ok(exe_path) = std::env::current_exe() {
+        let exe_str = exe_path.to_string_lossy().replace('"', "");
+        let script = format!("timeout /t 2 /nobreak >nul & del /f /q \"{exe_str}\"");
+        let _ = Command::new("cmd")
+            .args(["/C", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_settings(app: AppHandle) -> AppSettings {
     load_settings(&app)
 }

@@ -60,7 +60,7 @@
 ```bash
 npm install
 npm run tauri dev      # Development
-npm run tauri build    # Production build (src-tauri/target/release/steam-launcher.exe)
+npm run tauri build    # Production build (src-tauri/target/release/Kuro.exe)
 ```
 
 ### Website

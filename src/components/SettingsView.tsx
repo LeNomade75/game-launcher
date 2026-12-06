@@ -290,6 +290,7 @@ export function SettingsView({
   const [applyingBaseline, setApplyingBaseline] = useState(false);
   const [cleaningCache, setCleaningCache] = useState(false);
   const [cleanResult, setCleanResult] = useState<CacheCleanResult | null>(null);
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
 
   useEffect(() => {
     setWebhookUrl(settings.discord_webhook_url ?? "");
@@ -3294,6 +3295,69 @@ export function SettingsView({
                         )}
                       </span>
                     </button>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Désinstaller Kuro",
+                          "Uninstall Kuro",
+                          "Desinstalar Kuro",
+                          "Kuro deinstallieren"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Supprime les données locales et désinstalle l'application",
+                          "Removes local data and uninstalls the application",
+                          "Elimina los datos locales y desinstala la aplicación",
+                          "Löscht lokale Daten und deinstalliert die Anwendung"
+                        )}
+                      </div>
+                    </div>
+                    {confirmUninstall ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmUninstall(false)}
+                          className="px-3.5 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-xs font-medium text-white/80 transition"
+                        >
+                          {pick("Annuler", "Cancel", "Cancelar", "Abbrechen")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void api.uninstallApp()}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-rose-500 hover:bg-rose-400 text-xs font-semibold text-white transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>
+                            {pick(
+                              "Confirmer la désinstallation",
+                              "Confirm uninstall",
+                              "Confirmar desinstalación",
+                              "Deinstallation bestätigen"
+                            )}
+                          </span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmUninstall(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-xs font-semibold text-rose-300 border border-rose-500/25 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>
+                          {pick(
+                            "Désinstaller",
+                            "Uninstall",
+                            "Desinstalar",
+                            "Deinstallieren"
+                          )}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
