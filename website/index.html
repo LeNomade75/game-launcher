@@ -3,18 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Kuro — The All-in-One Native PC Game Launcher</title>
+    <!--seo-start-->
+    <title>Kuro — All-in-One Native PC Game Launcher (Tauri v2 &amp; Rust)</title>
     <meta
       name="description"
-      content="An all-in-one, ultra-fast, minimalist PC game launcher in obsidian & frosted glass: unified multi-launcher library, Kuro Boost, GPU Instant Replay, stats & monthly Wrapped, and native Discord Rich Presence."
+      content="Unify Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG &amp; Xbox in one ~45 MB launcher with Kuro Boost, GPU Instant Replay, Wrapped stats &amp; Discord RPC."
     />
-    <meta property="og:title" content="Kuro — Native Tauri v2 & Rust PC Game Launcher" />
+    <link rel="canonical" href="https://blasteur1916.github.io/kuro-launcher/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Kuro" />
+    <meta property="og:title" content="Kuro — All-in-One Native PC Game Launcher (Tauri v2 &amp; Rust)" />
     <meta
       property="og:description"
-      content="Bring all your PC games together, boost FPS on launch, capture your best moments automatically, and explore your monthly Wrapped."
+      content="Unify Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG &amp; Xbox in one ~45 MB launcher with Kuro Boost, GPU Instant Replay, Wrapped stats &amp; Discord RPC."
     />
-    <meta property="og:image" content="/kuro-cover.png" />
-    <link rel="icon" type="image/png" href="/kuro-logo.png" />
+    <meta property="og:url" content="https://blasteur1916.github.io/kuro-launcher/" />
+    <meta property="og:image" content="https://blasteur1916.github.io/kuro-launcher/kuro-cover.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Kuro — All-in-One Native PC Game Launcher (Tauri v2 &amp; Rust)" />
+    <meta
+      name="twitter:description"
+      content="Unify Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG &amp; Xbox in one ~45 MB launcher with Kuro Boost, GPU Instant Replay, Wrapped stats &amp; Discord RPC."
+    />
+    <meta name="twitter:image" content="https://blasteur1916.github.io/kuro-launcher/kuro-cover.png" />
+    <!--seo-end-->
+    <link rel="icon" type="image/png" href="%BASE_URL%kuro-logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -23,7 +36,7 @@
     />
   </head>
   <body class="bg-[#1f1f1f] text-[#f5f5f5] antialiased selection:bg-[#54ddb4] selection:text-[#07110d]">
-    <div id="root"></div>
+    <div id="root"><!--app-html--></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

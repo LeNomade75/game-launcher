@@ -214,7 +214,7 @@ export function HeroSection({
               href="#library"
               className="kuro-press inline-flex items-center justify-center min-h-[58px] px-6 rounded-full text-[15px] font-semibold bg-[#383838] hover:bg-[#484848] text-[#f5f5f5]"
             >
-              Learn more
+              Explore features
             </a>
           </motion.div>
         </div>
@@ -242,7 +242,10 @@ export function HeroSection({
             <img
               src={`${import.meta.env.BASE_URL}screenshots/kuro-hero.png`}
               alt="Kuro Desktop home screen screenshot"
-              className="w-full h-auto block rounded-[16px] sm:rounded-[18px] shadow-[0_24px_70px_rgba(0,0,0,0.45)] transition-transform duration-300 group-hover:scale-[1.008]"
+              width={1360}
+              height={820}
+              {...({ fetchpriority: "high" } as Record<string, string>)}
+              className="w-full h-auto aspect-[1360/820] block rounded-[16px] sm:rounded-[18px] shadow-[0_24px_70px_rgba(0,0,0,0.45)] transition-transform duration-300 group-hover:scale-[1.008]"
             />
             <span className="pointer-events-none absolute right-6 bottom-6 sm:right-10 sm:bottom-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md text-[11px] font-medium text-white opacity-0 group-hover:opacity-100 transition-opacity">
               <Maximize2 className="w-3.5 h-3.5" />

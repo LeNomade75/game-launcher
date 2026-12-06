@@ -7,6 +7,7 @@ import {
   type BlogCategory,
 } from "../data/kuroBlog";
 import type { PaletteConfig } from "../data/kuroData";
+import { getArticleHref } from "../data/seo";
 import { ArticleCover } from "./ArticleCover";
 
 interface BlogPageProps {
@@ -100,10 +101,14 @@ export function BlogPage({ palette, onSelectArticle }: BlogPageProps) {
       {visibleArticles.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 items-stretch">
           {visibleArticles.map((article) => (
-            <button
+            <a
               key={article.id}
-              type="button"
-              onClick={() => onSelectArticle(article.id)}
+              href={getArticleHref(article.id)}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onSelectArticle(article.id);
+              }}
               className="group flex flex-col min-w-0 p-[0.55rem] rounded-[1.6rem] bg-[#2a2a2a] hover:bg-[#323232] transition-colors text-left"
             >
               <div className="w-full h-[160px] rounded-[1.15rem] overflow-hidden">
@@ -124,7 +129,7 @@ export function BlogPage({ palette, onSelectArticle }: BlogPageProps) {
                   {article.date}
                 </time>
               </div>
-            </button>
+            </a>
           ))}
         </div>
       ) : (

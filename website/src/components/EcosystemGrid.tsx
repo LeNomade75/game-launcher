@@ -1,6 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import { ECOSYSTEM_CARDS, type PaletteConfig } from "../data/kuroData";
 import type { ArticleId } from "../data/kuroBlog";
+import { getArticleHref, getBlogHref } from "../data/seo";
 import { ArticleCover } from "./ArticleCover";
 
 interface EcosystemGridProps {
@@ -17,12 +18,18 @@ export function EcosystemGrid({
   return (
     <section id="ecosystem" className="py-16 sm:py-24">
       <div className="u-shell">
+        <h2 className="sr-only">Supported PC Launchers &amp; Architecture</h2>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {ECOSYSTEM_CARDS.map((card) => (
-            <button
+            <a
               key={card.id}
-              type="button"
-              onClick={() => onOpenArticle(card.id)}
+              href={getArticleHref(card.id)}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onOpenArticle(card.id);
+              }}
               className="group text-left rounded-[26px] bg-[#2a2a2a] hover:bg-[#333333] transition-colors p-3.5 sm:px-[18px] sm:py-[14px] min-h-[186px] grid grid-cols-1 sm:grid-cols-[200px_minmax(0,1fr)] items-center gap-4 sm:gap-[22px]"
             >
               <div className="w-full sm:w-[200px] h-[136px] sm:h-[164px] rounded-[20px] overflow-hidden">
@@ -43,20 +50,24 @@ export function EcosystemGrid({
                   {card.title}
                 </h3>
               </div>
-            </button>
+            </a>
           ))}
         </div>
 
         <div className="mt-6 flex justify-end">
-          <button
-            type="button"
-            onClick={onOpenBlog}
+          <a
+            href={getBlogHref()}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenBlog();
+            }}
             className="inline-flex items-center gap-2 text-[14px] font-semibold hover:opacity-70 transition-opacity"
             style={{ color: palette.accentHex }}
           >
             <span>View all articles</span>
             <ArrowRight className="w-4 h-4" />
-          </button>
+          </a>
         </div>
       </div>
     </section>

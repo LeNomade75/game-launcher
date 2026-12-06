@@ -29,6 +29,8 @@ export function ArticleCover({
           <img
             src={article.screenshotSrc}
             alt={article.title}
+            width={1360}
+            height={820}
             className="w-full h-auto block rounded-[14px] shadow-[0_18px_48px_rgba(0,0,0,0.45)]"
           />
         </div>
@@ -40,6 +42,8 @@ export function ArticleCover({
         <img
           src={article.screenshotSrc}
           alt={article.title}
+          width={1360}
+          height={820}
           className="w-full h-full object-cover object-top block"
         />
       </div>

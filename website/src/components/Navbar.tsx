@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Menu, Star, X } from "lucide-react";
 import { DiscordIcon, GitHubIcon } from "./BrandIcons";
 import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
+import { getBlogHref, getHomeHref } from "../data/seo";
 
 interface NavbarProps {
   palette: PaletteConfig;
@@ -35,26 +36,33 @@ export function Navbar({
           className="pointer-events-auto w-full max-w-[1080px] min-h-[60px] rounded-full bg-[#2a2a2a]/90 backdrop-blur-xl px-4 py-2 pl-[18px] pr-[10px] flex items-center justify-between gap-6 shadow-[0_14px_40px_rgba(0,0,0,0.28)]"
         >
           {/* Left: Kuro emblem + wordmark */}
-          <button
-            type="button"
-            onClick={() => onNavigateHome("#top")}
+          <a
+            href={getHomeHref()}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onNavigateHome("#top");
+            }}
             className="inline-flex items-center gap-2.5 flex-none text-[21px] font-semibold tracking-[-0.035em] text-[#f5f5f5] hover:opacity-80 transition-opacity"
           >
             <img
               src={`${import.meta.env.BASE_URL}kuro-logo.png`}
               alt="Kuro logo"
+              width={36}
+              height={36}
               className="w-9 h-9 rounded-full object-cover"
             />
             <span>kuro</span>
-          </button>
+          </a>
 
           {/* Center-right links */}
           <div className="hidden lg:flex items-center gap-[28px] ml-auto">
             {NAV_LINKS.map((link) => (
               <a
                 key={link.href}
-                href={link.href}
+                href={getHomeHref(link.href)}
                 onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                   e.preventDefault();
                   onNavigateHome(link.href);
                 }}
@@ -63,14 +71,18 @@ export function Navbar({
                 {link.label}
               </a>
             ))}
-            <button
-              type="button"
-              onClick={onOpenBlog}
+            <a
+              href={getBlogHref()}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onOpenBlog();
+              }}
               className="text-[14px] font-medium tracking-[-0.012em] hover:opacity-75 transition-opacity whitespace-nowrap"
               style={{ color: isBlogActive ? palette.accentHex : "#f5f5f5" }}
             >
               Blog
-            </button>
+            </a>
           </div>
 
           {/* Right actions */}
@@ -146,8 +158,9 @@ export function Navbar({
                 {NAV_LINKS.map((link) => (
                   <a
                     key={link.href}
-                    href={link.href}
+                    href={getHomeHref(link.href)}
                     onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                       e.preventDefault();
                       setMobileOpen(false);
                       onNavigateHome(link.href);
@@ -157,16 +170,18 @@ export function Navbar({
                     {link.label}
                   </a>
                 ))}
-                <button
-                  type="button"
-                  onClick={() => {
+                <a
+                  href={getBlogHref()}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
                     setMobileOpen(false);
                     onOpenBlog();
                   }}
                   className="flex items-center min-h-[46px] px-4 rounded-[14px] text-left text-[15px] font-medium text-[#f5f5f5] hover:bg-[#383838] transition-colors"
                 >
                   Blog
-                </button>
+                </a>
                 <div className="flex items-center gap-2 pt-2 mt-1 border-t border-white/[0.08]">
                   <a
                     href={KURO_LINKS.discord}

@@ -1,5 +1,6 @@
 import { KURO_LINKS, PALETTES, type PaletteConfig, type PaletteId } from "../data/kuroData";
 import type { ArticleId } from "../data/kuroBlog";
+import { getArticleHref, getBlogHref, getHomeHref } from "../data/seo";
 import { DiscordIcon, GitHubIcon, WindowsIcon } from "./BrandIcons";
 
 interface PillarsAndCtaProps {
@@ -8,6 +9,7 @@ interface PillarsAndCtaProps {
   onOpenDownload: () => void;
   onOpenBlog: () => void;
   onOpenArticle: (id: ArticleId) => void;
+  onNavigateHome: (anchor?: string) => void;
 }
 
 const PILLARS = [
@@ -31,6 +33,7 @@ export function PillarsAndCta({
   onOpenDownload,
   onOpenBlog,
   onOpenArticle,
+  onNavigateHome,
 }: PillarsAndCtaProps) {
   return (
     <>
@@ -51,10 +54,10 @@ export function PillarsAndCta({
               Your complete local gaming workspace.
             </h2>
             <p className="mt-7 max-w-[600px] text-[17px] sm:text-[18px] leading-[1.62] text-[#d4d4d4]">
-              Built natively for Windows with Tauri v2 (Rust), React, and Framer
-              Motion: custom frameless window, animated loading splash, inertial
-              smooth scrolling, and 4 obsidian palettes with frosted-glass HD
-              artwork slideshows.
+              Built natively for Windows &amp; macOS with Tauri v2 (Rust), React,
+              and Framer Motion: custom frameless window, animated loading splash,
+              inertial smooth scrolling, and 4 obsidian palettes with frosted-glass
+              HD artwork slideshows.
             </p>
           </div>
 
@@ -91,7 +94,7 @@ export function PillarsAndCta({
                 className="inline-flex items-center rounded-full bg-[#262626] px-3 py-1.5 text-[12px] font-semibold mb-7"
                 style={{ color: palette.accentHex }}
               >
-                100% Local · Windows 10 &amp; 11
+                100% Local · Windows &amp; macOS
               </span>
               <h2
                 className="max-w-[900px] font-semibold text-[40px] sm:text-[58px] lg:text-[72px] leading-[0.98] tracking-[-0.06em] text-[#f5f5f5]"
@@ -119,7 +122,7 @@ export function PillarsAndCta({
                 href="#library"
                 className="kuro-press inline-flex items-center justify-center min-h-[52px] px-6 rounded-full text-[14px] font-semibold bg-[#424242] hover:bg-[#505050] text-[#f5f5f5]"
               >
-                Learn more
+                Explore features
               </a>
             </div>
           </div>
@@ -133,12 +136,19 @@ export function PillarsAndCta({
             {/* Intro + Palette switcher */}
             <div className="sm:col-span-2 lg:col-span-1 space-y-5">
               <a
-                href="#top"
+                href={getHomeHref()}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onNavigateHome("#top");
+                }}
                 className="inline-flex items-center gap-2.5 text-[20px] font-semibold tracking-[-0.035em] text-[#f5f5f5] hover:opacity-75 transition-opacity"
               >
                 <img
                   src={`${import.meta.env.BASE_URL}kuro-logo.png`}
                   alt="Kuro logo"
+                  width={36}
+                  height={36}
                   className="w-9 h-9 rounded-full object-cover"
                 />
                 <span>kuro</span>
@@ -183,20 +193,20 @@ export function PillarsAndCta({
 
             {/* Column 2: Product */}
             <div>
-              <h3 className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f5] mb-6">
+              <p className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f5] mb-6">
                 Product
-              </h3>
-              <nav className="grid grid-cols-1 gap-3.5 text-[15px] text-[#d4d4d4]">
-                <a href="#top" className="w-fit hover:opacity-55 transition-opacity">
+              </p>
+              <nav aria-label="Product links" className="grid grid-cols-1 gap-3.5 text-[15px] text-[#d4d4d4]">
+                <a href={getHomeHref()} className="w-fit hover:opacity-55 transition-opacity">
                   Kuro Desktop
                 </a>
                 <a
-                  href="#library"
+                  href={getHomeHref("#library")}
                   className="w-fit hover:opacity-55 transition-opacity"
                 >
                   Unified Library
                 </a>
-                <a href="#boost" className="w-fit hover:opacity-55 transition-opacity">
+                <a href={getHomeHref("#boost")} className="w-fit hover:opacity-55 transition-opacity">
                   Kuro Boost
                 </a>
                 <button
@@ -211,47 +221,63 @@ export function PillarsAndCta({
 
             {/* Column 3: Blog */}
             <div>
-              <h3 className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f5] mb-6">
+              <p className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f5] mb-6">
                 Blog
-              </h3>
-              <nav className="grid grid-cols-1 gap-3.5 text-[15px] text-[#d4d4d4]">
-                <button
-                  type="button"
-                  onClick={onOpenBlog}
+              </p>
+              <nav aria-label="Blog links" className="grid grid-cols-1 gap-3.5 text-[15px] text-[#d4d4d4]">
+                <a
+                  href={getBlogHref()}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onOpenBlog();
+                  }}
                   className="w-fit text-left hover:opacity-55 transition-opacity"
                 >
                   All articles
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenArticle("replay")}
+                </a>
+                <a
+                  href={getArticleHref("replay")}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onOpenArticle("replay");
+                  }}
                   className="w-fit text-left hover:opacity-55 transition-opacity"
                 >
                   GPU Instant Replay
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenArticle("wrapped")}
+                </a>
+                <a
+                  href={getArticleHref("wrapped")}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onOpenArticle("wrapped");
+                  }}
                   className="w-fit text-left hover:opacity-55 transition-opacity"
                 >
                   Monthly Wrapped
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenArticle("boost")}
+                </a>
+                <a
+                  href={getArticleHref("boost")}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onOpenArticle("boost");
+                  }}
                   className="w-fit text-left hover:opacity-55 transition-opacity"
                 >
                   Kuro Boost
-                </button>
+                </a>
               </nav>
             </div>
 
-            {/* Column 4: Community & Source */}
+            {/* Column 4: Community */}
             <div>
-              <h3 className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f5] mb-6">
+              <p className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f5] mb-6">
                 Community
-              </h3>
-              <nav className="grid grid-cols-1 gap-3.5 text-[15px] text-[#d4d4d4]">
+              </p>
+              <nav aria-label="Community links" className="grid grid-cols-1 gap-3.5 text-[15px] text-[#d4d4d4]">
                 <a
                   href={KURO_LINKS.discord}
                   target="_blank"
@@ -276,15 +302,19 @@ export function PillarsAndCta({
                   rel="noopener noreferrer"
                   className="w-fit hover:opacity-55 transition-opacity"
                 >
-                  Release v0.1.0
+                  Latest Release
                 </a>
-                <button
-                  type="button"
-                  onClick={() => onOpenArticle("tauri-rust")}
+                <a
+                  href={getArticleHref("tauri-rust")}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onOpenArticle("tauri-rust");
+                  }}
                   className="w-fit text-left hover:opacity-55 transition-opacity"
                 >
                   Tauri v2 &amp; Rust
-                </button>
+                </a>
               </nav>
             </div>
           </div>

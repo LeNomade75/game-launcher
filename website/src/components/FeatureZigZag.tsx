@@ -1,6 +1,7 @@
 import { Maximize2 } from "lucide-react";
 import type { PaletteConfig } from "../data/kuroData";
 import type { ArticleId } from "../data/kuroBlog";
+import { getArticleHref } from "../data/seo";
 import type { LightboxImage } from "./ImageLightbox";
 
 interface FeatureZigZagProps {
@@ -137,13 +138,17 @@ export function FeatureZigZag({
                 ))}
 
                 <div className="mt-7">
-                  <button
-                    type="button"
-                    onClick={() => onOpenArticle(feat.articleId)}
+                  <a
+                    href={getArticleHref(feat.articleId)}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                      e.preventDefault();
+                      onOpenArticle(feat.articleId);
+                    }}
                     className="kuro-press inline-flex items-center justify-center min-h-[50px] px-6 rounded-full bg-[#383838] hover:bg-[#484848] text-[14px] font-semibold text-[#f5f5f5]"
                   >
                     {feat.ctaLabel}
-                  </button>
+                  </a>
                 </div>
               </div>
 
@@ -165,8 +170,11 @@ export function FeatureZigZag({
                 <img
                   src={feat.screenshot}
                   alt={feat.alt}
+                  width={1360}
+                  height={820}
                   loading="lazy"
-                  className="w-full h-auto block rounded-[16px] shadow-[0_18px_48px_rgba(0,0,0,0.42)] transition-transform duration-300 group-hover:scale-[1.012]"
+                  decoding="async"
+                  className="w-full h-auto aspect-[1360/820] block rounded-[16px] shadow-[0_18px_48px_rgba(0,0,0,0.42)] transition-transform duration-300 group-hover:scale-[1.012]"
                 />
                 <span className="pointer-events-none absolute right-6 bottom-6 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md text-[11px] font-medium text-white opacity-0 group-hover:opacity-100 transition-opacity">
                   <Maximize2 className="w-3.5 h-3.5" />
