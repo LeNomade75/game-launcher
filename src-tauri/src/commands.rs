@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
@@ -35,8 +34,6 @@ use crate::steam_local::{
 };
 use crate::storage::{load_settings, save_settings_to_disk};
 use crate::watcher;
-
-const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 fn now_unix() -> u64 {
     SystemTime::now()
@@ -310,10 +307,7 @@ pub fn launch_game(
         } else {
             format!("steam://rungameid/{id}")
         };
-        Command::new("cmd")
-            .args(["/C", "start", "", &uri])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+        crate::platform::open_uri(&uri)
             .map_err(|e| format!("Impossible de lancer Steam ({uri}): {e}"))?;
         settings.game_last_played.insert(id, now_unix());
         let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
@@ -354,10 +348,7 @@ pub fn launch_game(
                 .and_then(|g| g.appid)
                 .unwrap_or_else(|| id.strip_prefix("epic_").unwrap_or(&id).to_string());
             let uri = epic_launch_uri(&launch_id);
-            Command::new("cmd")
-                .args(["/C", "start", "", &uri])
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
+            crate::platform::open_uri(&uri)
                 .map_err(|e| format!("Impossible de lancer Epic Games ({uri}): {e}"))?;
         }
         settings.game_last_played.insert(id, now_unix());
@@ -783,11 +774,17 @@ pub fn stop_game(
 
     let mut killed_any = false;
     for pid in target_pids {
-        let status = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-        if matches!(status, Ok(s) if s.success()) {
+        #[cfg(target_os = "windows")]
+        let killed_via_taskkill = {
+            let mut cmd = Command::new("taskkill");
+            cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+            crate::platform::no_window(&mut cmd);
+            matches!(cmd.status(), Ok(s) if s.success())
+        };
+        #[cfg(not(target_os = "windows"))]
+        let killed_via_taskkill = false;
+
+        if killed_via_taskkill {
             killed_any = true;
         } else if let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) {
             if p.kill() {
@@ -871,12 +868,7 @@ pub fn open_app_data_folder(app: AppHandle) -> Result<(), String> {
         .app_data_dir()
         .map_err(|e| format!("Dossier introuvable: {e}"))?;
     let _ = fs::create_dir_all(&dir);
-    Command::new("explorer.exe")
-        .arg(dir)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| format!("Impossible d'ouvrir le dossier: {e}"))?;
-    Ok(())
+    crate::platform::open_folder(&dir)
 }
 
 #[tauri::command]
@@ -889,43 +881,51 @@ pub fn uninstall_app(app: AppHandle) -> Result<(), String> {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Check Windows Uninstall registry for an MSI/NSIS uninstaller first
-    let uninstall_roots = [
-        (winreg::enums::HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
-        (winreg::enums::HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
-    ];
-    for (hive, subkey) in uninstall_roots {
-        if let Ok(root) = winreg::RegKey::predef(hive).open_subkey(subkey) {
-            for key_name in root.enum_keys().flatten() {
-                if let Ok(entry) = root.open_subkey(&key_name) {
-                    let display_name: String = entry.get_value("DisplayName").unwrap_or_default();
-                    if display_name.eq_ignore_ascii_case("Kuro")
-                        || display_name.eq_ignore_ascii_case("steam-launcher")
-                    {
-                        let uninstall_cmd: String =
-                            entry.get_value("UninstallString").unwrap_or_default();
-                        if !uninstall_cmd.trim().is_empty() {
-                            let _ = Command::new("cmd")
-                                .args(["/C", &uninstall_cmd])
-                                .creation_flags(CREATE_NO_WINDOW)
-                                .spawn();
-                            app.exit(0);
-                            return Ok(());
+    #[cfg(target_os = "windows")]
+    {
+        let uninstall_roots = [
+            (winreg::enums::HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg::enums::HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ];
+        for (hive, subkey) in uninstall_roots {
+            if let Ok(root) = winreg::RegKey::predef(hive).open_subkey(subkey) {
+                for key_name in root.enum_keys().flatten() {
+                    if let Ok(entry) = root.open_subkey(&key_name) {
+                        let display_name: String = entry.get_value("DisplayName").unwrap_or_default();
+                        if display_name.eq_ignore_ascii_case("Kuro")
+                            || display_name.eq_ignore_ascii_case("steam-launcher")
+                        {
+                            let uninstall_cmd: String =
+                                entry.get_value("UninstallString").unwrap_or_default();
+                            if !uninstall_cmd.trim().is_empty() {
+                                let mut cmd = Command::new("cmd");
+                                cmd.args(["/C", &uninstall_cmd]);
+                                crate::platform::no_window(&mut cmd);
+                                let _ = cmd.spawn();
+                                app.exit(0);
+                                return Ok(());
+                            }
                         }
                     }
                 }
             }
         }
+
+        if let Ok(exe_path) = std::env::current_exe() {
+            let exe_str = exe_path.to_string_lossy().replace('"', "");
+            let script = format!("timeout /t 2 /nobreak >nul & del /f /q \"{exe_str}\"");
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", &script]);
+            crate::platform::no_window(&mut cmd);
+            let _ = cmd.spawn();
+        }
     }
 
-    // Portable/standalone executable: schedule self-delete after process exits
-    if let Ok(exe_path) = std::env::current_exe() {
-        let exe_str = exe_path.to_string_lossy().replace('"', "");
-        let script = format!("timeout /t 2 /nobreak >nul & del /f /q \"{exe_str}\"");
-        let _ = Command::new("cmd")
-            .args(["/C", &script])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(exe_path) = std::env::current_exe() {
+            let _ = fs::remove_file(exe_path);
+        }
     }
 
     app.exit(0);

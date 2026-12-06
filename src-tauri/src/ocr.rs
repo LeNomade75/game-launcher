@@ -1,21 +1,25 @@
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_os = "windows")]
 use windows::core::HSTRING;
+#[cfg(target_os = "windows")]
 use windows::Graphics::Imaging::BitmapDecoder;
+#[cfg(target_os = "windows")]
 use windows::Media::Ocr::OcrEngine;
+#[cfg(target_os = "windows")]
 use windows::Storage::{FileAccessMode, StorageFile};
 
-const CREATE_NO_WINDOW: u32 = 0x08000000;
 static FRAME_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(target_os = "windows")]
 fn strip_verbatim_prefix(p: &Path) -> String {
     let s = p.to_string_lossy().to_string();
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
+#[cfg(target_os = "windows")]
 pub fn ocr_image_file(path: &Path) -> Option<String> {
     let canon = fs::canonicalize(path).ok()?;
     let clean_path = strip_verbatim_prefix(&canon);
@@ -38,6 +42,11 @@ pub fn ocr_image_file(path: &Path) -> Option<String> {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
+pub fn ocr_image_file(_path: &Path) -> Option<String> {
+    None
+}
+
 pub fn extract_hud_frames_from_segment(
     ts_path: &Path,
     out_dir: &Path,
@@ -57,16 +66,16 @@ pub fn extract_hud_frames_from_segment(
     };
 
     let out_pattern = out_dir.join(format!("hud_{seq}_%d.png"));
-    let status = Command::new("ffmpeg")
-        .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
         .arg(ts_path)
         .args(["-vf", vf, "-frames:v", "3"])
         .arg(&out_pattern)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status();
+        .stderr(Stdio::null());
+    crate::platform::no_window(&mut cmd);
+    let status = cmd.status();
 
     if !matches!(status, Ok(s) if s.success()) {
         return Vec::new();

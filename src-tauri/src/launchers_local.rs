@@ -1,15 +1,14 @@
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(target_os = "windows")]
 use winreg::enums::HKEY_LOCAL_MACHINE;
+#[cfg(target_os = "windows")]
 use winreg::RegKey;
 
 use crate::models::{Game, GameDetails};
-
-const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 struct CuratedAsset {
     hero_url: &'static str,
@@ -504,6 +503,7 @@ pub fn battlenet_launch_code(uid: &str) -> String {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn find_battlenet_client_exe() -> Option<String> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     for base in [
@@ -533,6 +533,12 @@ fn find_battlenet_client_exe() -> Option<String> {
     None
 }
 
+#[cfg(not(target_os = "windows"))]
+fn find_battlenet_client_exe() -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "windows")]
 fn scan_battlenet_games() -> Vec<Game> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut out = Vec::new();
@@ -620,10 +626,16 @@ fn scan_battlenet_games() -> Vec<Game> {
     out
 }
 
+#[cfg(not(target_os = "windows"))]
+fn scan_battlenet_games() -> Vec<Game> {
+    Vec::new()
+}
+
 /* -------------------------------------------------------------------------
    3. Ubisoft Connect
    ------------------------------------------------------------------------- */
 
+#[cfg(target_os = "windows")]
 fn scan_ubisoft_games() -> Vec<Game> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut out = Vec::new();
@@ -684,10 +696,16 @@ fn scan_ubisoft_games() -> Vec<Game> {
     out
 }
 
+#[cfg(not(target_os = "windows"))]
+fn scan_ubisoft_games() -> Vec<Game> {
+    Vec::new()
+}
+
 /* -------------------------------------------------------------------------
    4. GOG Galaxy
    ------------------------------------------------------------------------- */
 
+#[cfg(target_os = "windows")]
 fn scan_gog_games() -> Vec<Game> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut out = Vec::new();
@@ -743,10 +761,16 @@ fn scan_gog_games() -> Vec<Game> {
     out
 }
 
+#[cfg(not(target_os = "windows"))]
+fn scan_gog_games() -> Vec<Game> {
+    Vec::new()
+}
+
 /* -------------------------------------------------------------------------
    5. EA App
    ------------------------------------------------------------------------- */
 
+#[cfg(target_os = "windows")]
 fn scan_ea_games() -> Vec<Game> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut out = Vec::new();
@@ -812,6 +836,11 @@ fn scan_ea_games() -> Vec<Game> {
     }
 
     out
+}
+
+#[cfg(not(target_os = "windows"))]
+fn scan_ea_games() -> Vec<Game> {
+    Vec::new()
 }
 
 /* -------------------------------------------------------------------------
@@ -1110,10 +1139,7 @@ pub fn launch_external_launcher_game(
     if source == "ubisoft" {
         let uid = id.strip_prefix("ubisoft_").unwrap_or(id);
         let uri = format!("uplay://launch/{uid}/0");
-        Command::new("cmd")
-            .args(["/C", "start", "", &uri])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+        crate::platform::open_uri(&uri)
             .map_err(|e| format!("Impossible de lancer Ubisoft ({uri}): {e}"))?;
         return Ok(());
     }

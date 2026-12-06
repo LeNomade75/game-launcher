@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "windows")]
 use winreg::enums::HKEY_CURRENT_USER;
+#[cfg(target_os = "windows")]
 use winreg::RegKey;
 
 use crate::models::{Game, PlaySession, PlaytimeAnalytics};
@@ -36,6 +38,7 @@ const EXCLUDED_NAME_PATTERNS: &[&str] = &[
     "sdk base",
 ];
 
+#[cfg(target_os = "windows")]
 pub fn detect_steam_path() -> Option<PathBuf> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let key = hkcu.open_subkey("Software\\Valve\\Steam").ok()?;
@@ -47,6 +50,21 @@ pub fn detect_steam_path() -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_steam_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    #[cfg(target_os = "macos")]
+    let candidates = [home.join("Library/Application Support/Steam")];
+    #[cfg(not(target_os = "macos"))]
+    let candidates = [
+        home.join(".local/share/Steam"),
+        home.join(".steam/steam"),
+        home.join(".steam/root"),
+        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+    ];
+    candidates.into_iter().find(|p| p.exists())
 }
 
 pub fn get_library_folders(steam_path: &Path) -> Vec<PathBuf> {
@@ -309,6 +327,7 @@ pub fn scan_steam_games() -> Vec<Game> {
     games
 }
 
+#[cfg(target_os = "windows")]
 pub fn detect_running_steam_appid() -> Option<String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let key = hkcu.open_subkey("Software\\Valve\\Steam").ok()?;
@@ -318,6 +337,11 @@ pub fn detect_running_steam_appid() -> Option<String> {
     } else {
         None
     }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_running_steam_appid() -> Option<String> {
+    None
 }
 
 const STEAM_ID64_BASE: u64 = 76561197960265728;

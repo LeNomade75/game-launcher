@@ -1,8 +1,16 @@
 use serde_json::json;
+#[cfg(target_os = "windows")]
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(target_os = "windows")]
+type IpcStream = File;
+#[cfg(unix)]
+type IpcStream = UnixStream;
 
 use crate::models::DiscordRpcStatus;
 
@@ -12,7 +20,7 @@ pub const DISCORD_INVITE_URL: &str = "https://discord.gg/mnvFkqQ7j";
 pub const KURO_WEBSITE_URL: &str = "https://blasteur1916.github.io/kuro-launcher/";
 
 struct DiscordRpcState {
-    pipe: Option<File>,
+    pipe: Option<IpcStream>,
     connected_client_id: String,
     last_game: Option<String>,
     session_start_unix: Option<u64>,
@@ -58,7 +66,7 @@ pub fn encode_ipc_frame(opcode: u32, payload: &str) -> Vec<u8> {
     frame
 }
 
-fn read_ipc_frame(file: &mut File) -> Option<(u32, String)> {
+fn read_ipc_frame(file: &mut IpcStream) -> Option<(u32, String)> {
     let mut header = [0u8; 8];
     file.read_exact(&mut header).ok()?;
     let opcode = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
@@ -71,7 +79,8 @@ fn read_ipc_frame(file: &mut File) -> Option<(u32, String)> {
     Some((opcode, String::from_utf8_lossy(&body).to_string()))
 }
 
-fn try_connect_pipe(client_id: &str) -> Result<File, String> {
+#[cfg(target_os = "windows")]
+fn try_connect_pipe(client_id: &str) -> Result<IpcStream, String> {
     for idx in 0..=9 {
         let pipe_path = format!(r"\\.\pipe\discord-ipc-{idx}");
         let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&pipe_path) else {
@@ -90,6 +99,43 @@ fn try_connect_pipe(client_id: &str) -> Result<File, String> {
         if let Some((op, _body)) = read_ipc_frame(&mut file) {
             if op == 1 {
                 return Ok(file);
+            }
+        }
+    }
+    Err("Discord non détecté en cours d'exécution".to_string())
+}
+
+#[cfg(unix)]
+fn try_connect_pipe(client_id: &str) -> Result<IpcStream, String> {
+    let base_dirs: Vec<String> = [
+        std::env::var("XDG_RUNTIME_DIR").ok(),
+        std::env::var("TMPDIR").ok(),
+        Some("/tmp".to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    for dir in base_dirs {
+        let clean_dir = dir.trim_end_matches('/');
+        for idx in 0..=9 {
+            let sock_path = format!("{clean_dir}/discord-ipc-{idx}");
+            let Ok(mut stream) = UnixStream::connect(&sock_path) else {
+                continue;
+            };
+            let handshake = json!({
+                "v": 1,
+                "client_id": client_id,
+            })
+            .to_string();
+            let frame = encode_ipc_frame(0, &handshake);
+            if stream.write_all(&frame).is_err() || stream.flush().is_err() {
+                continue;
+            }
+            if let Some((op, _body)) = read_ipc_frame(&mut stream) {
+                if op == 1 {
+                    return Ok(stream);
+                }
             }
         }
     }
@@ -146,7 +192,7 @@ pub fn build_activity_json(
 }
 
 fn send_activity_payload(
-    pipe: &mut File,
+    pipe: &mut IpcStream,
     seq: u64,
     active_game: Option<&str>,
     start_unix: Option<u64>,

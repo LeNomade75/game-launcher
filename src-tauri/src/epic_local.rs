@@ -2,7 +2,9 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "windows")]
 use winreg::enums::HKEY_LOCAL_MACHINE;
+#[cfg(target_os = "windows")]
 use winreg::RegKey;
 
 use crate::models::{Game, GameDetails};
@@ -74,6 +76,7 @@ struct RawCatalogItem {
     release_info: Vec<RawCatalogReleaseInfo>,
 }
 
+#[cfg(target_os = "windows")]
 pub fn detect_epic_data_path() -> Option<PathBuf> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let subkeys = [
@@ -111,6 +114,18 @@ pub fn detect_epic_data_path() -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_epic_data_path() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        let candidate = home.join("Library/Application Support/Epic/EpicGamesLauncher/Data");
+        if candidate.join("Manifests").exists() || candidate.exists() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 pub fn decode_base64(input: &str) -> Option<Vec<u8>> {

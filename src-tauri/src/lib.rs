@@ -7,6 +7,7 @@ mod models;
 mod ocr;
 mod optimizer;
 mod overlay;
+mod platform;
 mod steam_api;
 mod steam_local;
 mod storage;

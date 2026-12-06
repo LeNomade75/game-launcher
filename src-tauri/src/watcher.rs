@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::{AppHandle, Emitter};
+#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
+#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use crate::capture::{
@@ -134,8 +136,14 @@ pub fn detect_active_external_game() -> Option<String> {
     None
 }
 
+#[cfg(not(target_os = "windows"))]
+fn is_game_in_foreground(_games: &[Game], _custom_exes: &[String]) -> bool {
+    true
+}
+
 /// Checks via Win32 GetForegroundWindow whether any tracked/known game window
 /// is actively focused on screen so desktop menus/videos never trigger OCR clips.
+#[cfg(target_os = "windows")]
 fn is_game_in_foreground(games: &[Game], custom_exes: &[String]) -> bool {
     let fg_pid: u32 = unsafe {
         let hwnd: HWND = GetForegroundWindow();

@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
@@ -17,8 +16,17 @@ use crate::models::{CaptureItem, CaptureSettings, ClipMarker, ReplayStatus, Shar
 use crate::overlay;
 use crate::storage::load_settings;
 
-const CREATE_NO_WINDOW: u32 = 0x08000000;
 const SEGMENT_SECS: u32 = 3;
+
+trait CommandNoWindow {
+    fn no_window(&mut self) -> &mut Self;
+}
+
+impl CommandNoWindow for Command {
+    fn no_window(&mut self) -> &mut Self {
+        crate::platform::no_window(self)
+    }
+}
 
 #[derive(Debug, Clone)]
 struct PendingBookmark {
@@ -206,7 +214,7 @@ pub fn is_ffmpeg_available() -> bool {
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
@@ -218,7 +226,7 @@ pub fn list_audio_devices() -> Vec<String> {
         .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .output()
     else {
         return Vec::new();
@@ -880,7 +888,7 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .creation_flags(CREATE_NO_WINDOW);
+            .no_window();
 
         let Ok(mut child) = cmd.spawn() else {
             continue;
@@ -1136,7 +1144,7 @@ pub fn save_replay_clip_with_meta(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .status();
 
     let _ = fs::remove_file(&concat_path);
@@ -1281,7 +1289,7 @@ pub fn trim_clip(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .status()
         .map_err(|e| format!("Erreur FFmpeg trim: {e}"))?;
 
@@ -1347,7 +1355,7 @@ fn probe_duration_secs(path: &Path) -> f64 {
             "default=noprint_wrappers=1:nokey=1",
         ])
         .arg(path)
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .output()
     else {
         return 30.0;
@@ -1378,7 +1386,7 @@ pub fn get_clip_waveform(app: &AppHandle, path: String) -> Result<Vec<f32>, Stri
         .args(["-vn", "-ac", "1", "-ar", "200", "-f", "s16le", "-"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .output()
     else {
         return Ok(vec![0.12; BARS]);
@@ -1454,7 +1462,7 @@ pub fn capture_clip_frame(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .status()
         .map_err(|e| format!("Erreur extraction image: {e}"))?;
 
@@ -1567,7 +1575,7 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
+            .no_window()
             .status();
 
         if matches!(status, Ok(s) if s.success()) && out_path.exists() {
@@ -1646,6 +1654,7 @@ pub fn build_multipart_form(
     body
 }
 
+#[cfg(target_os = "windows")]
 fn copy_text_to_clipboard(text: &str) {
     let _ = Command::new("powershell")
         .args([
@@ -1659,8 +1668,37 @@ fn copy_text_to_clipboard(text: &str) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .status();
+}
+
+#[cfg(target_os = "macos")]
+fn copy_text_to_clipboard(text: &str) {
+    if let Ok(mut child) = Command::new("pbcopy")
+        .stdin(Stdio::piped())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn copy_text_to_clipboard(text: &str) {
+    for (bin, args) in [("wl-copy", &[][..]), ("xclip", &["-selection", "clipboard"][..])] {
+        if let Ok(mut child) = Command::new(bin).args(args).stdin(Stdio::piped()).spawn() {
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if matches!(child.wait(), Ok(s) if s.success()) {
+                return;
+            }
+        }
+    }
 }
 
 /// Uploads a clip or screenshot to an expiring direct-MP4 host (litterbox.catbox.moe primary, uguu.se fallback)
@@ -1896,7 +1934,7 @@ pub async fn send_capture_to_discord_webhook(app: &AppHandle, path: String) -> R
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
+                .no_window()
                 .status();
             if matches!(status, Ok(s) if s.success()) && tmp.exists() {
                 encoded = true;
@@ -2003,26 +2041,35 @@ pub fn copy_capture_to_clipboard(app: &AppHandle, path: String) -> Result<(), St
     let raw = canon_target.to_string_lossy().to_string();
     let clean_path = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
 
-    let status = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-STA",
-            "-Command",
-            "Add-Type -AssemblyName System.Windows.Forms; $col = New-Object System.Collections.Specialized.StringCollection; [void]$col.Add($env:CLIP_FILE_PATH); [System.Windows.Forms.Clipboard]::SetFileDropList($col)",
-        ])
-        .env("CLIP_FILE_PATH", &clean_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .map_err(|e| format!("Erreur presse-papiers: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        let status = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-STA",
+                "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms; $col = New-Object System.Collections.Specialized.StringCollection; [void]$col.Add($env:CLIP_FILE_PATH); [System.Windows.Forms.Clipboard]::SetFileDropList($col)",
+            ])
+            .env("CLIP_FILE_PATH", &clean_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .no_window()
+            .status()
+            .map_err(|e| format!("Erreur presse-papiers: {e}"))?;
 
-    if !status.success() {
-        return Err("Impossible de copier le fichier dans le presse-papiers".to_string());
+        if !status.success() {
+            return Err("Impossible de copier le fichier dans le presse-papiers".to_string());
+        }
+        Ok(())
     }
-    Ok(())
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        copy_text_to_clipboard(&clean_path);
+        Ok(())
+    }
 }
 
 pub fn toggle_pin_capture(app: &AppHandle, filename: String) -> Result<bool, String> {
@@ -2085,7 +2132,7 @@ pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .status()
         .map_err(|e| format!("Erreur FFmpeg screenshot: {e}"))?;
 
@@ -2208,11 +2255,7 @@ pub fn delete_capture(app: &AppHandle, path: String) -> Result<(), String> {
 
 pub fn open_captures_folder(app: &AppHandle) -> Result<(), String> {
     let dir = captures_dir(app)?;
-    Command::new("explorer")
-        .arg(&dir)
-        .spawn()
-        .map_err(|e| format!("Impossible d'ouvrir le dossier captures: {e}"))?;
-    Ok(())
+    crate::platform::open_folder(&dir)
 }
 
 pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Result<(), String> {

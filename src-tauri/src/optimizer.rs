@@ -1,7 +1,9 @@
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
+#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "windows")]
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -9,11 +11,15 @@ use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
     System, UpdateKind,
 };
+#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+#[cfg(target_os = "windows")]
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+#[cfg(target_os = "windows")]
 use windows::Win32::System::SystemInformation::{
     GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
 };
+#[cfg(target_os = "windows")]
 use windows::Win32::System::Threading::{
     OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessDefaultCpuSets,
     SetProcessInformation, BELOW_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
@@ -21,19 +27,26 @@ use windows::Win32::System::Threading::{
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
 };
+#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, SystemParametersInfoW, SPIF_SENDCHANGE,
     SPIF_UPDATEINIFILE, SPI_GETMOUSE, SPI_SETMOUSE,
 };
+#[cfg(target_os = "windows")]
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+#[cfg(target_os = "windows")]
 use winreg::RegKey;
 
 use crate::models::{BoostSettings, BoostStatus, CacheCleanResult, CpuTopologySummary};
 
+#[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+#[cfg(target_os = "windows")]
 const GUID_ULTIMATE_PERF: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+#[cfg(target_os = "windows")]
 const GUID_HIGH_PERF: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
 
+#[cfg(target_os = "windows")]
 #[link(name = "ntdll")]
 extern "system" {
     fn NtQueryTimerResolution(
@@ -235,6 +248,7 @@ pub fn classify_cpu_topology(entries: &[RawCpuSetEntry]) -> CpuTopologyData {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn detect_cpu_topology() -> &'static CpuTopologyData {
     TOPOLOGY_CACHE.get_or_init(|| {
         let mut entries = Vec::new();
@@ -277,6 +291,25 @@ pub fn detect_cpu_topology() -> &'static CpuTopologyData {
     })
 }
 
+#[cfg(not(target_os = "windows"))]
+pub fn detect_cpu_topology() -> &'static CpuTopologyData {
+    TOPOLOGY_CACHE.get_or_init(|| {
+        let count = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        CpuTopologyData {
+            summary: CpuTopologySummary {
+                mode: "Uniform".to_string(),
+                p_cores_count: count,
+                e_cores_count: 0,
+                l3_clusters: 1,
+            },
+            game_cpu_sets: Vec::new(),
+            bg_cpu_sets: Vec::new(),
+        }
+    })
+}
+
 /* -------------------------------------------------------------------------
    Power Plan, Timer Resolution & DirectX / Mouse Hardware Tweaks
    ------------------------------------------------------------------------- */
@@ -300,6 +333,7 @@ pub fn parse_powercfg_active_scheme(output: &str) -> Option<(String, String)> {
     Some((guid, name))
 }
 
+#[cfg(target_os = "windows")]
 fn get_active_power_scheme() -> (String, String) {
     let out = Command::new("powercfg")
         .arg("/getactivescheme")
@@ -314,6 +348,7 @@ fn get_active_power_scheme() -> (String, String) {
     (String::new(), "Équilibré".to_string())
 }
 
+#[cfg(target_os = "windows")]
 fn set_power_scheme(guid: &str) -> bool {
     if guid.trim().is_empty() {
         return false;
@@ -326,6 +361,7 @@ fn set_power_scheme(guid: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(target_os = "windows")]
 fn switch_to_high_performance_power(saved_guid: &mut Option<String>) {
     let (cur_guid, _) = get_active_power_scheme();
     if !cur_guid.is_empty()
@@ -341,6 +377,7 @@ fn switch_to_high_performance_power(saved_guid: &mut Option<String>) {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn query_timer_resolution_ms() -> f32 {
     let mut min_res = 0u32;
     let mut max_res = 0u32;
@@ -353,6 +390,7 @@ fn query_timer_resolution_ms() -> f32 {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn enable_high_res_timer() -> bool {
     let mut min_res = 0u32;
     let mut max_res = 0u32;
@@ -366,6 +404,7 @@ fn enable_high_res_timer() -> bool {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn release_high_res_timer() {
     let mut cur_res = 0u32;
     unsafe {
@@ -388,6 +427,7 @@ pub fn merge_directx_user_pref(existing: &str, key: &str, value: &str) -> String
     format!("{};", tokens.join(";"))
 }
 
+#[cfg(target_os = "windows")]
 fn apply_directx_global_directflip() {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if let Ok((key, _)) = hkcu.create_subkey(r"Software\Microsoft\DirectX\UserGpuPreferences") {
@@ -401,6 +441,7 @@ fn apply_directx_global_directflip() {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn register_game_high_perf_gpu(exe_path: &str) {
     let clean = exe_path.trim();
     if clean.is_empty() || !clean.to_ascii_lowercase().ends_with(".exe") {
@@ -416,6 +457,7 @@ fn register_game_high_perf_gpu(exe_path: &str) {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn read_direct_flip_enabled() -> bool {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     hkcu.open_subkey(r"Software\Microsoft\DirectX\UserGpuPreferences")
@@ -428,6 +470,7 @@ fn read_direct_flip_enabled() -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(target_os = "windows")]
 fn read_mouse_accel_disabled() -> bool {
     let mut params = [0i32; 3];
     let res = unsafe {
@@ -441,6 +484,7 @@ fn read_mouse_accel_disabled() -> bool {
     res.is_ok() && params[2] == 0
 }
 
+#[cfg(target_os = "windows")]
 fn set_mouse_accel_disabled(disable: bool) {
     let already_disabled = read_mouse_accel_disabled();
     if already_disabled == disable {
@@ -525,6 +569,7 @@ fn is_protected_process(proc_name: &str) -> bool {
     )
 }
 
+#[cfg(target_os = "windows")]
 fn set_pid_priority(pid: u32, priority: PROCESS_CREATION_FLAGS) -> bool {
     unsafe {
         let Ok(handle) = OpenProcess(
@@ -540,6 +585,7 @@ fn set_pid_priority(pid: u32, priority: PROCESS_CREATION_FLAGS) -> bool {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn set_process_eco_qos(pid: u32, mode: EcoQosMode) -> bool {
     let (control_mask, state_mask) = match mode {
         EcoQosMode::Enable => (
@@ -574,6 +620,7 @@ fn set_process_eco_qos(pid: u32, mode: EcoQosMode) -> bool {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn set_process_cpu_sets(pid: u32, cpu_set_ids: Option<&[u32]>) -> bool {
     unsafe {
         let Ok(handle) = OpenProcess(
@@ -589,6 +636,7 @@ fn set_process_cpu_sets(pid: u32, cpu_set_ids: Option<&[u32]>) -> bool {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn trim_background_ram_mb() -> u64 {
     let self_pid = std::process::id();
     let mut sys = sys_monitor_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -624,6 +672,7 @@ fn trim_background_ram_mb() -> u64 {
     after_avail.saturating_sub(before_avail) / (1024 * 1024)
 }
 
+#[cfg(target_os = "windows")]
 fn apply_background_containment(
     rt: &mut OptimizerRuntime,
     settings: &BoostSettings,
@@ -689,6 +738,7 @@ fn apply_background_containment(
     }
 }
 
+#[cfg(target_os = "windows")]
 fn apply_game_mode_tweaks(enable_game_mode: bool, disable_dvr: bool) {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if enable_game_mode {
@@ -709,6 +759,7 @@ fn apply_game_mode_tweaks(enable_game_mode: bool, disable_dvr: bool) {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn read_windows_gaming_flags() -> (bool, bool) {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let game_mode = hkcu
@@ -747,6 +798,7 @@ fn read_system_telemetry() -> (f32, f32, f32, f32) {
     (used_pct, avail_gb, total_gb, cpu_pct)
 }
 
+#[cfg(target_os = "windows")]
 fn compute_optimization_score(
     game_mode: bool,
     hags: bool,
@@ -789,6 +841,7 @@ fn compute_optimization_score(
     score.min(100)
 }
 
+#[cfg(target_os = "windows")]
 fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
     let (ram_used_pct, ram_available_gb, ram_total_gb, cpu_usage_pct) = read_system_telemetry();
     let (_, power_plan_name) = get_active_power_scheme();
@@ -900,11 +953,13 @@ pub fn resolve_effective_boost_settings(
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn get_boost_status() -> BoostStatus {
     let guard = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());
     build_status_snapshot(&guard)
 }
 
+#[cfg(target_os = "windows")]
 pub fn apply_windows_baseline_tweaks(settings: &BoostSettings) -> BoostStatus {
     apply_game_mode_tweaks(settings.enable_windows_game_mode, settings.disable_game_dvr);
     if settings.directx_gpu_optimizations {
@@ -919,6 +974,7 @@ pub fn apply_windows_baseline_tweaks(settings: &BoostSettings) -> BoostStatus {
     build_status_snapshot(&guard)
 }
 
+#[cfg(target_os = "windows")]
 pub fn activate_boost_for_launch(
     settings: &BoostSettings,
     game_name: &str,
@@ -970,6 +1026,7 @@ pub fn activate_boost_for_launch(
     build_status_snapshot(&guard)
 }
 
+#[cfg(target_os = "windows")]
 pub fn maintain_boost_for_running_game(
     settings: &BoostSettings,
     game_name: &str,
@@ -1059,6 +1116,7 @@ pub fn maintain_boost_for_running_game(
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn restore_after_game() -> BoostStatus {
     let mut guard = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());
     let had_active = guard.active
@@ -1115,6 +1173,7 @@ pub fn restore_after_game() -> BoostStatus {
    Real-Time Continuous Max Boost Daemon (1.5s tick)
    ------------------------------------------------------------------------- */
 
+#[cfg(target_os = "windows")]
 fn detect_foreground_pid_and_info() -> Option<(u32, String, Option<String>)> {
     let fg_pid = unsafe {
         let hwnd = GetForegroundWindow();
@@ -1141,6 +1200,7 @@ fn detect_foreground_pid_and_info() -> Option<(u32, String, Option<String>)> {
     Some((fg_pid, name, exe))
 }
 
+#[cfg(target_os = "windows")]
 fn realtime_boost_tick(settings: &BoostSettings) {
     let fg_info = detect_foreground_pid_and_info();
     let fg_eligible = fg_info.as_ref().and_then(|(pid, name, exe)| {
@@ -1255,6 +1315,7 @@ fn realtime_boost_tick(settings: &BoostSettings) {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn start_realtime_boost_daemon(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         loop {
@@ -1324,6 +1385,7 @@ fn clean_old_files_in_dir(dir: &Path, min_age: Duration, depth: u8) -> (u64, u64
     (files_removed, bytes_freed)
 }
 
+#[cfg(target_os = "windows")]
 pub fn clean_shader_and_temp_cache() -> CacheCleanResult {
     let min_age = Duration::from_secs(30 * 60);
     let mut total_files = 0u64;
@@ -1357,6 +1419,79 @@ pub fn clean_shader_and_temp_cache() -> CacheCleanResult {
         files_removed: total_files,
         freed_mb: ((total_bytes as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0,
         sources_cleaned,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn get_boost_status() -> BoostStatus {
+    let (ram_used_pct, ram_available_gb, ram_total_gb, cpu_usage_pct) = read_system_telemetry();
+    let topology = detect_cpu_topology();
+    BoostStatus {
+        active: false,
+        game_name: None,
+        boosted_pids: 0,
+        throttled_apps_count: 0,
+        eco_qos_apps_count: 0,
+        cpu_sets_applied_count: 0,
+        ram_freed_mb: 0,
+        power_plan: "Standard".to_string(),
+        game_mode_enabled: false,
+        hags_enabled: false,
+        direct_flip_enabled: false,
+        mouse_accel_disabled: false,
+        timer_resolution_ms: 1.0,
+        optimization_score: 0,
+        realtime_active: false,
+        realtime_ticks: 0,
+        foreground_app: None,
+        contained_apps: Vec::new(),
+        cpu_topology: topology.summary.clone(),
+        ram_used_pct,
+        ram_available_gb,
+        ram_total_gb,
+        cpu_usage_pct,
+        last_summary: "Kuro HyperBoost (Windows uniquement)".to_string(),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn apply_windows_baseline_tweaks(_settings: &BoostSettings) -> BoostStatus {
+    get_boost_status()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn activate_boost_for_launch(
+    _settings: &BoostSettings,
+    _game_name: String,
+    _exe_path: Option<String>,
+    _running_pids: &[u32],
+) -> BoostStatus {
+    get_boost_status()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn maintain_boost_for_running_game(
+    _settings: &BoostSettings,
+    _game_name: String,
+    _running_pids: &[u32],
+) -> BoostStatus {
+    get_boost_status()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn restore_after_game() -> BoostStatus {
+    get_boost_status()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn start_realtime_boost_daemon(_app: tauri::AppHandle) {}
+
+#[cfg(not(target_os = "windows"))]
+pub fn clean_shader_and_temp_cache() -> CacheCleanResult {
+    CacheCleanResult {
+        files_removed: 0,
+        freed_mb: 0.0,
+        sources_cleaned: Vec::new(),
     }
 }
 
