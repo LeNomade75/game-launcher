@@ -8,7 +8,7 @@ import {
   Maximize2,
   Sparkles,
 } from "lucide-react";
-import type { PaletteConfig } from "../data/kuroData";
+import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
 import { WindowsIcon } from "./BrandIcons";
 import type { LightboxImage } from "./ImageLightbox";
 
@@ -136,15 +136,14 @@ export function HeroSection({
                   >
                     <div className="flex items-center justify-between px-3 pt-2 pb-2.5 text-[12px] text-[#b4b4b4]">
                       <span>Windows 10 &amp; 11 (x64)</span>
-                      <span className="font-mono">v1.0 · Tauri v2</span>
+                      <span className="font-mono">v0.1.0 · Tauri v2</span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDropdownOpen(false);
-                        onOpenDownload();
-                      }}
+                    <a
+                      href={KURO_LINKS.release}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setDropdownOpen(false)}
                       className="w-full grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 rounded-[14px] hover:bg-[#3f3f3f] transition-colors text-left"
                     >
                       <span className="w-10 h-10 rounded-xl bg-[#262626] flex items-center justify-center text-[#f5f5f5]">
@@ -155,20 +154,19 @@ export function HeroSection({
                           Windows Installer (.exe)
                         </strong>
                         <span className="block text-[12px] text-[#b4b4b4]">
-                          NSIS x64 · ~14.2 MB · Recommended
+                          GitHub Release v0.1.0 · Recommended
                         </span>
                       </span>
                       <span className="px-2 py-1 rounded-md bg-[#262626] text-[11px] font-mono font-semibold text-[#e4e4e4]">
                         .EXE
                       </span>
-                    </button>
+                    </a>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDropdownOpen(false);
-                        onOpenDownload();
-                      }}
+                    <a
+                      href={KURO_LINKS.release}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setDropdownOpen(false)}
                       className="w-full grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 rounded-[14px] hover:bg-[#3f3f3f] transition-colors text-left"
                     >
                       <span className="w-10 h-10 rounded-xl bg-[#262626] flex items-center justify-center text-[#f5f5f5]">
@@ -179,13 +177,13 @@ export function HeroSection({
                           Windows Package (.msi)
                         </strong>
                         <span className="block text-[12px] text-[#b4b4b4]">
-                          MSI deployment · ~15.6 MB
+                          GitHub Release v0.1.0 · MSI
                         </span>
                       </span>
                       <span className="px-2 py-1 rounded-md bg-[#262626] text-[11px] font-mono font-semibold text-[#e4e4e4]">
                         .MSI
                       </span>
-                    </button>
+                    </a>
 
                     <button
                       type="button"
@@ -233,7 +231,7 @@ export function HeroSection({
             type="button"
             onClick={() =>
               onOpenLightbox({
-                src: "/screenshots/kuro-hero.png",
+                src: `${import.meta.env.BASE_URL}screenshots/kuro-hero.png`,
                 alt: "Kuro Desktop home screen featuring ELDEN RING",
                 caption:
                   "Kuro Desktop — Home screen, HD artwork slideshow, favorites bar, and active Kuro Boost",
@@ -243,7 +241,7 @@ export function HeroSection({
             style={{ background: palette.studioMesh }}
           >
             <img
-              src="/screenshots/kuro-hero.png"
+              src={`${import.meta.env.BASE_URL}screenshots/kuro-hero.png`}
               alt="Kuro Desktop home screen screenshot"
               className="w-full h-auto block rounded-[16px] sm:rounded-[18px] shadow-[0_24px_70px_rgba(0,0,0,0.45)] transition-transform duration-300 group-hover:scale-[1.008]"
             />

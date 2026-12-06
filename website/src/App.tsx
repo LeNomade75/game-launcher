@@ -55,7 +55,6 @@ export default function App() {
           isBlogActive={view.kind === "blog" || view.kind === "article"}
           onOpenDownload={() => setDownloadOpen(true)}
           onOpenBlog={() => setView({ kind: "blog" })}
-          onOpenArticle={(id) => setView({ kind: "article", id, from: "blog" })}
           onNavigateHome={handleNavigateHome}
         />
 

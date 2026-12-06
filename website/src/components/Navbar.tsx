@@ -1,16 +1,14 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Menu, Star, X } from "lucide-react";
-import { BrandLogo, DiscordIcon, GitHubIcon } from "./BrandIcons";
-import type { PaletteConfig } from "../data/kuroData";
-import type { ArticleId } from "../data/kuroBlog";
+import { DiscordIcon, GitHubIcon } from "./BrandIcons";
+import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
 
 interface NavbarProps {
   palette: PaletteConfig;
   isBlogActive: boolean;
   onOpenDownload: () => void;
   onOpenBlog: () => void;
-  onOpenArticle: (id: ArticleId) => void;
   onNavigateHome: (anchor?: string) => void;
 }
 
@@ -25,7 +23,6 @@ export function Navbar({
   isBlogActive,
   onOpenDownload,
   onOpenBlog,
-  onOpenArticle,
   onNavigateHome,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -44,7 +41,7 @@ export function Navbar({
             className="inline-flex items-center gap-2.5 flex-none text-[21px] font-semibold tracking-[-0.035em] text-[#f5f5f5] hover:opacity-80 transition-opacity"
           >
             <img
-              src="/kuro-logo.png"
+              src={`${import.meta.env.BASE_URL}kuro-logo.png`}
               alt="Kuro logo"
               className="w-9 h-9 rounded-full object-cover"
             />
@@ -97,33 +94,30 @@ export function Navbar({
             </button>
 
             <div className="hidden xl:flex items-center gap-1.5 px-1">
-              <button
-                type="button"
-                onClick={() => onOpenArticle("social")}
-                aria-label="Discord Rich Presence article"
+              <a
+                href={KURO_LINKS.discord}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Join Kuro on Discord"
+                title="Join Kuro on Discord"
                 className="w-7 h-7 rounded-full inline-flex items-center justify-center text-[#d4d4d4] hover:text-white hover:bg-white/10 transition-colors"
               >
                 <DiscordIcon className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenArticle("tauri-rust")}
-                aria-label="Tauri v2 and Rust architecture"
-                className="w-7 h-7 rounded-full inline-flex items-center justify-center text-[#d4d4d4] hover:text-white hover:bg-white/10 transition-colors"
-              >
-                <BrandLogo className="w-4 h-4" />
-              </button>
+              </a>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onOpenArticle("tauri-rust")}
+            <a
+              href={KURO_LINKS.github}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Kuro on GitHub"
+              title="Kuro on GitHub"
               className="hidden sm:inline-flex items-center justify-center gap-1.5 h-[38px] px-[13px] rounded-full bg-black/40 hover:bg-black/55 text-[#f5f5f5] text-[13px] font-semibold tracking-[0.01em] transition-colors whitespace-nowrap"
             >
               <GitHubIcon className="w-4 h-4 text-[#f5f5f5]" />
               <Star className="w-3.5 h-3.5 text-[#d3d3d3]" />
-              <span>Tauri v2</span>
-            </button>
+              <span>GitHub</span>
+            </a>
 
             <button
               type="button"
@@ -173,6 +167,26 @@ export function Navbar({
                 >
                   Blog
                 </button>
+                <div className="flex items-center gap-2 pt-2 mt-1 border-t border-white/[0.08]">
+                  <a
+                    href={KURO_LINKS.discord}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 inline-flex items-center justify-center gap-2 min-h-[42px] rounded-[12px] bg-[#383838] hover:bg-[#444444] text-sm font-medium text-[#f5f5f5] transition-colors"
+                  >
+                    <DiscordIcon className="w-4 h-4" />
+                    <span>Discord</span>
+                  </a>
+                  <a
+                    href={KURO_LINKS.github}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 inline-flex items-center justify-center gap-2 min-h-[42px] rounded-[12px] bg-[#383838] hover:bg-[#444444] text-sm font-medium text-[#f5f5f5] transition-colors"
+                  >
+                    <GitHubIcon className="w-4 h-4" />
+                    <span>GitHub</span>
+                  </a>
+                </div>
               </nav>
             </motion.div>
           </div>

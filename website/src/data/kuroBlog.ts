@@ -92,7 +92,7 @@ Kuro's visual identity pairs pure black (\`#000000\`) and obsidian tones with bo
       "Automatic Windows optimization when launching any game: power plan switching, CPU priority, RAM trimming, and background app throttling.",
     searchKeywords: "kuro boost performance ram working set trim high_priority_class hags shaders directx",
     mediaType: "screenshot",
-    screenshotSrc: "/screenshots/kuro-boost.png",
+    screenshotSrc: `${import.meta.env.BASE_URL}screenshots/kuro-boost.png`,
     markdown: `## What runs automatically on game launch
 
 The moment you hit **Play** in Kuro, the Rust engine applies targeted Windows optimizations and **automatically restores everything** as soon as the game exits.
@@ -135,7 +135,7 @@ Under **Settings > Performance**, Kuro verifies **Windows Game Mode** and **HAGS
       "Hardware circular buffer recording via NVENC, AMF, or QuickSync, plus automatic highlight detection with CS2 GSI, LoL API, Steam achievements, and WinRT OCR.",
     searchKeywords: "instant replay gpu nvenc amf quicksync av1 hevc h264 auto-clip cs2 dota2 lol ocr winrt webhook discord",
     mediaType: "screenshot",
-    screenshotSrc: "/screenshots/kuro-replay.png",
+    screenshotSrc: `${import.meta.env.BASE_URL}screenshots/kuro-replay.png`,
     markdown: `## Hardware circular buffer without FPS drops
 
 Instant Replay continuously records your recent gameplay in a circular buffer encoded directly on your GPU:
@@ -179,7 +179,7 @@ Every clip and screenshot lands in Kuro's clean built-in gallery with a streamli
       "Unify Steam playtime with live-tracked Epic, Riot, Battle.net, and local .exe sessions in an interactive heatmap and animated monthly Wrapped.",
     searchKeywords: "stats wrapped monthly recap heatmap streaks podium playtime analytics",
     mediaType: "screenshot",
-    screenshotSrc: "/screenshots/kuro-wrapped.png",
+    screenshotSrc: `${import.meta.env.BASE_URL}screenshots/kuro-wrapped.png`,
     markdown: `## Complete PC playtime tracking across every store
 
 Most playtime trackers miss everything outside Steam. Kuro unifies:
@@ -212,7 +212,7 @@ The annual activity calendar maps your daily gaming rhythm alongside an hourly w
       "Always-on local Discord IPC with live session timer, real-time online Steam friends dock, and customizable profile pop-up.",
     searchKeywords: "discord rich presence rpc local ipc steam friends profile avatar banner ring",
     mediaType: "screenshot",
-    screenshotSrc: "/screenshots/kuro-social.png",
+    screenshotSrc: `${import.meta.env.BASE_URL}screenshots/kuro-social.png`,
     markdown: `## Native Discord Rich Presence built in Rust
 
 Kuro communicates directly with your local Discord desktop client over **native local IPC**, requiring zero external dependencies or background scripts:

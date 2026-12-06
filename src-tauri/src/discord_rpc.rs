@@ -9,7 +9,7 @@ use crate::models::DiscordRpcStatus;
 /// Application ID officielle du launcher Kuro sur le portail développeur Discord.
 pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1579080376188411917";
 pub const DISCORD_INVITE_URL: &str = "https://discord.gg/mnvFkqQ7j";
-pub const KURO_WEBSITE_URL: &str = "https://website-kappa-weld-43.vercel.app";
+pub const KURO_WEBSITE_URL: &str = "https://blasteur1916.github.io/kuro-launcher/";
 
 struct DiscordRpcState {
     pipe: Option<File>,

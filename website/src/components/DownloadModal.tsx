@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, Cpu, Download, HardDrive, ShieldCheck, X } from "lucide-react";
-import type { PaletteConfig } from "../data/kuroData";
-import { BrandLogo, WindowsIcon } from "./BrandIcons";
+import { Cpu, Download, HardDrive, ShieldCheck, X } from "lucide-react";
+import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
+import { BrandLogo, DiscordIcon, GitHubIcon, WindowsIcon } from "./BrandIcons";
 
 interface DownloadModalProps {
   open: boolean;
@@ -11,8 +11,6 @@ interface DownloadModalProps {
 }
 
 export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
-  const [downloadedType, setDownloadedType] = useState<"exe" | "msi" | null>(null);
-
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -21,11 +19,6 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
-
-  const triggerFakeDownload = (type: "exe" | "msi") => {
-    setDownloadedType(type);
-    window.setTimeout(() => setDownloadedType(null), 2600);
-  };
 
   return (
     <AnimatePresence>
@@ -65,7 +58,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                     Download Kuro for Windows
                   </h3>
                   <p className="text-xs text-[#b4b4b4]">
-                    Native desktop app · Tauri v2 (Rust) + WebView2
+                    Release v0.1.0 · Tauri v2 (Rust) + WebView2
                   </p>
                 </div>
               </div>
@@ -80,12 +73,13 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
               </button>
             </div>
 
-            {/* Installers */}
+            {/* Installers linking directly to GitHub v0.1.0 Release */}
             <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => triggerFakeDownload("exe")}
-                className="kuro-press text-left rounded-[20px] p-4"
+              <a
+                href={KURO_LINKS.release}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="kuro-press block text-left rounded-[20px] p-4"
                 style={{
                   backgroundColor: palette.primaryHex,
                   color: palette.primaryTextHex,
@@ -96,43 +90,36 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                     <WindowsIcon className="w-3.5 h-3.5" />
                     .EXE Installer
                   </span>
-                  {downloadedType === "exe" ? (
-                    <Check className="w-4 h-4" />
-                  ) : (
-                    <Download className="w-4 h-4" />
-                  )}
+                  <Download className="w-4 h-4" />
                 </div>
                 <p className="mt-2 font-semibold text-base">
-                  {downloadedType === "exe" ? "Package ready!" : "Kuro-Setup-x64.exe"}
+                  Kuro v0.1.0 (Setup .exe)
                 </p>
                 <p className="mt-0.5 text-xs opacity-85 font-mono whitespace-nowrap">
-                  Windows 10 / 11 · ~14.2 MB
+                  GitHub Release · Windows x64
                 </p>
-              </button>
+              </a>
 
-              <button
-                type="button"
-                onClick={() => triggerFakeDownload("msi")}
-                className="kuro-press text-left rounded-[20px] p-4 bg-[#363636] hover:bg-[#424242] text-white"
+              <a
+                href={KURO_LINKS.release}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="kuro-press block text-left rounded-[20px] p-4 bg-[#363636] hover:bg-[#424242] text-white"
               >
                 <div className="flex items-center justify-between text-zinc-300">
                   <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase">
                     <HardDrive className="w-3.5 h-3.5" />
                     .MSI Package
                   </span>
-                  {downloadedType === "msi" ? (
-                    <Check className="w-4 h-4" />
-                  ) : (
-                    <Download className="w-4 h-4" />
-                  )}
+                  <Download className="w-4 h-4" />
                 </div>
                 <p className="mt-2 font-semibold text-base">
-                  {downloadedType === "msi" ? "Package ready!" : "Kuro-x64.msi"}
+                  Kuro v0.1.0 (.msi)
                 </p>
                 <p className="mt-0.5 text-xs text-[#b4b4b4] font-mono whitespace-nowrap">
-                  MSI deployment · ~15.6 MB
+                  GitHub Release · MSI x64
                 </p>
-              </button>
+              </a>
             </div>
 
             {/* RAM footprint comparison */}
@@ -175,12 +162,31 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
               </div>
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#b4b4b4]">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-[11px] text-[#b4b4b4]">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-zinc-300" />
-                100% local · No account required · Native Discord IPC
+                100% local · Open on GitHub
               </span>
-              <span className="font-mono">x86_64 · Windows 10/11</span>
+              <div className="flex items-center gap-3">
+                <a
+                  href={KURO_LINKS.github}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white transition-colors"
+                >
+                  <GitHubIcon className="w-3.5 h-3.5" />
+                  <span>GitHub</span>
+                </a>
+                <a
+                  href={KURO_LINKS.discord}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white transition-colors"
+                >
+                  <DiscordIcon className="w-3.5 h-3.5" />
+                  <span>Discord</span>
+                </a>
+              </div>
             </div>
           </motion.div>
         </div>

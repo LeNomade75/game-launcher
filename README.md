@@ -4,7 +4,7 @@
   <p><strong>Minimalist, ultra-fast Windows PC game launcher, real-time optimizer, and GPU replay studio.</strong></p>
 
   <p>
-    <a href="https://website-kappa-weld-43.vercel.app"><strong>Website</strong></a> ·
+    <a href="https://blasteur1916.github.io/kuro-launcher/"><strong>Website</strong></a> ·
     <a href="https://discord.gg/mnvFkqQ7j"><strong>Join the Discord</strong></a> ·
     <a href="https://github.com/blasteur1916/kuro-launcher/releases"><strong>Releases</strong></a>
   </p>
@@ -45,7 +45,7 @@
 
 - **Desktop Shell & Backend**: [Tauri v2](https://v2.tauri.app/) + **Rust** (`windows` Win32 APIs, `sysinfo`, `reqwest`, local Discord IPC, WinRT OCR)
 - **Frontend**: **React 18**, **TypeScript**, **Tailwind CSS**, **Framer Motion**, **Lucide Icons**
-- **Website** (`website/`): **Vite + React + Tailwind CSS**, deployed on [Vercel](https://website-kappa-weld-43.vercel.app)
+- **Website** (`website/`): **Vite + React + Tailwind CSS**, hosted on [GitHub Pages](https://blasteur1916.github.io/kuro-launcher/)
 
 ---
 
@@ -76,4 +76,4 @@ npm run build          # Production bundle
 ## Community
 
 - **Discord**: https://discord.gg/mnvFkqQ7j
-- **Website**: https://website-kappa-weld-43.vercel.app
+- **Website**: https://blasteur1916.github.io/kuro-launcher/

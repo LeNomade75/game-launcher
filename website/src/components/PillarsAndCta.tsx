@@ -1,4 +1,4 @@
-import { PALETTES, type PaletteConfig, type PaletteId } from "../data/kuroData";
+import { KURO_LINKS, PALETTES, type PaletteConfig, type PaletteId } from "../data/kuroData";
 import type { ArticleId } from "../data/kuroBlog";
 import { DiscordIcon, GitHubIcon, WindowsIcon } from "./BrandIcons";
 
@@ -137,7 +137,7 @@ export function PillarsAndCta({
                 className="inline-flex items-center gap-2.5 text-[20px] font-semibold tracking-[-0.035em] text-[#f5f5f5] hover:opacity-75 transition-opacity"
               >
                 <img
-                  src="/kuro-logo.png"
+                  src={`${import.meta.env.BASE_URL}kuro-logo.png`}
                   alt="Kuro logo"
                   className="w-9 h-9 rounded-full object-cover"
                 />
@@ -246,34 +246,44 @@ export function PillarsAndCta({
               </nav>
             </div>
 
-            {/* Column 4: Architecture */}
+            {/* Column 4: Community & Source */}
             <div>
               <h3 className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f5] mb-6">
-                Architecture
+                Community
               </h3>
               <nav className="grid grid-cols-1 gap-3.5 text-[15px] text-[#d4d4d4]">
-                <button
-                  type="button"
-                  onClick={() => onOpenArticle("social")}
-                  className="w-fit inline-flex items-center gap-2.5 text-left hover:opacity-55 transition-opacity"
+                <a
+                  href={KURO_LINKS.discord}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-fit inline-flex items-center gap-2.5 hover:opacity-55 transition-opacity"
                 >
                   <DiscordIcon className="w-4 h-4 text-[#9e9e9e]" />
-                  <span>Local Discord IPC</span>
-                </button>
+                  <span>Join Discord</span>
+                </a>
+                <a
+                  href={KURO_LINKS.github}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-fit inline-flex items-center gap-2.5 hover:opacity-55 transition-opacity"
+                >
+                  <GitHubIcon className="w-4 h-4 text-[#9e9e9e]" />
+                  <span>GitHub Repository</span>
+                </a>
+                <a
+                  href={KURO_LINKS.release}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-fit hover:opacity-55 transition-opacity"
+                >
+                  Release v0.1.0
+                </a>
                 <button
                   type="button"
                   onClick={() => onOpenArticle("tauri-rust")}
-                  className="w-fit inline-flex items-center gap-2.5 text-left hover:opacity-55 transition-opacity"
-                >
-                  <GitHubIcon className="w-4 h-4 text-[#9e9e9e]" />
-                  <span>Tauri v2 &amp; Rust</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenArticle("multi-store")}
                   className="w-fit text-left hover:opacity-55 transition-opacity"
                 >
-                  8 supported stores
+                  Tauri v2 &amp; Rust
                 </button>
               </nav>
             </div>
