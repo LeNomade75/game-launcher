@@ -1,0 +1,1055 @@
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use tauri::{AppHandle, Emitter};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+use crate::capture::{
+    buffer_dir, get_replay_status, record_engine_event, save_replay_clip_with_meta,
+    set_active_game_telemetry, start_replay_buffer, stop_replay_buffer_process,
+};
+use crate::commands::{collect_running_games_and_pids, get_games, today_ymd};
+use crate::launchers_local::is_external_launcher_id;
+use crate::models::{Game, PlaySession};
+use crate::ocr;
+use crate::optimizer;
+use crate::overlay;
+use crate::steam_local::{detect_active_steam_account, detect_steam_path, scan_steam_games};
+use crate::storage::{load_settings, save_settings_to_disk};
+
+const KNOWN_EXTERNAL_GAMES: &[(&str, &str)] = &[
+    ("valorant-win64-shipping.exe", "Valorant"),
+    ("overwatch.exe", "Overwatch 2"),
+    ("r5apex.exe", "Apex Legends"),
+    ("r5apex_dx12.exe", "Apex Legends"),
+    ("league of legends.exe", "League of Legends"),
+    ("fortniteclient-win64-shipping.exe", "Fortnite"),
+    ("rainbowsix.exe", "Rainbow Six Siege"),
+    ("rainbowsix_vulkan.exe", "Rainbow Six Siege"),
+    ("rocketleague.exe", "Rocket League"),
+    ("cod.exe", "Call of Duty"),
+    ("cs2.exe", "Counter-Strike 2"),
+    ("dota2.exe", "Dota 2"),
+    ("minecraft.windows.exe", "Minecraft"),
+    ("tslgame.exe", "PUBG: Battlegrounds"),
+    ("rustclient.exe", "Rust"),
+    ("project8.exe", "Deadlock"),
+    ("escapefromtarkov.exe", "Escape from Tarkov"),
+    ("eldenring.exe", "Elden Ring"),
+    ("helldivers2.exe", "Helldivers 2"),
+    ("marvel-win64-shipping.exe", "Marvel Rivals"),
+];
+
+#[derive(Clone, Serialize)]
+struct NoticePayload {
+    message: String,
+    kind: String,
+    play_sound: bool,
+}
+
+type CooldownGuard = Arc<Mutex<Option<Instant>>>;
+
+struct OcrJob {
+    ts_path: PathBuf,
+    ocr_tmp_dir: PathBuf,
+    game_name: String,
+    cooldown_secs: u64,
+}
+
+fn normalize_win_path(p: &str) -> String {
+    p.replace('/', "\\").trim().to_ascii_lowercase()
+}
+
+#[repr(C)]
+struct WinLocalTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+extern "system" {
+    fn GetLocalTime(lp_system_time: *mut WinLocalTime);
+}
+
+fn current_local_date_time() -> (String, String) {
+    let mut st = WinLocalTime {
+        year: 0,
+        month: 0,
+        day_of_week: 0,
+        day: 0,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        milliseconds: 0,
+    };
+    unsafe {
+        GetLocalTime(&mut st);
+    }
+    (
+        format!("{:04}-{:02}-{:02}", st.year, st.month, st.day),
+        format!("{:02}:{:02}", st.hour, st.minute),
+    )
+}
+
+fn try_claim_cooldown(guard: &CooldownGuard, cooldown_secs: u64) -> bool {
+    let mut lock = guard.lock().unwrap_or_else(|e| e.into_inner());
+    let allowed = lock
+        .map(|last| last.elapsed() >= Duration::from_secs(cooldown_secs))
+        .unwrap_or(true);
+    if allowed {
+        *lock = Some(Instant::now());
+    }
+    allowed
+}
+
+pub fn detect_active_external_game() -> Option<String> {
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+
+    for proc_info in sys.processes().values() {
+        let pname = proc_info.name().to_string_lossy().to_ascii_lowercase();
+        for (exe_name, friendly) in KNOWN_EXTERNAL_GAMES {
+            if pname == *exe_name {
+                return Some((*friendly).to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Checks via Win32 GetForegroundWindow whether any tracked/known game window
+/// is actively focused on screen so desktop menus/videos never trigger OCR clips.
+fn is_game_in_foreground(games: &[Game], custom_exes: &[String]) -> bool {
+    let fg_pid: u32 = unsafe {
+        let hwnd: HWND = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid
+    };
+    if fg_pid == 0 {
+        return false;
+    }
+
+    let pid = Pid::from_u32(fg_pid);
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+
+    let Some(proc_info) = sys.process(pid) else {
+        return false;
+    };
+    let pname = proc_info.name().to_string_lossy().to_ascii_lowercase();
+    if KNOWN_EXTERNAL_GAMES.iter().any(|(exe, _)| *exe == pname) {
+        return true;
+    }
+
+    let Some(exe_path) = proc_info.exe() else {
+        return false;
+    };
+    let proc_path = normalize_win_path(&exe_path.to_string_lossy());
+
+    for g in games {
+        if let Some(dir) = &g.install_dir {
+            let prefix = format!("{}\\", normalize_win_path(dir).trim_end_matches('\\'));
+            if proc_path.starts_with(&prefix) {
+                return true;
+            }
+        }
+        if let Some(gexe) = &g.exe_path {
+            if proc_path == normalize_win_path(gexe) {
+                return true;
+            }
+        }
+    }
+
+    for cexe in custom_exes {
+        if proc_path == normalize_win_path(cexe) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Properly parses HTTP/1.1 headers + Content-Length across multiple TCP reads.
+pub fn read_http_post_body<R: Read>(stream: &mut R) -> Option<String> {
+    const MAX_HTTP_BYTES: usize = 262_144;
+    let mut data: Vec<u8> = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let mut header_end: Option<usize> = None;
+    let mut content_length: usize = 0;
+
+    loop {
+        if let Some(end) = header_end {
+            if data.len() >= end + content_length {
+                break;
+            }
+        }
+        if data.len() >= MAX_HTTP_BYTES {
+            break;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                data.extend_from_slice(&chunk[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let end = pos + 4;
+                        header_end = Some(end);
+                        let headers = String::from_utf8_lossy(&data[..pos]);
+                        for line in headers.lines() {
+                            if let Some((k, v)) = line.split_once(':') {
+                                if k.trim().eq_ignore_ascii_case("content-length") {
+                                    content_length = v.trim().parse::<usize>().unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    let start = header_end?;
+    let body_bytes = if content_length > 0 && data.len() >= start + content_length {
+        &data[start..start + content_length]
+    } else {
+        &data[start..]
+    };
+    let body = String::from_utf8_lossy(body_bytes).trim().to_string();
+    if body.is_empty() {
+        None
+    } else {
+        Some(body)
+    }
+}
+
+fn emit_auto_clip(
+    app: &AppHandle,
+    game_name: String,
+    trigger_label: String,
+    delay_ms: u64,
+) {
+    let app_clone = app.clone();
+    std::thread::spawn(move || {
+        if delay_ms > 0 {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+        }
+        let sound = load_settings(&app_clone).capture.sound_feedback;
+        match save_replay_clip_with_meta(
+            &app_clone,
+            Some(game_name.clone()),
+            true,
+            Some(trigger_label.clone()),
+        ) {
+            Ok(item) => {
+                overlay::show_overlay_notification(
+                    &app_clone,
+                    "autoclip",
+                    format!("Auto-Clip · {trigger_label}"),
+                    game_name.clone(),
+                );
+                let _ = app_clone.emit("capture-created", item);
+                let _ = app_clone.emit(
+                    "capture-notice",
+                    NoticePayload {
+                        message: format!("Auto-Clip ({trigger_label}) · {game_name}"),
+                        kind: "clip".to_string(),
+                        play_sound: sound,
+                    },
+                );
+            }
+            Err(err) => {
+                record_engine_event(format!("Auto-clip ignoré : {err}"));
+            }
+        }
+    });
+}
+
+fn start_cs2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
+    std::thread::spawn(move || {
+        let Ok(listener) = TcpListener::bind("127.0.0.1:47892") else {
+            return;
+        };
+
+        let mut last_round_kills: u64 = 0;
+        let mut last_round_num: u64 = 0;
+
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
+
+            let body_opt = read_http_post_body(&mut stream);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+
+            let Some(body) = body_opt else {
+                continue;
+            };
+
+            let settings = load_settings(&app);
+            if !settings.capture.auto_clip_cs2_gsi {
+                continue;
+            }
+
+            let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
+                continue;
+            };
+
+            // Only clip the local player, NEVER when spectating teammates while dead!
+            let provider_id = json
+                .get("provider")
+                .and_then(|p| p.get("steamid"))
+                .and_then(|s| s.as_str());
+            let player_id = json
+                .get("player")
+                .and_then(|p| p.get("steamid"))
+                .and_then(|s| s.as_str());
+            if let (Some(prov), Some(pl)) = (provider_id, player_id) {
+                if prov != pl {
+                    continue;
+                }
+            }
+
+            let round_num = json
+                .get("map")
+                .and_then(|m| m.get("round"))
+                .and_then(|r| r.as_u64())
+                .unwrap_or(last_round_num);
+
+            if round_num != last_round_num {
+                last_round_num = round_num;
+                last_round_kills = 0;
+            }
+
+            let round_kills = json
+                .get("player")
+                .and_then(|p| p.get("state"))
+                .and_then(|s| s.get("round_kills"))
+                .and_then(|k| k.as_u64())
+                .unwrap_or(0);
+
+            if round_kills >= 2 && round_kills > last_round_kills {
+                last_round_kills = round_kills;
+                let cooldown = settings.capture.auto_clip_cooldown_secs.max(10) as u64;
+                if get_replay_status(&app).active && try_claim_cooldown(&cooldown_guard, cooldown) {
+                    let label = match round_kills {
+                        2 => "Double Kill".to_string(),
+                        3 => "Triple Kill".to_string(),
+                        4 => "Quad Kill".to_string(),
+                        5 => "ACE".to_string(),
+                        k => format!("{k} Kills"),
+                    };
+                    emit_auto_clip(&app, "Counter-Strike 2".to_string(), label, 3500);
+                }
+            }
+        }
+    });
+}
+
+fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
+    std::thread::spawn(move || {
+        let Ok(listener) = TcpListener::bind("127.0.0.1:47893") else {
+            return;
+        };
+
+        let mut prev_kills: Option<u64> = None;
+        let mut recent_kill_times: Vec<Instant> = Vec::new();
+        let mut last_streak: u64 = 0;
+
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
+
+            let body_opt = read_http_post_body(&mut stream);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+
+            let Some(body) = body_opt else {
+                continue;
+            };
+
+            let settings = load_settings(&app);
+            if !settings.capture.auto_clip_dota2_gsi {
+                continue;
+            }
+
+            let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
+                continue;
+            };
+
+            let provider_id = json
+                .get("provider")
+                .and_then(|p| p.get("steamid"))
+                .and_then(|s| s.as_str());
+            let player_id = json
+                .get("player")
+                .and_then(|p| p.get("steamid"))
+                .and_then(|s| s.as_str());
+            if let (Some(prov), Some(pl)) = (provider_id, player_id) {
+                if prov != pl {
+                    continue;
+                }
+            }
+
+            let Some(player) = json.get("player") else {
+                continue;
+            };
+            let kills = player.get("kills").and_then(|v| v.as_u64()).unwrap_or(0);
+            let streak = player
+                .get("kill_streak")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+
+            if let Some(pk) = prev_kills {
+                if kills < pk {
+                    // New match started
+                    recent_kill_times.clear();
+                    last_streak = 0;
+                } else if kills > pk {
+                    let delta = (kills - pk) as usize;
+                    let now = Instant::now();
+                    for _ in 0..delta {
+                        recent_kill_times.push(now);
+                    }
+                    recent_kill_times
+                        .retain(|t| t.elapsed() <= Duration::from_secs(14));
+
+                    let mut trigger_label: Option<String> = match recent_kill_times.len() {
+                        5.. => Some("Rampage".to_string()),
+                        4 => Some("Ultra Kill".to_string()),
+                        3 => Some("Triple Kill".to_string()),
+                        2 => Some("Double Kill".to_string()),
+                        _ => None,
+                    };
+
+                    if trigger_label.is_none() && streak > last_streak {
+                        trigger_label = match streak {
+                            6 => Some("Monster Kill".to_string()),
+                            8 => Some("Godlike".to_string()),
+                            10.. => Some("Beyond Godlike".to_string()),
+                            _ => None,
+                        };
+                    }
+                    last_streak = streak;
+
+                    if let Some(label) = trigger_label {
+                        let cooldown = settings.capture.auto_clip_cooldown_secs.max(10) as u64;
+                        if get_replay_status(&app).active
+                            && try_claim_cooldown(&cooldown_guard, cooldown)
+                        {
+                            emit_auto_clip(&app, "Dota 2".to_string(), label, 3500);
+                        }
+                    }
+                }
+            }
+            prev_kills = Some(kills);
+        }
+    });
+}
+
+pub fn install_cs2_gsi_config() -> Result<String, String> {
+    let cs2_dir = scan_steam_games()
+        .into_iter()
+        .find(|g| g.id == "730")
+        .and_then(|g| g.install_dir)
+        .ok_or_else(|| "Counter-Strike 2 (AppID 730) non détecté localement".to_string())?;
+
+    let cfg_dir = PathBuf::from(&cs2_dir).join("game").join("csgo").join("cfg");
+    if !cfg_dir.exists() {
+        return Err("Dossier game/csgo/cfg introuvable pour CS2".to_string());
+    }
+
+    let cfg_path = cfg_dir.join("gamestate_integration_steamlauncher.cfg");
+    let content = r#""SteamLauncher Auto-Clip"
+{
+    "uri" "http://127.0.0.1:47892"
+    "timeout" "5.0"
+    "buffer" "0.1"
+    "throttle" "0.5"
+    "heartbeat" "30.0"
+    "data"
+    {
+        "provider" "1"
+        "map" "1"
+        "round" "1"
+        "player_id" "1"
+        "player_state" "1"
+    }
+}
+"#;
+    fs::write(&cfg_path, content)
+        .map_err(|e| format!("Impossible d'écrire la config GSI: {e}"))?;
+    Ok(cfg_path.to_string_lossy().to_string())
+}
+
+pub fn install_dota2_gsi_config() -> Result<String, String> {
+    let dota_dir = scan_steam_games()
+        .into_iter()
+        .find(|g| g.id == "570")
+        .and_then(|g| g.install_dir)
+        .ok_or_else(|| "Dota 2 (AppID 570) non détecté localement".to_string())?;
+
+    let cfg_dir = PathBuf::from(&dota_dir)
+        .join("game")
+        .join("dota")
+        .join("cfg")
+        .join("gamestate_integration");
+    fs::create_dir_all(&cfg_dir)
+        .map_err(|e| format!("Impossible de créer le dossier gamestate_integration: {e}"))?;
+
+    let cfg_path = cfg_dir.join("gamestate_integration_steamlauncher.cfg");
+    let content = r#""SteamLauncher Dota 2 Auto-Clip"
+{
+    "uri" "http://127.0.0.1:47893"
+    "timeout" "5.0"
+    "buffer" "0.1"
+    "throttle" "0.5"
+    "heartbeat" "30.0"
+    "data"
+    {
+        "provider" "1"
+        "map" "1"
+        "player" "1"
+    }
+}
+"#;
+    fs::write(&cfg_path, content)
+        .map_err(|e| format!("Impossible d'écrire la config GSI Dota 2: {e}"))?;
+    Ok(cfg_path.to_string_lossy().to_string())
+}
+
+fn name_matches_local_player(candidate: &str, active_player: Option<&str>) -> bool {
+    let Some(local) = active_player else {
+        // Fallback safely to false if active player name hasn't loaded yet
+        return false;
+    };
+    let cand = candidate.trim();
+    if cand.is_empty() {
+        return false;
+    }
+    let local_base = local.split('#').next().unwrap_or(local).trim();
+    cand.eq_ignore_ascii_case(local) || cand.eq_ignore_ascii_case(local_base)
+}
+
+fn poll_lol_live_events(
+    seen_events: &mut HashSet<u64>,
+    active_player_cache: &mut Option<String>,
+) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .timeout(Duration::from_millis(900))
+        .build()
+        .ok()?;
+
+    if active_player_cache.is_none() {
+        let fetched_name: Option<String> = tauri::async_runtime::block_on(async {
+            let resp = client
+                .get("https://127.0.0.1:2999/liveclientdata/activeplayername")
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<String>().await.ok()
+        });
+        if let Some(name) = fetched_name.filter(|s| !s.trim().is_empty()) {
+            *active_player_cache = Some(name);
+        }
+    }
+
+    let json: serde_json::Value = tauri::async_runtime::block_on(async {
+        let resp = client
+            .get("https://127.0.0.1:2999/liveclientdata/eventdata")
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.json::<serde_json::Value>().await.ok()
+    })?;
+
+    let events = json.get("Events")?.as_array()?;
+    let initial_seed = seen_events.is_empty();
+    let mut trigger: Option<String> = None;
+    let local_name = active_player_cache.as_deref();
+
+    for ev in events {
+        let Some(eid) = ev.get("EventID").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        if !seen_events.insert(eid) || initial_seed {
+            continue;
+        }
+
+        let name = ev.get("EventName").and_then(|v| v.as_str()).unwrap_or("");
+        let killer = ev.get("KillerName").and_then(|v| v.as_str()).unwrap_or("");
+        let recipient = ev.get("Recipient").and_then(|v| v.as_str()).unwrap_or("");
+        let assisted = ev
+            .get("Assisters")
+            .and_then(|a| a.as_array())
+            .map(|arr| {
+                arr.iter().any(|x| {
+                    x.as_str()
+                        .map(|s| name_matches_local_player(s, local_name))
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+
+        match name {
+            "Multikill" => {
+                if name_matches_local_player(killer, local_name) {
+                    let streak = ev.get("KillStreak").and_then(|v| v.as_u64()).unwrap_or(2);
+                    trigger = Some(match streak {
+                        2 => "Double Kill".to_string(),
+                        3 => "Triple Kill".to_string(),
+                        4 => "Quadra Kill".to_string(),
+                        5 => "Pentakill".to_string(),
+                        k => format!("{k} Kills"),
+                    });
+                }
+            }
+            "FirstBlood" => {
+                if name_matches_local_player(recipient, local_name)
+                    || name_matches_local_player(killer, local_name)
+                {
+                    trigger = Some("First Blood".to_string());
+                }
+            }
+            "BaronKill" => {
+                if name_matches_local_player(killer, local_name) || assisted {
+                    trigger = Some("Baron Nashor".to_string());
+                }
+            }
+            "DragonKill" => {
+                if name_matches_local_player(killer, local_name) || assisted {
+                    trigger = Some("Dragon".to_string());
+                }
+            }
+            "Ace" => {
+                trigger = Some("ACE".to_string());
+            }
+            _ => {}
+        }
+    }
+    trigger
+}
+
+fn spawn_ocr_worker(app: AppHandle, cooldown_guard: CooldownGuard) -> SyncSender<OcrJob> {
+    let (tx, rx) = mpsc::sync_channel::<OcrJob>(4);
+    std::thread::spawn(move || {
+        while let Ok(job) = rx.recv() {
+            if !job.ts_path.exists() {
+                continue;
+            }
+            let frames = ocr::extract_hud_frames_from_segment(
+                &job.ts_path,
+                &job.ocr_tmp_dir,
+                &job.game_name,
+            );
+            let mut detected_trigger: Option<String> = None;
+            for frame_path in &frames {
+                if let Some(txt) = ocr::ocr_image_file(frame_path) {
+                    if let Some(lbl) = ocr::match_highlight_keyword(&job.game_name, &txt) {
+                        detected_trigger = Some(lbl);
+                        break;
+                    }
+                }
+            }
+            for frame_path in frames {
+                let _ = fs::remove_file(frame_path);
+            }
+
+            if let Some(trigger) = detected_trigger {
+                if get_replay_status(&app).active
+                    && try_claim_cooldown(&cooldown_guard, job.cooldown_secs)
+                {
+                    emit_auto_clip(&app, job.game_name, trigger, 0);
+                }
+            }
+        }
+    });
+    tx
+}
+
+pub fn start_background_watcher(app: AppHandle) {
+    let cooldown_guard: CooldownGuard = Arc::new(Mutex::new(None));
+    start_cs2_gsi_listener(app.clone(), Arc::clone(&cooldown_guard));
+    start_dota2_gsi_listener(app.clone(), Arc::clone(&cooldown_guard));
+    let ocr_tx = spawn_ocr_worker(app.clone(), Arc::clone(&cooldown_guard));
+
+    std::thread::spawn(move || {
+        let mut active_secs: HashMap<String, u64> = HashMap::new();
+        let mut game_started_at: HashMap<String, Instant> = HashMap::new();
+        let mut active_non_steam_sessions: HashMap<String, (u64, String, String, String)> =
+            HashMap::new();
+        let mut stat_mtimes: HashMap<String, SystemTime> = HashMap::new();
+        let mut scanned_segments: HashMap<String, SystemTime> = HashMap::new();
+        let mut lol_seen_events: HashSet<u64> = HashSet::new();
+        let mut lol_active_player: Option<String> = None;
+        let mut auto_started_replay = false;
+        let mut was_game_running = false;
+        let mut cached_games: Vec<Game> = Vec::new();
+        let mut cached_games_at: Option<Instant> = None;
+
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+
+            let (running_ids, running_pids) = collect_running_games_and_pids(&app);
+            let external_game = detect_active_external_game();
+            let any_game_running = !running_ids.is_empty() || external_game.is_some();
+
+            let mut settings = load_settings(&app);
+            let cooldown_secs = settings.capture.auto_clip_cooldown_secs.max(10) as u64;
+
+            // 1. Auto-Record GPU Replay Buffer whenever a Steam or external game runs
+            if settings.capture.auto_record_on_game {
+                let status = get_replay_status(&app);
+                if any_game_running && !status.active {
+                    if start_replay_buffer(&app).is_ok() {
+                        auto_started_replay = true;
+                        let _ = app.emit("replay-status-changed", get_replay_status(&app));
+                    }
+                } else if !any_game_running && auto_started_replay && status.active {
+                    stop_replay_buffer_process();
+                    auto_started_replay = false;
+                    let _ = app.emit("replay-status-changed", get_replay_status(&app));
+                }
+            }
+
+            if !any_game_running {
+                if was_game_running {
+                    if !settings.boost.realtime_boost {
+                        let _ = optimizer::restore_after_game();
+                    }
+                    was_game_running = false;
+                }
+                set_active_game_telemetry(None);
+                crate::discord_rpc::sync_discord_presence(
+                    true,
+                    crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
+                    None,
+                );
+                active_secs.clear();
+                game_started_at.clear();
+                active_non_steam_sessions.clear();
+                stat_mtimes.clear();
+                scanned_segments.clear();
+                lol_seen_events.clear();
+                lol_active_player = None;
+                continue;
+            }
+            was_game_running = true;
+
+            // Refresh cached games at most every 60s
+            let cache_stale = cached_games_at
+                .map(|t| t.elapsed() >= Duration::from_secs(60))
+                .unwrap_or(true);
+            if cache_stale || cached_games.is_empty() {
+                cached_games = get_games(app.clone());
+                cached_games_at = Some(Instant::now());
+            }
+
+            let active_game_obj = running_ids
+                .first()
+                .and_then(|id| cached_games.iter().find(|g| &g.id == id));
+            let active_game_name = active_game_obj
+                .map(|g| g.name.clone())
+                .or_else(|| external_game.clone());
+            let active_game_exe = active_game_obj.and_then(|g| g.exe_path.clone());
+            let active_override = active_game_obj
+                .and_then(|g| settings.game_boost_profiles.get(&g.id))
+                .map(|s| s.as_str());
+
+            set_active_game_telemetry(active_game_name.clone());
+            crate::discord_rpc::sync_discord_presence(
+                true,
+                crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
+                active_game_name.as_deref(),
+            );
+            if let Some(effective_boost) =
+                optimizer::resolve_effective_boost_settings(&settings.boost, active_override)
+            {
+                if let Some(ref gname) = active_game_name {
+                    optimizer::maintain_boost_for_running_game(
+                        &effective_boost,
+                        gname,
+                        &running_pids,
+                        active_game_exe.as_deref(),
+                    );
+                }
+            }
+
+            // 2. Live Per-Game Daily Playtime & Session Tracker
+            let today = today_ymd();
+            let mut dirty = false;
+            for id in &running_ids {
+                game_started_at.entry(id.clone()).or_insert_with(Instant::now);
+                let is_non_steam =
+                    id.starts_with("epic_") || id.starts_with("local_") || is_external_launcher_id(id);
+                if is_non_steam && !active_non_steam_sessions.contains_key(id) {
+                    let gname = cached_games
+                        .iter()
+                        .find(|g| &g.id == id)
+                        .map(|g| g.name.clone())
+                        .unwrap_or_else(|| id.clone());
+                    let now_secs = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let (loc_date, loc_hhmm) = current_local_date_time();
+                    active_non_steam_sessions
+                        .insert(id.clone(), (now_secs, gname, loc_date, loc_hhmm));
+                }
+
+                let entry = active_secs.entry(id.clone()).or_insert(0);
+                *entry += 5;
+                if *entry >= 60 {
+                    *entry -= 60;
+                    let day_map = settings
+                        .game_daily_playtime
+                        .entry(id.clone())
+                        .or_default();
+                    let mins = day_map.entry(today.clone()).or_insert(0);
+                    *mins = mins.saturating_add(1);
+
+                    let act = settings.activity_log.entry(today.clone()).or_insert(0);
+                    *act = act.saturating_add(1);
+
+                    let now_secs = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    if now_secs > 0 {
+                        settings.game_last_played.insert(id.clone(), now_secs);
+                    }
+
+                    if is_non_steam {
+                        if let Some((started_at, gname, s_date, s_time)) =
+                            active_non_steam_sessions.get(id)
+                        {
+                            if let Some(existing) = settings
+                                .tracked_sessions
+                                .iter_mut()
+                                .find(|s| s.game_id == *id && s.started_at == *started_at)
+                            {
+                                existing.duration_mins = existing.duration_mins.saturating_add(1);
+                            } else {
+                                settings.tracked_sessions.push(PlaySession {
+                                    game_id: id.clone(),
+                                    game_name: gname.clone(),
+                                    date: s_date.clone(),
+                                    start_time: s_time.clone(),
+                                    duration_mins: 1,
+                                    started_at: *started_at,
+                                });
+                                if settings.tracked_sessions.len() > 300 {
+                                    let drain = settings.tracked_sessions.len() - 300;
+                                    settings.tracked_sessions.drain(0..drain);
+                                }
+                            }
+                        }
+                    }
+                    dirty = true;
+                }
+            }
+            active_secs.retain(|id, _| running_ids.contains(id));
+            game_started_at.retain(|id, _| running_ids.contains(id));
+            active_non_steam_sessions.retain(|id, _| running_ids.contains(id));
+
+            if dirty {
+                let _ = save_settings_to_disk(&app, &settings);
+                let _ = app.emit("playtime-updated", ());
+            }
+
+            let replay_active = get_replay_status(&app).active;
+            if !replay_active {
+                continue;
+            }
+
+            // Foreground guard ensures desktop videos / browsers never trigger OCR or Achievements
+            let custom_exes: Vec<String> = settings
+                .custom_games
+                .iter()
+                .map(|c| c.exe_path.clone())
+                .collect();
+            let game_focused = is_game_in_foreground(&cached_games, &custom_exes);
+
+            // 3. Universal Steam Achievement Auto-Clipper (foreground + mid-session >= 20s only)
+            if settings.capture.auto_clip_achievements && game_focused && !running_ids.is_empty() {
+                if let (Some(steam_path), Some(acc)) =
+                    (detect_steam_path(), detect_active_steam_account())
+                {
+                    let stats_dir = steam_path.join("appcache").join("stats");
+                    for id in &running_ids {
+                        if id.starts_with("epic_")
+                            || id.starts_with("local_")
+                            || is_external_launcher_id(id)
+                        {
+                            continue;
+                        }
+                        let elapsed_ok = game_started_at
+                            .get(id)
+                            .map(|t| t.elapsed() >= Duration::from_secs(20))
+                            .unwrap_or(false);
+                        if !elapsed_ok {
+                            continue;
+                        }
+
+                        let bin_path = stats_dir.join(format!(
+                            "UserGameStats_{}_{}.bin",
+                            acc.account_id, id
+                        ));
+                        let Ok(meta) = fs::metadata(&bin_path) else {
+                            continue;
+                        };
+                        let Ok(modified) = meta.modified() else {
+                            continue;
+                        };
+                        match stat_mtimes.get(id) {
+                            None => {
+                                stat_mtimes.insert(id.clone(), modified);
+                            }
+                            Some(prev_mtime) if modified > *prev_mtime => {
+                                stat_mtimes.insert(id.clone(), modified);
+                                if try_claim_cooldown(&cooldown_guard, cooldown_secs) {
+                                    let gname = cached_games
+                                        .iter()
+                                        .find(|g| &g.id == id)
+                                        .map(|g| g.name.clone())
+                                        .unwrap_or_else(|| format!("Jeu {id}"));
+                                    emit_auto_clip(&app, gname, "Succès Steam".to_string(), 3500);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            // 4. Riot Official Live Client Data API (filtered strictly to local player)
+            if settings.capture.auto_clip_lol_api
+                && active_game_name.as_deref() == Some("League of Legends")
+            {
+                if let Some(lol_trigger) =
+                    poll_lol_live_events(&mut lol_seen_events, &mut lol_active_player)
+                {
+                    if try_claim_cooldown(&cooldown_guard, cooldown_secs) {
+                        emit_auto_clip(
+                            &app,
+                            "League of Legends".to_string(),
+                            lol_trigger,
+                            3500,
+                        );
+                    }
+                }
+            }
+
+            // 5. Out-of-Band WinRT OCR Highlight Scanner queued to dedicated worker thread
+            if settings.capture.auto_clip_ocr && game_focused {
+                if let (Some(gname), Ok(buf_dir)) = (active_game_name.clone(), buffer_dir(&app)) {
+                    let ocr_tmp_dir = buf_dir.join(".ocr");
+                    if let Ok(entries) = fs::read_dir(&buf_dir) {
+                        let mut finished: Vec<(SystemTime, String, PathBuf)> = entries
+                            .flatten()
+                            .filter_map(|e| {
+                                let p = e.path();
+                                if p.extension().and_then(|ext| ext.to_str()) != Some("ts") {
+                                    return None;
+                                }
+                                let meta = e.metadata().ok()?;
+                                if meta.len() < 4096 {
+                                    return None;
+                                }
+                                let modified = meta.modified().ok()?;
+                                // Only scan segments flushed >= 1.2s ago
+                                if modified.elapsed().ok()? < Duration::from_millis(1200) {
+                                    return None;
+                                }
+                                let fname = e.file_name().to_string_lossy().to_string();
+                                Some((modified, fname, p))
+                            })
+                            .collect();
+
+                        finished.sort_by_key(|(t, _, _)| *t);
+
+                        if let Some((modified, fname, ts_path)) = finished.pop() {
+                            let already_scanned = scanned_segments
+                                .get(&fname)
+                                .map(|prev| *prev == modified)
+                                .unwrap_or(false);
+
+                            if !already_scanned {
+                                scanned_segments.insert(fname, modified);
+                                let _ = ocr_tx.try_send(OcrJob {
+                                    ts_path,
+                                    ocr_tmp_dir,
+                                    game_name: gname,
+                                    cooldown_secs,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    struct ChunkReader {
+        inner: Cursor<Vec<u8>>,
+        max_chunk: usize,
+    }
+
+    impl Read for ChunkReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let cap = buf.len().min(self.max_chunk);
+            self.inner.read(&mut buf[..cap])
+        }
+    }
+
+    #[test]
+    fn test_read_http_post_body_chunked_content_length() {
+        let payload = br#"{"provider":{"steamid":"123"},"player":{"state":{"round_kills":3}}}"#;
+        let req = format!(
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{}",
+            payload.len(),
+            String::from_utf8_lossy(payload)
+        );
+        let mut reader = ChunkReader {
+            inner: Cursor::new(req.into_bytes()),
+            max_chunk: 7,
+        };
+        let body = read_http_post_body(&mut reader).expect("body");
+        assert_eq!(body, String::from_utf8_lossy(payload));
+    }
+}

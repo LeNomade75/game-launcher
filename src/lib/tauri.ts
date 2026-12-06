@@ -1,0 +1,263 @@
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import type {
+  AppSettings,
+  BoostSettings,
+  BoostStatus,
+  CacheCleanResult,
+  CaptureItem,
+  CaptureSettings,
+  CustomGame,
+  DiscordRpcStatus,
+  Game,
+  GameAchievementsSummary,
+  GameDetails,
+  GameSource,
+  LauncherPreferences,
+  OverlayToastPayload,
+  PlaytimeAnalytics,
+  ProfileCustomization,
+  ReplayStatus,
+  ShareLinkResult,
+  SteamSocialData,
+} from "../types";
+import { getActiveLanguage, LOCALE_BY_LANG, pickText } from "./i18n";
+
+export const api = {
+  getSteamPath: () => invoke<string | null>("get_steam_path"),
+  getEpicPath: () => invoke<string | null>("get_epic_path"),
+  getGames: () => invoke<Game[]>("get_games"),
+  getPlaytimeAnalytics: () =>
+    invoke<PlaytimeAnalytics>("get_playtime_analytics"),
+  launchGame: (id: string, source: GameSource, exePath: string | null) =>
+    invoke<void>("launch_game", { id, source, exePath }),
+  getRunningGames: () => invoke<string[]>("get_running_games"),
+  stopGame: (id: string, source: GameSource, exePath: string | null) =>
+    invoke<void>("stop_game", { id, source, exePath }),
+  getSettings: () => invoke<AppSettings>("get_settings"),
+  updatePreferences: (preferences: LauncherPreferences) =>
+    invoke<AppSettings>("update_preferences", { preferences }),
+  updateProfileCustomization: (profile: ProfileCustomization) =>
+    invoke<AppSettings>("update_profile_customization", { profile }),
+  updateDiscordSettings: (enabled: boolean, clientId: string, webhookUrl: string) =>
+    invoke<AppSettings>("update_discord_settings", { enabled, clientId, webhookUrl }),
+  getDiscordRpcStatus: () => invoke<DiscordRpcStatus>("get_discord_rpc_status"),
+  sendCaptureToDiscordWebhook: (path: string) =>
+    invoke<string>("send_capture_to_discord_webhook", { path }),
+  getBoostStatus: () => invoke<BoostStatus>("get_boost_status"),
+  updateBoostSettings: (boostSettings: BoostSettings) =>
+    invoke<AppSettings>("update_boost_settings", { boostSettings }),
+  applyBoostPreset: (preset: string) =>
+    invoke<AppSettings>("apply_boost_preset", { preset }),
+  setGameBoostConfig: (gameId: string, profile: string, launchArgs: string) =>
+    invoke<AppSettings>("set_game_boost_config", { gameId, profile, launchArgs }),
+  applyWindowsGamingBaseline: () =>
+    invoke<BoostStatus>("apply_windows_gaming_baseline"),
+  runManualBoost: () => invoke<BoostStatus>("run_manual_boost"),
+  restoreBoost: () => invoke<BoostStatus>("restore_boost"),
+  cleanShaderAndTempCache: () =>
+    invoke<CacheCleanResult>("clean_shader_and_temp_cache"),
+  getGameAchievements: (appid: string) =>
+    invoke<GameAchievementsSummary | null>("get_game_achievements", { appid }),
+  resetCustomHeroes: () => invoke<AppSettings>("reset_custom_heroes"),
+  openAppDataFolder: () => invoke<void>("open_app_data_folder"),
+  updateCaptureSettings: (captureSettings: CaptureSettings) =>
+    invoke<AppSettings>("update_capture_settings", { captureSettings }),
+  toggleFavorite: (gameId: string) =>
+    invoke<string[]>("toggle_favorite", { gameId }),
+  addCustomGame: (
+    name: string,
+    exePath: string,
+    heroUrl?: string,
+    coverUrl?: string
+  ) =>
+    invoke<CustomGame>("add_custom_game", {
+      name,
+      exePath,
+      heroUrl: heroUrl || null,
+      coverUrl: coverUrl || null,
+    }),
+  removeCustomGame: (gameId: string) =>
+    invoke<void>("remove_custom_game", { gameId }),
+  getSteamSocial: () => invoke<SteamSocialData | null>("get_steam_social"),
+  getHdBackdrop: (appid: string) =>
+    invoke<string | null>("get_hd_backdrop", { appid }),
+  getGameDetails: (appid: string) =>
+    invoke<GameDetails | null>("get_game_details", { appid }),
+  setCustomHero: (gameId: string, heroUrl: string) =>
+    invoke<AppSettings>("set_custom_hero", { gameId, heroUrl }),
+  openGameFolder: (id: string, source: GameSource, exePath: string | null) =>
+    invoke<void>("open_game_folder", { id, source, exePath }),
+  installCs2Gsi: () => invoke<string>("install_cs2_gsi"),
+  installDota2Gsi: () => invoke<string>("install_dota2_gsi"),
+  listAudioDevices: () => invoke<string[]>("list_audio_devices"),
+  getReplayStatus: () => invoke<ReplayStatus>("get_replay_status"),
+  startReplayBuffer: () => invoke<ReplayStatus>("start_replay_buffer"),
+  stopReplayBuffer: () => invoke<ReplayStatus>("stop_replay_buffer"),
+  saveReplayClip: () => invoke<CaptureItem>("save_replay_clip"),
+  trimClip: (path: string, startSec: number, endSec: number) =>
+    invoke<CaptureItem>("trim_clip", { path, startSec, endSec }),
+  compressForDiscord: (path: string) =>
+    invoke<CaptureItem>("compress_for_discord", { path }),
+  shareClipLink: (path: string, expireMinutes: number) =>
+    invoke<ShareLinkResult>("share_clip_link", { path, expireMinutes }),
+  getClipWaveform: (path: string) =>
+    invoke<number[]>("get_clip_waveform", { path }),
+  captureClipFrame: (path: string, timeSec: number) =>
+    invoke<CaptureItem>("capture_clip_frame", { path, timeSec }),
+  renameCapture: (filename: string, title: string) =>
+    invoke<string | null>("rename_capture", { filename, title }),
+  addTimelineBookmark: (label?: string) =>
+    invoke<void>("add_timeline_bookmark", { label: label ?? null }),
+  getLatestOverlayToast: () =>
+    invoke<OverlayToastPayload | null>("get_latest_overlay_toast"),
+  testOverlayNotification: () => invoke<void>("test_overlay_notification"),
+  copyCaptureToClipboard: (path: string) =>
+    invoke<void>("copy_capture_to_clipboard", { path }),
+  togglePinCapture: (filename: string) =>
+    invoke<boolean>("toggle_pin_capture", { filename }),
+  takeScreenshot: () => invoke<CaptureItem>("take_screenshot"),
+  listCaptures: () => invoke<CaptureItem[]>("list_captures"),
+  deleteCapture: (path: string) => invoke<void>("delete_capture", { path }),
+  openCapturesFolder: () => invoke<void>("open_captures_folder"),
+};
+
+export function resolveImageSrc(url: string | null | undefined): string {
+  if (!url) return "";
+  if (url.startsWith("http://") || url.startsWith("https://")) {
+    return url;
+  }
+  return convertFileSrc(url);
+}
+
+export function formatSize(bytes: number): string {
+  const lang = getActiveLanguage();
+  if (!bytes || bytes <= 0) {
+    return pickText(
+      lang,
+      "Taille inconnue",
+      "Unknown size",
+      "Tamaño desconocido",
+      "Unbekannte Größe"
+    );
+  }
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) {
+    return `${gb.toFixed(1)} ${pickText(lang, "Go", "GB", "GB", "GB")}`;
+  }
+  const mb = bytes / (1024 * 1024);
+  return `${Math.round(mb)} ${pickText(lang, "Mo", "MB", "MB", "MB")}`;
+}
+
+export function formatPlaytime(minutes: number): string {
+  if (!minutes || minutes <= 0) return "0 h";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = minutes / 60;
+  return hours >= 100 ? `${Math.round(hours)} h` : `${hours.toFixed(1)} h`;
+}
+
+export function formatMinutesShort(minutes: number): string {
+  if (!minutes || minutes <= 0) return "0 min";
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return m > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${h}h`;
+}
+
+export function formatLastPlayed(unixSeconds: number): string {
+  const lang = getActiveLanguage();
+  if (!unixSeconds || unixSeconds <= 0) {
+    return pickText(
+      lang,
+      "Jamais lancé",
+      "Never played",
+      "Nunca jugado",
+      "Nie gespielt"
+    );
+  }
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
+  const days = Math.floor(diffSec / 86400);
+  if (days === 0) {
+    return pickText(
+      lang,
+      "Joué aujourd'hui",
+      "Played today",
+      "Jugado hoy",
+      "Heute gespielt"
+    );
+  }
+  if (days === 1) {
+    return pickText(
+      lang,
+      "Joué hier",
+      "Played yesterday",
+      "Jugado ayer",
+      "Gestern gespielt"
+    );
+  }
+  if (days < 30) {
+    return pickText(
+      lang,
+      `Il y a ${days} jours`,
+      `${days} days ago`,
+      `Hace ${days} días`,
+      `Vor ${days} Tagen`
+    );
+  }
+  const date = new Date(unixSeconds * 1000);
+  return date.toLocaleDateString(LOCALE_BY_LANG[lang], {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+export function personaStateLabel(state: number, gameExtraInfo: string | null): string {
+  const lang = getActiveLanguage();
+  if (gameExtraInfo) {
+    return `${pickText(lang, "En jeu", "In-Game", "Jugando", "Im Spiel")} : ${gameExtraInfo}`;
+  }
+  switch (state) {
+    case 1:
+      return pickText(lang, "En ligne", "Online", "En línea", "Online");
+    case 2:
+      return pickText(lang, "Occupé", "Busy", "Ocupado", "Beschäftigt");
+    case 3:
+      return pickText(lang, "Absent", "Away", "Ausente", "Abwesend");
+    case 4:
+      return pickText(lang, "Assoupi", "Snooze", "Inactivo", "Schlummernd");
+    case 5:
+    case 6:
+      return pickText(lang, "En ligne", "Online", "En línea", "Online");
+    default:
+      return pickText(lang, "Hors ligne", "Offline", "Desconectado", "Offline");
+  }
+}
+
+export function playCaptureChime(kind: "clip" | "screenshot") {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = kind === "clip" ? [523.25, 659.25] : [659.25, 880.0];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + i * 0.08);
+      gain.gain.setValueAtTime(0.0001, now + i * 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.08, now + i * 0.08 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.08 + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.08);
+      osc.stop(now + i * 0.08 + 0.24);
+    });
+    setTimeout(() => void ctx.close(), 600);
+  } catch {
+    // Ignore audio context restriction errors
+  }
+}

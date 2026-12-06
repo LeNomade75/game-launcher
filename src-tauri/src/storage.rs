@@ -1,0 +1,34 @@
+use std::fs;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager};
+
+use crate::models::AppSettings;
+
+fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("Impossible d'accéder au dossier config: {e}"))?;
+    Ok(dir.join("launcher_data.json"))
+}
+
+pub fn load_settings(app: &AppHandle) -> AppSettings {
+    let Ok(path) = settings_file_path(app) else {
+        return AppSettings::default();
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return AppSettings::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+pub fn save_settings_to_disk(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
+    let path = settings_file_path(app)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Impossible de créer le dossier config: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(settings)
+        .map_err(|e| format!("Erreur sérialisation JSON: {e}"))?;
+    fs::write(path, json).map_err(|e| format!("Erreur écriture config: {e}"))
+}

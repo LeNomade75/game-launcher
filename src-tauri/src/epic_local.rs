@@ -1,0 +1,799 @@
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use winreg::enums::HKEY_LOCAL_MACHINE;
+use winreg::RegKey;
+
+use crate::models::{Game, GameDetails};
+
+#[derive(Debug, Clone, Default)]
+pub struct EpicCatalogEntry {
+    pub description: String,
+    pub developer: String,
+    pub release_date: String,
+    pub hero_url: String,
+    pub logo_url: String,
+    pub cover_url: String,
+    pub icon_url: String,
+    pub screenshots: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct EpicManifest {
+    #[serde(rename = "DisplayName")]
+    pub display_name: String,
+    #[serde(rename = "AppName")]
+    pub app_name: String,
+    #[serde(rename = "CatalogNamespace")]
+    pub catalog_namespace: String,
+    #[serde(rename = "CatalogItemId")]
+    pub catalog_item_id: String,
+    #[serde(rename = "InstallLocation")]
+    pub install_location: String,
+    #[serde(rename = "LaunchExecutable")]
+    pub launch_executable: String,
+    #[serde(rename = "LaunchCommand")]
+    pub launch_command: String,
+    #[serde(rename = "bCanRunOffline")]
+    pub b_can_run_offline: bool,
+    #[serde(rename = "InstallSize")]
+    pub install_size: u64,
+    #[serde(rename = "bIsIncompleteInstall")]
+    pub b_is_incomplete_install: bool,
+    #[serde(rename = "MainGameAppName")]
+    pub main_game_app_name: String,
+    #[serde(rename = "AppCategories")]
+    pub app_categories: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawCatalogKeyImage {
+    #[serde(rename = "type")]
+    kind: String,
+    url: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawCatalogReleaseInfo {
+    app_id: String,
+    date_added: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawCatalogItem {
+    id: String,
+    description: String,
+    long_description: String,
+    developer: String,
+    key_images: Vec<RawCatalogKeyImage>,
+    release_info: Vec<RawCatalogReleaseInfo>,
+}
+
+pub fn detect_epic_data_path() -> Option<PathBuf> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let subkeys = [
+        "SOFTWARE\\Epic Games\\EpicGamesLauncher",
+        "SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher",
+    ];
+
+    for subkey in subkeys {
+        if let Ok(key) = hklm.open_subkey(subkey) {
+            if let Ok(raw) = key.get_value::<String, _>("AppDataPath") {
+                let normalized = raw.replace('/', "\\").trim().to_string();
+                if !normalized.is_empty() {
+                    let candidate = PathBuf::from(normalized);
+                    if candidate.join("Manifests").exists() || candidate.exists() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(program_data) = std::env::var("PROGRAMDATA") {
+        let candidate = PathBuf::from(program_data)
+            .join("Epic")
+            .join("EpicGamesLauncher")
+            .join("Data");
+        if candidate.join("Manifests").exists() || candidate.exists() {
+            return Some(candidate);
+        }
+    }
+
+    let fallback = PathBuf::from("C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data");
+    if fallback.join("Manifests").exists() || fallback.exists() {
+        Some(fallback)
+    } else {
+        None
+    }
+}
+
+pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+
+    for byte in input.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        if byte == b'=' {
+            break;
+        }
+        let val: u32 = match byte {
+            b'A'..=b'Z' => (byte - b'A') as u32,
+            b'a'..=b'z' => (byte - b'a' + 26) as u32,
+            b'0'..=b'9' => (byte - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+
+    Some(out)
+}
+
+fn format_epic_release_date(raw: &str) -> String {
+    let date_part = raw.trim().get(..10).unwrap_or("");
+    let mut parts = date_part.split('-');
+    let (Some(y), Some(m), Some(d)) = (parts.next(), parts.next(), parts.next()) else {
+        return String::new();
+    };
+    let Ok(month_num) = m.parse::<usize>() else {
+        return String::new();
+    };
+    let Ok(day_num) = d.parse::<u32>() else {
+        return String::new();
+    };
+    const MONTHS_FR: &[&str] = &[
+        "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
+        "déc.",
+    ];
+    let Some(month_label) = month_num.checked_sub(1).and_then(|i| MONTHS_FR.get(i)) else {
+        return String::new();
+    };
+    format!("{day_num} {month_label} {y}")
+}
+
+fn pick_key_image(images: &[RawCatalogKeyImage], priorities: &[&str]) -> String {
+    for target in priorities {
+        if let Some(found) = images.iter().find(|img| {
+            img.kind.eq_ignore_ascii_case(target) && !img.url.trim().is_empty()
+        }) {
+            return found.url.trim().to_string();
+        }
+    }
+    String::new()
+}
+
+pub fn parse_epic_catalog_json(raw_json: &[u8]) -> HashMap<String, EpicCatalogEntry> {
+    let mut map = HashMap::new();
+    let Ok(items) = serde_json::from_slice::<Vec<RawCatalogItem>>(raw_json) else {
+        return map;
+    };
+
+    for item in items {
+        let id = item.id.trim().to_string();
+        if id.is_empty() {
+            continue;
+        }
+
+        let hero_url = pick_key_image(
+            &item.key_images,
+            &[
+                "DieselGameBox",
+                "OfferImageWide",
+                "Featured",
+                "DieselGameBoxTall",
+            ],
+        );
+        let cover_url = pick_key_image(
+            &item.key_images,
+            &["DieselGameBoxTall", "OfferImageTall", "DieselGameBox"],
+        );
+        let logo_url = pick_key_image(&item.key_images, &["DieselGameBoxLogo"]);
+        let icon_url = pick_key_image(
+            &item.key_images,
+            &[
+                "AndroidIcon",
+                "Featured",
+                "DieselGameBoxTall",
+                "DieselGameBox",
+            ],
+        );
+
+        let mut screenshots = Vec::new();
+        let mut seen_urls = HashSet::new();
+        for kind in [
+            "DieselGameBox",
+            "OfferImageWide",
+            "Featured",
+            "DieselStoreFrontWide",
+            "TakeoverWide",
+            "Thumbnail",
+        ] {
+            for img in &item.key_images {
+                if screenshots.len() >= 8 {
+                    break;
+                }
+                let u = img.url.trim();
+                if !u.is_empty()
+                    && img.kind.eq_ignore_ascii_case(kind)
+                    && seen_urls.insert(u.to_string())
+                {
+                    screenshots.push(u.to_string());
+                }
+            }
+        }
+        // Only fall back to non-portrait/non-icon images if no widescreen art was found
+        if screenshots.is_empty() {
+            for img in &item.key_images {
+                let u = img.url.trim();
+                let k_lower = img.kind.trim().to_ascii_lowercase();
+                if k_lower == "androidicon"
+                    || k_lower == "dieselgameboxlogo"
+                    || k_lower == "dieselgameboxtall"
+                    || k_lower == "offerimagetall"
+                {
+                    continue;
+                }
+                if screenshots.len() >= 8 {
+                    break;
+                }
+                if !u.is_empty() && seen_urls.insert(u.to_string()) {
+                    screenshots.push(u.to_string());
+                }
+            }
+        }
+
+        let description = if !item.description.trim().is_empty() {
+            item.description.trim().to_string()
+        } else {
+            item.long_description.trim().to_string()
+        };
+
+        let release_date = item
+            .release_info
+            .first()
+            .map(|r| format_epic_release_date(&r.date_added))
+            .unwrap_or_default();
+
+        let entry = EpicCatalogEntry {
+            description,
+            developer: item.developer.trim().to_string(),
+            release_date,
+            hero_url,
+            logo_url,
+            cover_url,
+            icon_url,
+            screenshots,
+        };
+
+        for rel in &item.release_info {
+            let app_id = rel.app_id.trim();
+            if !app_id.is_empty() {
+                map.insert(format!("app:{app_id}"), entry.clone());
+                map.insert(
+                    format!("app:{}", app_id.to_ascii_lowercase()),
+                    entry.clone(),
+                );
+            }
+        }
+        map.insert(id.to_ascii_lowercase(), entry.clone());
+        map.insert(id, entry);
+    }
+
+    map
+}
+
+pub fn load_epic_catalog(data_path: &Path) -> HashMap<String, EpicCatalogEntry> {
+    let cache_path = data_path.join("Catalog").join("catcache.bin");
+    let Ok(encoded) = fs::read_to_string(cache_path) else {
+        return HashMap::new();
+    };
+    let Some(decoded) = decode_base64(&encoded) else {
+        return HashMap::new();
+    };
+    parse_epic_catalog_json(&decoded)
+}
+
+fn should_exclude_manifest(m: &EpicManifest) -> bool {
+    if m.b_is_incomplete_install {
+        return true;
+    }
+    let app_name = m.app_name.trim();
+    let display_name = m.display_name.trim();
+    if app_name.is_empty() || display_name.is_empty() {
+        return true;
+    }
+    if m.catalog_namespace.trim().eq_ignore_ascii_case("ue") {
+        return true;
+    }
+    let main_app = m.main_game_app_name.trim();
+    if !main_app.is_empty() && !main_app.eq_ignore_ascii_case(app_name) {
+        return true;
+    }
+
+    if !m.app_categories.is_empty() {
+        let mut has_games = false;
+        for cat in &m.app_categories {
+            let lower = cat.trim().to_ascii_lowercase();
+            if lower.starts_with("engines")
+                || lower.starts_with("plugins")
+                || matches!(lower.as_str(), "hidden" | "mods" | "editors" | "assets")
+            {
+                return true;
+            }
+            if lower == "games" {
+                has_games = true;
+            }
+        }
+        if !has_games {
+            return true;
+        }
+    }
+
+    false
+}
+
+pub fn parse_epic_manifests(
+    manifests: &[EpicManifest],
+    catalog: &HashMap<String, EpicCatalogEntry>,
+    verify_disk: bool,
+) -> Vec<Game> {
+    // Pass 1: accumulate DLC/content pack sizes onto their main game's AppName
+    let mut dlc_sizes: HashMap<String, u64> = HashMap::new();
+    for m in manifests {
+        if m.b_is_incomplete_install {
+            continue;
+        }
+        let main_app = m.main_game_app_name.trim();
+        let app_name = m.app_name.trim();
+        if !main_app.is_empty() && !main_app.eq_ignore_ascii_case(app_name) {
+            *dlc_sizes.entry(main_app.to_ascii_lowercase()).or_insert(0) += m.install_size;
+        }
+    }
+
+    // Pass 2: keep playable games only
+    let mut games = Vec::new();
+    let mut seen_apps = HashSet::new();
+
+    for m in manifests {
+        if should_exclude_manifest(m) {
+            continue;
+        }
+
+        let app_name = m.app_name.trim().to_string();
+        let app_key = app_name.to_ascii_lowercase();
+        let install_loc = m.install_location.trim().replace('/', "\\");
+        if verify_disk && (install_loc.is_empty() || !Path::new(&install_loc).exists()) {
+            continue;
+        }
+        if !seen_apps.insert(app_key.clone()) {
+            continue;
+        }
+
+        let item_id = m.catalog_item_id.trim();
+        let cat_entry = catalog
+            .get(item_id)
+            .or_else(|| catalog.get(&item_id.to_ascii_lowercase()))
+            .or_else(|| catalog.get(&format!("app:{app_name}")))
+            .or_else(|| catalog.get(&format!("app:{app_key}")));
+
+        let exe_path = {
+            let launch = m.launch_executable.trim().replace('/', "\\");
+            if launch.is_empty() || install_loc.is_empty() {
+                None
+            } else {
+                Some(
+                    Path::new(&install_loc)
+                        .join(launch)
+                        .to_string_lossy()
+                        .to_string(),
+                )
+            }
+        };
+
+        let size_on_disk = m
+            .install_size
+            .saturating_add(dlc_sizes.get(&app_key).copied().unwrap_or(0));
+
+        games.push(Game {
+            id: format!("epic_{app_name}"),
+            appid: Some(format!(
+                "{}:{}:{}",
+                m.catalog_namespace.trim(),
+                item_id,
+                app_name
+            )),
+            name: m.display_name.trim().to_string(),
+            source: "epic".to_string(),
+            size_on_disk,
+            last_played: 0,
+            playtime_minutes: 0,
+            playtime_2weeks_minutes: 0,
+            exe_path,
+            install_dir: if install_loc.is_empty() {
+                None
+            } else {
+                Some(install_loc)
+            },
+            hero_url: cat_entry.map(|c| c.hero_url.clone()).unwrap_or_default(),
+            logo_url: cat_entry.map(|c| c.logo_url.clone()).unwrap_or_default(),
+            cover_url: cat_entry.map(|c| c.cover_url.clone()).unwrap_or_default(),
+            icon_url: cat_entry.map(|c| c.icon_url.clone()).unwrap_or_default(),
+            is_favorite: false,
+            tag: "Epic".to_string(),
+        });
+    }
+
+    games
+}
+
+pub fn scan_epic_games() -> Vec<Game> {
+    let Some(data_path) = detect_epic_data_path() else {
+        return Vec::new();
+    };
+    let manifests_dir = data_path.join("Manifests");
+    let Ok(entries) = fs::read_dir(&manifests_dir) else {
+        return Vec::new();
+    };
+
+    let mut manifests = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("item") {
+            continue;
+        }
+        let Ok(raw) = fs::read(&path) else {
+            continue;
+        };
+        if let Ok(manifest) = serde_json::from_slice::<EpicManifest>(&raw) {
+            manifests.push(manifest);
+        }
+    }
+
+    let catalog = load_epic_catalog(&data_path);
+    parse_epic_manifests(&manifests, &catalog, true)
+}
+
+pub fn epic_launch_uri(appid: &str) -> String {
+    let encoded = appid.trim().replace(':', "%3A");
+    format!("com.epicgames.launcher://apps/{encoded}?action=launch&silent=true")
+}
+
+pub fn split_launch_args(cmd: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+
+    for ch in cmd.chars() {
+        match quote {
+            Some(q) if ch == q => {
+                quote = None;
+            }
+            Some(_) => current.push(ch),
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+            }
+            None if ch.is_whitespace() => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            None => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+    args
+}
+
+pub fn requires_epic_launcher_auth(app_name: &str, namespace: &str, display_name: &str) -> bool {
+    let ns = namespace.trim().to_ascii_lowercase();
+    let app = app_name.trim().to_ascii_lowercase();
+    let disp = display_name.trim().to_ascii_lowercase();
+    ns == "fn"
+        || app == "fortnite"
+        || app == "sugar"
+        || disp.contains("fortnite")
+        || disp.contains("rocket league")
+        || disp.contains("fall guys")
+}
+
+pub fn find_epic_direct_launch(game_id: &str) -> Option<(PathBuf, PathBuf, Vec<String>)> {
+    let data_path = detect_epic_data_path()?;
+    let manifests_dir = data_path.join("Manifests");
+    let entries = fs::read_dir(&manifests_dir).ok()?;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("item") {
+            continue;
+        }
+        let Ok(raw) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(m) = serde_json::from_slice::<EpicManifest>(&raw) else {
+            continue;
+        };
+        if should_exclude_manifest(&m) {
+            continue;
+        }
+        if format!("epic_{}", m.app_name.trim()) != game_id {
+            continue;
+        }
+        if requires_epic_launcher_auth(&m.app_name, &m.catalog_namespace, &m.display_name)
+            && !m.b_can_run_offline
+        {
+            return None;
+        }
+        let install_loc = m.install_location.trim().replace('/', "\\");
+        let launch_exe = m.launch_executable.trim().replace('/', "\\");
+        if install_loc.is_empty() || launch_exe.is_empty() {
+            return None;
+        }
+        let install_dir = PathBuf::from(&install_loc);
+        let exe_path = install_dir.join(&launch_exe);
+        if exe_path.exists() {
+            return Some((exe_path, install_dir, split_launch_args(&m.launch_command)));
+        }
+        return None;
+    }
+
+    None
+}
+
+pub fn epic_known_process_names(game_name: &str) -> &'static [&'static str] {
+    let lower = game_name.trim().to_ascii_lowercase();
+    if lower.contains("valorant") {
+        &["valorant-win64-shipping.exe"]
+    } else if lower.contains("fortnite") {
+        &["fortniteclient-win64-shipping.exe"]
+    } else if lower.contains("rocket league") {
+        &["rocketleague.exe"]
+    } else if lower.contains("fall guys") {
+        &["fallguys_client_game.exe"]
+    } else if lower.contains("genshin") {
+        &["genshinimpact.exe"]
+    } else if lower.contains("grand theft auto v") || lower.contains("gta v") {
+        &["gta5.exe", "gta5_enhanced.exe"]
+    } else if lower.contains("dead by daylight") {
+        &["deadbydaylight-win64-shipping.exe"]
+    } else {
+        &[]
+    }
+}
+
+pub fn is_ignored_epic_helper_process(proc_name_lower: &str) -> bool {
+    matches!(
+        proc_name_lower,
+        "epicgameslauncher.exe"
+            | "epicwebhelper.exe"
+            | "unrealcefsubprocess.exe"
+            | "crashreportclient.exe"
+            | "easyanticheat_eos.exe"
+            | "easyanticheat.exe"
+            | "eosoverlayrenderer-win64-shipping.exe"
+            | "eosoverlayrenderer-win32-shipping.exe"
+    )
+}
+
+pub fn build_epic_game_details(
+    appid: &str,
+    catalog: &HashMap<String, EpicCatalogEntry>,
+) -> Option<GameDetails> {
+    let clean = appid.trim();
+    if clean.is_empty() {
+        return None;
+    }
+
+    let entry = if clean.contains(':') {
+        let mut parts = clean.split(':');
+        let _ns = parts.next();
+        let item_id = parts.next().unwrap_or("");
+        let app_name = parts.next().unwrap_or("");
+        catalog
+            .get(item_id)
+            .or_else(|| catalog.get(&item_id.to_ascii_lowercase()))
+            .or_else(|| catalog.get(&format!("app:{app_name}")))
+            .or_else(|| catalog.get(&format!("app:{}", app_name.to_ascii_lowercase())))
+    } else {
+        let stripped = clean.strip_prefix("epic_").unwrap_or(clean);
+        catalog
+            .get(stripped)
+            .or_else(|| catalog.get(&format!("app:{stripped}")))
+            .or_else(|| catalog.get(&format!("app:{}", stripped.to_ascii_lowercase())))
+    }?;
+
+    let developers = if entry.developer.is_empty() {
+        Vec::new()
+    } else {
+        vec![entry.developer.clone()]
+    };
+
+    let header_image = if !entry.hero_url.is_empty() {
+        entry.hero_url.clone()
+    } else {
+        entry.cover_url.clone()
+    };
+
+    Some(GameDetails {
+        appid: clean.to_string(),
+        short_description: entry.description.clone(),
+        developers,
+        publishers: vec!["Epic Games Store".to_string()],
+        release_date: entry.release_date.clone(),
+        genres: vec!["Epic Games".to_string()],
+        metacritic_score: None,
+        screenshots: entry.screenshots.clone(),
+        header_image,
+    })
+}
+
+pub fn get_epic_game_details(appid: &str) -> Option<GameDetails> {
+    let data_path = detect_epic_data_path()?;
+    let catalog = load_epic_catalog(&data_path);
+    build_epic_game_details(appid, &catalog)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_decode_base64() {
+        let b64 = "eyJoZWxsbyI6\r\nIndvcmxkIn0=";
+        let decoded = decode_base64(b64).expect("base64 decode");
+        assert_eq!(String::from_utf8(decoded).unwrap(), r#"{"hello":"world"}"#);
+    }
+
+    #[test]
+    fn test_parse_epic_manifests_filters_engines_plugins_and_aggregates_dlc() {
+        let manifests = vec![
+            EpicManifest {
+                display_name: "Fortnite".into(),
+                app_name: "Fortnite".into(),
+                catalog_namespace: "fn".into(),
+                catalog_item_id: "4fe75bbc".into(),
+                install_location: "D:/Jeux/Fortnite".into(),
+                launch_executable: "FortniteGame/Binaries/Win64/FortniteBootstrapper.exe".into(),
+                install_size: 70_000,
+                b_is_incomplete_install: false,
+                main_game_app_name: String::new(),
+                app_categories: vec!["games".into(), "applications".into()],
+                ..Default::default()
+            },
+            EpicManifest {
+                display_name: "Contenu de LEGO Fortnite".into(),
+                app_name: "lego_dlc".into(),
+                catalog_namespace: "fn".into(),
+                catalog_item_id: "b619".into(),
+                install_location: "D:/Jeux/Fortnite".into(),
+                launch_executable: String::new(),
+                install_size: 8_000,
+                b_is_incomplete_install: false,
+                main_game_app_name: "Fortnite".into(),
+                app_categories: vec!["hidden".into()],
+                ..Default::default()
+            },
+            EpicManifest {
+                display_name: "Unreal Engine".into(),
+                app_name: "UE_5.8".into(),
+                catalog_namespace: "ue".into(),
+                catalog_item_id: "18b3".into(),
+                install_location: "D:/UE_5.8".into(),
+                launch_executable: "Engine/Binaries/Win64/UnrealEditor.exe".into(),
+                install_size: 30_000_000,
+                b_is_incomplete_install: false,
+                main_game_app_name: String::new(),
+                app_categories: vec!["engines/ue5".into(), "engines".into()],
+                ..Default::default()
+            },
+            EpicManifest {
+                display_name: "Quixel Bridge".into(),
+                app_name: "QuixelBridge_5.8".into(),
+                catalog_namespace: "ue".into(),
+                catalog_item_id: "1ce5".into(),
+                install_location: "D:/UE_5.8".into(),
+                launch_executable: String::new(),
+                install_size: 250_000,
+                b_is_incomplete_install: false,
+                main_game_app_name: "UE_5.8".into(),
+                app_categories: vec!["plugins/engine".into(), "plugins".into()],
+                ..Default::default()
+            },
+            EpicManifest {
+                display_name: "Incomplete Game".into(),
+                app_name: "Incomplete".into(),
+                catalog_namespace: "ns".into(),
+                catalog_item_id: "inc".into(),
+                install_location: "D:/Games/Inc".into(),
+                launch_executable: "game.exe".into(),
+                install_size: 5_000,
+                b_is_incomplete_install: true,
+                main_game_app_name: String::new(),
+                app_categories: vec!["games".into()],
+                ..Default::default()
+            },
+        ];
+
+        let catalog = HashMap::new();
+        let games = parse_epic_manifests(&manifests, &catalog, false);
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].id, "epic_Fortnite");
+        assert_eq!(games[0].source, "epic");
+        assert_eq!(games[0].size_on_disk, 78_000);
+        assert_eq!(
+            games[0].appid.as_deref(),
+            Some("fn:4fe75bbc:Fortnite")
+        );
+    }
+
+    #[test]
+    fn test_parse_epic_catalog_and_details() {
+        let json = br#"[{
+            "id": "4fe75bbc",
+            "title": "Fortnite",
+            "description": "Battle Royale & Zero Build",
+            "developer": "Epic Games",
+            "keyImages": [
+                {"type": "DieselGameBox", "url": "https://cdn.epic.test/wide.jpg"},
+                {"type": "DieselGameBoxTall", "url": "https://cdn.epic.test/tall.jpg"},
+                {"type": "AndroidIcon", "url": "https://cdn.epic.test/icon.png"}
+            ],
+            "releaseInfo": [
+                {"appId": "Fortnite", "dateAdded": "2014-09-11T00:00:00.000Z"}
+            ]
+        }]"#;
+
+        let catalog = parse_epic_catalog_json(json);
+        let entry = catalog.get("4fe75bbc").expect("catalog entry");
+        assert_eq!(entry.hero_url, "https://cdn.epic.test/wide.jpg");
+        assert_eq!(entry.cover_url, "https://cdn.epic.test/tall.jpg");
+        assert_eq!(entry.icon_url, "https://cdn.epic.test/icon.png");
+
+        let details =
+            build_epic_game_details("fn:4fe75bbc:Fortnite", &catalog).expect("details");
+        assert_eq!(details.short_description, "Battle Royale & Zero Build");
+        assert_eq!(details.developers, vec!["Epic Games"]);
+        assert_eq!(details.release_date, "11 sept. 2014");
+        assert_eq!(details.screenshots, vec!["https://cdn.epic.test/wide.jpg"]);
+    }
+
+    #[test]
+    fn test_epic_launch_uri() {
+        assert_eq!(
+            epic_launch_uri("fn:4fe75bbc:Fortnite"),
+            "com.epicgames.launcher://apps/fn%3A4fe75bbc%3AFortnite?action=launch&silent=true"
+        );
+    }
+
+    #[test]
+    fn test_split_launch_args_and_direct_launch_policy() {
+        let args = split_launch_args("--launch-product=valorant --token \"abc def\" -silent");
+        assert_eq!(
+            args,
+            vec!["--launch-product=valorant", "--token", "abc def", "-silent"]
+        );
+        assert!(requires_epic_launcher_auth("Fortnite", "fn", "Fortnite"));
+        assert!(requires_epic_launcher_auth("Sugar", "9773aa1aa", "Rocket League"));
+        assert!(!requires_epic_launcher_auth(
+            "602eb4abc8",
+            "cbd5b3d3",
+            "VALORANT"
+        ));
+    }
+}

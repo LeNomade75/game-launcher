@@ -1,0 +1,1515 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use tauri::{AppHandle, Manager};
+
+use crate::capture;
+use crate::discord_rpc;
+use crate::epic_local::{
+    detect_epic_data_path, epic_known_process_names, epic_launch_uri, find_epic_direct_launch,
+    get_epic_game_details, is_ignored_epic_helper_process, scan_epic_games,
+};
+use crate::launchers_local::{
+    curated_external_artwork, get_external_game_details, is_external_launcher_source,
+    is_ignored_launcher_helper, known_external_process_names, launch_external_launcher_game,
+    scan_other_launcher_games,
+};
+use crate::models::{
+    AppSettings, BoostSettings, BoostStatus, CacheCleanResult, CaptureItem, CaptureSettings,
+    CustomGame, DiscordRpcStatus, Game, GameAchievementsSummary, GameDetails, PlaytimeAnalytics,
+    PreferencesPayload, ProfileCustomization, ReplayStatus, ShareLinkResult, SteamSocialData,
+};
+use crate::optimizer;
+use crate::overlay::{self, OverlayToastPayload};
+use crate::steam_api::{
+    fetch_auto_steam_social, fetch_game_achievements, fetch_game_details, fetch_hd_backdrop,
+};
+use crate::steam_local::{
+    detect_active_steam_account, detect_running_steam_appid, detect_steam_path,
+    read_local_playtime, read_steam_playtime_analytics, scan_steam_games,
+};
+use crate::storage::{load_settings, save_settings_to_disk};
+use crate::watcher;
+
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn today_ymd() -> String {
+    let days = (now_unix() / 86_400) as i64;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+fn normalize_win_path(p: &str) -> String {
+    p.replace('/', "\\").trim().to_ascii_lowercase()
+}
+
+#[tauri::command]
+pub fn get_steam_path() -> Option<String> {
+    detect_steam_path().map(|p| p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn get_epic_path() -> Option<String> {
+    detect_epic_data_path().map(|p| p.to_string_lossy().to_string())
+}
+
+fn normalize_game_title(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+#[tauri::command]
+pub fn get_games(app: AppHandle) -> Vec<Game> {
+    let settings = load_settings(&app);
+    let fav_set: HashSet<String> = settings.favorites.into_iter().collect();
+
+    let mut games = scan_steam_games();
+    let mut seen_ids: HashSet<String> = games.iter().map(|g| g.id.clone()).collect();
+    let mut title_index: HashMap<String, usize> = HashMap::new();
+    for (idx, g) in games.iter().enumerate() {
+        let key = normalize_game_title(&g.name);
+        if !key.is_empty() {
+            title_index.entry(key).or_insert(idx);
+        }
+    }
+
+    for g in scan_epic_games().into_iter().chain(scan_other_launcher_games()) {
+        if !seen_ids.insert(g.id.clone()) {
+            continue;
+        }
+        let title_key = normalize_game_title(&g.name);
+        if let Some(&existing_idx) = title_index.get(&title_key) {
+            let existing = &games[existing_idx];
+            // Replace only if the existing entry lacks cover art while the new one has valid art
+            let existing_has_art = !existing.cover_url.is_empty() || !existing.hero_url.is_empty();
+            let new_has_art = !g.cover_url.is_empty() || !g.hero_url.is_empty();
+            if !existing_has_art && new_has_art {
+                games[existing_idx] = g;
+            }
+            continue;
+        }
+        if !title_key.is_empty() {
+            title_index.insert(title_key, games.len());
+        }
+        games.push(g);
+    }
+    let steam_path_opt = detect_steam_path();
+    let playtime_map = match (&steam_path_opt, detect_active_steam_account()) {
+        (Some(path), Some(acc)) => read_local_playtime(path, acc.account_id),
+        _ => HashMap::new(),
+    };
+
+    let empty_lookup = HashMap::new();
+    let log_analytics = steam_path_opt
+        .as_ref()
+        .map(|p| read_steam_playtime_analytics(p, &empty_lookup))
+        .unwrap_or_default();
+
+    let cutoff_14d_secs = now_unix().saturating_sub(14 * 86_400);
+    let cutoff_14d_ymd = {
+        let days = (cutoff_14d_secs / 86_400) as i64;
+        let z = days + 719_468;
+        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+        let doe = (z - era * 146_097) as u64;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let y = (yoe as i64) + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = if m <= 2 { y + 1 } else { y };
+        format!("{year:04}-{m:02}-{d:02}")
+    };
+
+    for custom in settings.custom_games {
+        let size_on_disk = fs::metadata(&custom.exe_path).map(|m| m.len()).unwrap_or(0);
+        let hero_url = custom.hero_url.unwrap_or_default();
+        let cover_url = custom.cover_url.unwrap_or_default();
+        games.push(Game {
+            id: custom.id,
+            appid: None,
+            name: custom.name,
+            source: "local".to_string(),
+            size_on_disk,
+            last_played: custom.last_played,
+            playtime_minutes: 0,
+            playtime_2weeks_minutes: 0,
+            exe_path: Some(custom.exe_path),
+            install_dir: None,
+            hero_url: hero_url.clone(),
+            logo_url: String::new(),
+            cover_url: cover_url.clone(),
+            icon_url: cover_url,
+            is_favorite: false,
+            tag: "Local".to_string(),
+        });
+    }
+
+    for g in &mut games {
+        g.is_favorite = fav_set.contains(&g.id);
+
+        if g.source == "steam" {
+            if let Some(pt) = playtime_map.get(&g.id) {
+                g.playtime_minutes = pt.playtime_minutes;
+                g.playtime_2weeks_minutes = pt.playtime_2weeks_minutes;
+                if pt.last_played > g.last_played {
+                    g.last_played = pt.last_played;
+                }
+            }
+        }
+
+        if let Some(&tracked_last) = settings.game_last_played.get(&g.id) {
+            if tracked_last > g.last_played {
+                g.last_played = tracked_last;
+            }
+        }
+
+        let tracked_total: u64 = settings
+            .game_daily_playtime
+            .get(&g.id)
+            .map(|m| m.values().map(|&v| v as u64).sum())
+            .unwrap_or(0);
+        if tracked_total > g.playtime_minutes {
+            g.playtime_minutes = tracked_total;
+        }
+
+        if g.playtime_2weeks_minutes == 0 {
+            let log_14d: u64 = log_analytics
+                .game_daily_minutes
+                .get(&g.id)
+                .map(|m| {
+                    m.iter()
+                        .filter(|(d, _)| d.as_str() >= cutoff_14d_ymd.as_str())
+                        .map(|(_, &v)| v as u64)
+                        .sum()
+                })
+                .unwrap_or(0);
+            let live_14d: u64 = settings
+                .game_daily_playtime
+                .get(&g.id)
+                .map(|m| {
+                    m.iter()
+                        .filter(|(d, _)| d.as_str() >= cutoff_14d_ymd.as_str())
+                        .map(|(_, &v)| v as u64)
+                        .sum()
+                })
+                .unwrap_or(0);
+            g.playtime_2weeks_minutes = log_14d.max(live_14d);
+        }
+
+        if let Some(custom_hero) = settings.custom_heroes.get(&g.id) {
+            if !custom_hero.trim().is_empty() {
+                g.hero_url = custom_hero.clone();
+            }
+        }
+    }
+
+    games.sort_by(|a, b| {
+        b.last_played
+            .cmp(&a.last_played)
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+
+    let top_played_id = games
+        .iter()
+        .filter(|g| g.playtime_minutes > 0)
+        .max_by_key(|g| g.playtime_minutes)
+        .or_else(|| games.iter().filter(|g| g.last_played > 0).max_by_key(|g| g.last_played))
+        .map(|g| g.id.clone());
+
+    for g in &mut games {
+        if Some(g.id.as_str()) == top_played_id.as_deref() {
+            g.tag = "Le plus joué".to_string();
+        } else if g.source == "epic" {
+            g.tag = "Epic".to_string();
+        } else if g.source == "riot" {
+            g.tag = "Riot".to_string();
+        } else if g.source == "battlenet" {
+            g.tag = "Battle.net".to_string();
+        } else if g.source == "ubisoft" {
+            g.tag = "Ubisoft".to_string();
+        } else if g.source == "ea" {
+            g.tag = "EA".to_string();
+        } else if g.source == "gog" {
+            g.tag = "GOG".to_string();
+        } else if g.source == "xbox" {
+            g.tag = "Xbox".to_string();
+        } else if g.source == "local" {
+            g.tag = "Local".to_string();
+        } else if g.last_played > 0 {
+            g.tag = "Récent".to_string();
+        } else {
+            g.tag = "Installé".to_string();
+        }
+    }
+
+    games
+}
+
+fn trigger_launch_boost_if_enabled(
+    settings: &AppSettings,
+    game_id: &str,
+    game_label: String,
+    exe_path: Option<String>,
+) {
+    let override_profile = settings.game_boost_profiles.get(game_id).map(|s| s.as_str());
+    if let Some(effective) =
+        optimizer::resolve_effective_boost_settings(&settings.boost, override_profile)
+    {
+        std::thread::spawn(move || {
+            let _ = optimizer::activate_boost_for_launch(
+                &effective,
+                &game_label,
+                exe_path.as_deref(),
+            );
+        });
+    }
+}
+
+#[tauri::command]
+pub fn launch_game(
+    app: AppHandle,
+    id: String,
+    source: String,
+    exe_path: Option<String>,
+) -> Result<(), String> {
+    let mut settings = load_settings(&app);
+    let custom_args = settings
+        .game_launch_args
+        .get(&id)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if source == "steam" {
+        trigger_launch_boost_if_enabled(&settings, &id, format!("Jeu {id}"), exe_path.clone());
+        let uri = if let Some(ref args) = custom_args {
+            format!("steam://run/{id}//{}/", args.replace(' ', "%20"))
+        } else {
+            format!("steam://rungameid/{id}")
+        };
+        Command::new("cmd")
+            .args(["/C", "start", "", &uri])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Impossible de lancer Steam ({uri}): {e}"))?;
+        settings.game_last_played.insert(id, now_unix());
+        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        let _ = save_settings_to_disk(&app, &settings);
+        return Ok(());
+    }
+
+    if source == "epic" {
+        let epic_games = scan_epic_games();
+        let gname = epic_games
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.name.clone())
+            .unwrap_or_else(|| id.clone());
+
+        if let Some((exe, dir, mut args)) = find_epic_direct_launch(&id) {
+            trigger_launch_boost_if_enabled(
+                &settings,
+                &id,
+                gname,
+                Some(exe.to_string_lossy().to_string()),
+            );
+            if let Some(ref extra) = custom_args {
+                for tok in extra.split_whitespace() {
+                    args.push(tok.to_string());
+                }
+            }
+            let mut cmd = Command::new(&exe);
+            cmd.args(&args).current_dir(&dir);
+            cmd.spawn()
+                .map_err(|e| format!("Impossible de lancer {}: {e}", exe.display()))?;
+        } else {
+            trigger_launch_boost_if_enabled(&settings, &id, gname, exe_path.clone());
+            let launch_id = epic_games
+                .into_iter()
+                .find(|g| g.id == id)
+                .and_then(|g| g.appid)
+                .unwrap_or_else(|| id.strip_prefix("epic_").unwrap_or(&id).to_string());
+            let uri = epic_launch_uri(&launch_id);
+            Command::new("cmd")
+                .args(["/C", "start", "", &uri])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("Impossible de lancer Epic Games ({uri}): {e}"))?;
+        }
+        settings.game_last_played.insert(id, now_unix());
+        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        let _ = save_settings_to_disk(&app, &settings);
+        return Ok(());
+    }
+
+    if is_external_launcher_source(&source) {
+        let found = scan_other_launcher_games()
+            .into_iter()
+            .find(|g| g.id == id);
+        let gname = found
+            .as_ref()
+            .map(|g| g.name.clone())
+            .unwrap_or_else(|| id.clone());
+        let resolved_exe = exe_path.clone().or_else(|| found.and_then(|g| g.exe_path));
+        trigger_launch_boost_if_enabled(&settings, &id, gname, resolved_exe.clone());
+        launch_external_launcher_game(
+            &id,
+            &source,
+            resolved_exe.as_deref(),
+            custom_args.as_deref(),
+        )?;
+        settings.game_last_played.insert(id, now_unix());
+        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        let _ = save_settings_to_disk(&app, &settings);
+        return Ok(());
+    }
+
+    let path_str = exe_path.ok_or_else(|| "Chemin .exe manquant".to_string())?;
+    let path = Path::new(&path_str);
+    if !path.exists() {
+        return Err(format!("Exécutable introuvable: {path_str}"));
+    }
+
+    let custom_name = settings
+        .custom_games
+        .iter()
+        .find(|g| g.id == id)
+        .map(|g| g.name.clone())
+        .unwrap_or_else(|| id.clone());
+    trigger_launch_boost_if_enabled(&settings, &id, custom_name, Some(path_str.clone()));
+
+    let mut cmd = Command::new(path);
+    if let Some(parent) = path.parent() {
+        cmd.current_dir(parent);
+    }
+    if let Some(ref extra) = custom_args {
+        cmd.args(extra.split_whitespace());
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Impossible de lancer {path_str}: {e}"))?;
+
+    if let Some(custom) = settings.custom_games.iter_mut().find(|g| g.id == id) {
+        custom.last_played = now_unix();
+    }
+    let key = today_ymd();
+    let entry = settings.activity_log.entry(key).or_insert(0);
+    *entry = entry.saturating_add(1);
+    let _ = save_settings_to_disk(&app, &settings);
+
+    Ok(())
+}
+
+const IGNORED_UTILITY_APPIDS: &[&str] = &[
+    "431960",  // Wallpaper Engine
+    "250820",  // SteamVR
+    "388080",  // Borderless Gaming
+    "993090",  // Lossless Scaling
+    "228980",  // Steamworks Common Redistributables
+    "1009850", // Proton Experimental
+    "1493710", // Proton Experimental
+    "1070560", // Steam Linux Runtime
+    "1391110", // Steam Linux Runtime
+];
+
+pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>) {
+    let settings = load_settings(app);
+    let steam_games = scan_steam_games();
+    let epic_games = scan_epic_games();
+    let other_games = scan_other_launcher_games();
+
+    let mut running_ids = HashSet::new();
+    let mut matched_pids: HashSet<u32> = HashSet::new();
+
+    if let Some(running_appid) = detect_running_steam_appid() {
+        if !IGNORED_UTILITY_APPIDS.contains(&running_appid.as_str())
+            && steam_games.iter().any(|g| g.id == running_appid)
+        {
+            running_ids.insert(running_appid);
+        }
+    }
+
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+
+    let steam_dirs: Vec<(String, String)> = steam_games
+        .iter()
+        .filter(|g| !IGNORED_UTILITY_APPIDS.contains(&g.id.as_str()))
+        .filter_map(|g| {
+            g.install_dir.as_ref().map(|dir| {
+                (
+                    g.id.clone(),
+                    format!("{}\\", normalize_win_path(dir).trim_end_matches('\\')),
+                )
+            })
+        })
+        .collect();
+
+    let epic_targets: Vec<(
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        &'static [&'static str],
+    )> = epic_games
+        .iter()
+        .map(|g| {
+            let dir_prefix = g
+                .install_dir
+                .as_ref()
+                .map(|dir| format!("{}\\", normalize_win_path(dir).trim_end_matches('\\')));
+            let exe_norm = g.exe_path.as_ref().map(|p| normalize_win_path(p));
+            let exe_fname = g
+                .exe_path
+                .as_ref()
+                .and_then(|p| Path::new(p).file_name())
+                .map(|n| n.to_string_lossy().to_ascii_lowercase());
+            let known = epic_known_process_names(&g.name);
+            (g.id.clone(), dir_prefix, exe_norm, exe_fname, known)
+        })
+        .collect();
+
+    let other_targets: Vec<(
+        String,
+        Option<String>,
+        Option<String>,
+        &'static [&'static str],
+    )> = other_games
+        .iter()
+        .map(|g| {
+            let dir_prefix = g
+                .install_dir
+                .as_ref()
+                .map(|dir| format!("{}\\", normalize_win_path(dir).trim_end_matches('\\')));
+            let exe_norm = if g.source == "riot" || g.source == "battlenet" {
+                None
+            } else {
+                g.exe_path.as_ref().map(|p| normalize_win_path(p))
+            };
+            let known = known_external_process_names(&g.id, &g.name);
+            (g.id.clone(), dir_prefix, exe_norm, known)
+        })
+        .collect();
+
+    let local_exes: Vec<(String, String, Option<String>)> = settings
+        .custom_games
+        .iter()
+        .map(|cg| {
+            let norm = normalize_win_path(&cg.exe_path);
+            let fname = Path::new(&cg.exe_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase());
+            (cg.id.clone(), norm, fname)
+        })
+        .collect();
+
+    for (pid, proc_info) in sys.processes() {
+        let Some(exe) = proc_info.exe() else {
+            continue;
+        };
+        let proc_path = normalize_win_path(&exe.to_string_lossy());
+        let proc_name = exe
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase());
+        let pid_u32 = pid.as_u32();
+
+        for (id, dir_prefix) in &steam_dirs {
+            if proc_path.starts_with(dir_prefix) {
+                running_ids.insert(id.clone());
+                matched_pids.insert(pid_u32);
+            }
+        }
+
+        let is_epic_helper = proc_name
+            .as_deref()
+            .map(is_ignored_epic_helper_process)
+            .unwrap_or(false);
+        if !is_epic_helper {
+            for (id, dir_prefix, exe_norm, exe_fname, known_names) in &epic_targets {
+                let by_dir = dir_prefix
+                    .as_ref()
+                    .map(|p| proc_path.starts_with(p))
+                    .unwrap_or(false);
+                let by_exe = exe_norm
+                    .as_ref()
+                    .map(|p| proc_path == *p)
+                    .unwrap_or(false);
+                let by_fname = exe_fname.is_some() && *exe_fname == proc_name;
+                let by_known = proc_name
+                    .as_deref()
+                    .map(|pn| known_names.contains(&pn))
+                    .unwrap_or(false);
+                if by_dir || by_exe || by_fname || by_known {
+                    running_ids.insert(id.clone());
+                    matched_pids.insert(pid_u32);
+                }
+            }
+        }
+
+        let is_other_helper = proc_name
+            .as_deref()
+            .map(is_ignored_launcher_helper)
+            .unwrap_or(false);
+        if !is_other_helper {
+            for (id, dir_prefix, exe_norm, known_names) in &other_targets {
+                let by_dir = dir_prefix
+                    .as_ref()
+                    .map(|p| proc_path.starts_with(p))
+                    .unwrap_or(false);
+                let by_exe = exe_norm
+                    .as_ref()
+                    .map(|p| proc_path == *p)
+                    .unwrap_or(false);
+                let by_known = proc_name
+                    .as_deref()
+                    .map(|pn| known_names.contains(&pn))
+                    .unwrap_or(false);
+                if by_dir || by_exe || by_known {
+                    running_ids.insert(id.clone());
+                    matched_pids.insert(pid_u32);
+                }
+            }
+        }
+
+        for (id, norm_exe, fname) in &local_exes {
+            if proc_path == *norm_exe || (fname.is_some() && *fname == proc_name) {
+                running_ids.insert(id.clone());
+                matched_pids.insert(pid_u32);
+            }
+        }
+    }
+
+    (running_ids.into_iter().collect(), matched_pids.into_iter().collect())
+}
+
+#[tauri::command]
+pub fn get_running_games(app: AppHandle) -> Vec<String> {
+    collect_running_games_and_pids(&app).0
+}
+
+#[tauri::command]
+pub fn stop_game(
+    app: AppHandle,
+    id: String,
+    source: String,
+    exe_path: Option<String>,
+) -> Result<(), String> {
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+
+    let mut target_pids: Vec<u32> = Vec::new();
+
+    if source == "steam" {
+        let steam_games = scan_steam_games();
+        let dir_prefix = steam_games
+            .into_iter()
+            .find(|g| g.id == id)
+            .and_then(|g| g.install_dir)
+            .map(|dir| format!("{}\\", normalize_win_path(&dir).trim_end_matches('\\')))
+            .ok_or_else(|| "Dossier d'installation Steam introuvable".to_string())?;
+
+        for (pid, proc_info) in sys.processes() {
+            let Some(exe) = proc_info.exe() else {
+                continue;
+            };
+            let proc_path = normalize_win_path(&exe.to_string_lossy());
+            if proc_path.starts_with(&dir_prefix) {
+                target_pids.push(pid.as_u32());
+            }
+        }
+    } else if source == "epic" {
+        let epic_game = scan_epic_games()
+            .into_iter()
+            .find(|g| g.id == id)
+            .ok_or_else(|| "Jeu Epic Games introuvable".to_string())?;
+        let dir_prefix = epic_game
+            .install_dir
+            .as_ref()
+            .map(|dir| format!("{}\\", normalize_win_path(dir).trim_end_matches('\\')));
+        let resolved_exe = exe_path.or(epic_game.exe_path);
+        let norm_exe = resolved_exe.as_ref().map(|p| normalize_win_path(p));
+        let exe_fname = resolved_exe
+            .as_ref()
+            .and_then(|p| Path::new(p).file_name())
+            .map(|n| n.to_string_lossy().to_ascii_lowercase());
+        let known_names = epic_known_process_names(&epic_game.name);
+
+        for (pid, proc_info) in sys.processes() {
+            let Some(exe) = proc_info.exe() else {
+                continue;
+            };
+            let proc_path = normalize_win_path(&exe.to_string_lossy());
+            let proc_name = exe
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase());
+            if proc_name
+                .as_deref()
+                .map(is_ignored_epic_helper_process)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let by_dir = dir_prefix
+                .as_ref()
+                .map(|p| proc_path.starts_with(p))
+                .unwrap_or(false);
+            let by_exe = norm_exe
+                .as_ref()
+                .map(|p| proc_path == *p)
+                .unwrap_or(false);
+            let by_fname = exe_fname.is_some() && exe_fname == proc_name;
+            let by_known = proc_name
+                .as_deref()
+                .map(|pn| known_names.contains(&pn))
+                .unwrap_or(false);
+            if by_dir || by_exe || by_fname || by_known {
+                target_pids.push(pid.as_u32());
+            }
+        }
+    } else if is_external_launcher_source(&source) {
+        let target_game = scan_other_launcher_games()
+            .into_iter()
+            .find(|g| g.id == id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?;
+        let dir_prefix = target_game
+            .install_dir
+            .as_ref()
+            .map(|dir| format!("{}\\", normalize_win_path(dir).trim_end_matches('\\')));
+        let known_names = known_external_process_names(&target_game.id, &target_game.name);
+        let exe_norm = if target_game.source == "riot" || target_game.source == "battlenet" {
+            None
+        } else {
+            exe_path
+                .or(target_game.exe_path)
+                .map(|p| normalize_win_path(&p))
+        };
+
+        for (pid, proc_info) in sys.processes() {
+            let Some(exe) = proc_info.exe() else {
+                continue;
+            };
+            let proc_path = normalize_win_path(&exe.to_string_lossy());
+            let proc_name = exe
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase());
+            if proc_name
+                .as_deref()
+                .map(is_ignored_launcher_helper)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let by_dir = dir_prefix
+                .as_ref()
+                .map(|p| proc_path.starts_with(p))
+                .unwrap_or(false);
+            let by_exe = exe_norm
+                .as_ref()
+                .map(|p| proc_path == *p)
+                .unwrap_or(false);
+            let by_known = proc_name
+                .as_deref()
+                .map(|pn| known_names.contains(&pn))
+                .unwrap_or(false);
+            if by_dir || by_exe || by_known {
+                target_pids.push(pid.as_u32());
+            }
+        }
+    } else {
+        let settings = load_settings(&app);
+        let resolved_exe = exe_path.or_else(|| {
+            settings
+                .custom_games
+                .into_iter()
+                .find(|g| g.id == id)
+                .map(|g| g.exe_path)
+        });
+        let path_str = resolved_exe.ok_or_else(|| "Chemin .exe introuvable".to_string())?;
+        let norm_exe = normalize_win_path(&path_str);
+        let fname = Path::new(&path_str)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase());
+
+        for (pid, proc_info) in sys.processes() {
+            let Some(exe) = proc_info.exe() else {
+                continue;
+            };
+            let proc_path = normalize_win_path(&exe.to_string_lossy());
+            let proc_name = exe
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase());
+            if proc_path == norm_exe || (fname.is_some() && fname == proc_name) {
+                target_pids.push(pid.as_u32());
+            }
+        }
+    }
+
+    if target_pids.is_empty() {
+        return Err("Aucun processus actif détecté pour ce jeu".to_string());
+    }
+
+    let mut killed_any = false;
+    for pid in target_pids {
+        let status = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        if matches!(status, Ok(s) if s.success()) {
+            killed_any = true;
+        } else if let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) {
+            if p.kill() {
+                killed_any = true;
+            }
+        }
+    }
+
+    if killed_any {
+        Ok(())
+    } else {
+        Err("Impossible d'arrêter le processus du jeu".to_string())
+    }
+}
+
+#[tauri::command]
+pub fn update_preferences(
+    app: AppHandle,
+    preferences: PreferencesPayload,
+) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    settings.accent_palette = preferences.accent_palette;
+    settings.show_friends = preferences.show_friends;
+    settings.show_favorites_bar = preferences.show_favorites_bar;
+    settings.show_profile_pill = preferences.show_profile_pill;
+    settings.show_hero_teaser = preferences.show_hero_teaser;
+    settings.right_list_count = preferences.right_list_count.clamp(4, 16);
+    settings.glass_intensity = preferences.glass_intensity;
+    settings.hero_vignette = preferences.hero_vignette;
+    settings.reduced_motion = preferences.reduced_motion;
+    settings.default_sort = preferences.default_sort;
+    settings.hide_unplayed_quick = preferences.hide_unplayed_quick;
+    settings.minimize_on_launch = preferences.minimize_on_launch;
+    settings.process_poll_secs = preferences.process_poll_secs.clamp(2, 15);
+    settings.language = match preferences.language.trim().to_ascii_lowercase().as_str() {
+        "en" | "es" | "de" | "fr" => preferences.language.trim().to_ascii_lowercase(),
+        _ => "fr".to_string(),
+    };
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn update_profile_customization(
+    app: AppHandle,
+    profile: ProfileCustomization,
+) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    let clean_mode = match profile.status_mode.trim() {
+        "online" | "busy" | "away" | "offline" => profile.status_mode.trim().to_string(),
+        _ => "auto".to_string(),
+    };
+    let clean_ring = match profile.accent_ring.trim() {
+        "white" | "emerald" | "sky" | "amber" | "violet" => profile.accent_ring.trim().to_string(),
+        _ => "none".to_string(),
+    };
+    settings.profile_custom = ProfileCustomization {
+        display_name: profile.display_name.trim().to_string(),
+        avatar_path: profile.avatar_path.trim().to_string(),
+        banner_path: profile.banner_path.trim().to_string(),
+        status_mode: clean_mode,
+        status_text: profile.status_text.trim().to_string(),
+        accent_ring: clean_ring,
+    };
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn reset_custom_heroes(app: AppHandle) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    settings.custom_heroes.clear();
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn open_app_data_folder(app: AppHandle) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Dossier introuvable: {e}"))?;
+    let _ = fs::create_dir_all(&dir);
+    Command::new("explorer.exe")
+        .arg(dir)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Impossible d'ouvrir le dossier: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_settings(app: AppHandle) -> AppSettings {
+    load_settings(&app)
+}
+
+#[tauri::command]
+pub fn save_settings(
+    app: AppHandle,
+    steam_api_key: String,
+    steam_id: String,
+) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    settings.steam_api_key = steam_api_key.trim().to_string();
+    settings.steam_id = steam_id.trim().to_string();
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn toggle_favorite(app: AppHandle, game_id: String) -> Result<Vec<String>, String> {
+    let mut settings = load_settings(&app);
+    if let Some(pos) = settings.favorites.iter().position(|id| id == &game_id) {
+        settings.favorites.remove(pos);
+    } else {
+        settings.favorites.push(game_id);
+    }
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings.favorites)
+}
+
+#[tauri::command]
+pub fn add_custom_game(
+    app: AppHandle,
+    name: String,
+    exe_path: String,
+    hero_url: Option<String>,
+    cover_url: Option<String>,
+) -> Result<CustomGame, String> {
+    let clean_name = name.trim().to_string();
+    let clean_exe = exe_path.trim().to_string();
+    if clean_name.is_empty() || clean_exe.is_empty() {
+        return Err("Le nom et le chemin .exe sont requis".to_string());
+    }
+    if !Path::new(&clean_exe).exists() {
+        return Err("Le fichier .exe sélectionné n'existe pas".to_string());
+    }
+
+    let id = format!("local_{}", now_unix());
+    let custom = CustomGame {
+        id,
+        name: clean_name,
+        exe_path: clean_exe,
+        hero_url: hero_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        cover_url: cover_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        last_played: 0,
+    };
+
+    let mut settings = load_settings(&app);
+    settings.custom_games.push(custom.clone());
+    save_settings_to_disk(&app, &settings)?;
+    Ok(custom)
+}
+
+#[tauri::command]
+pub fn remove_custom_game(app: AppHandle, game_id: String) -> Result<(), String> {
+    let mut settings = load_settings(&app);
+    settings.custom_games.retain(|g| g.id != game_id);
+    settings.favorites.retain(|id| id != &game_id);
+    save_settings_to_disk(&app, &settings)
+}
+
+#[tauri::command]
+pub async fn get_steam_social() -> Result<Option<SteamSocialData>, String> {
+    Ok(fetch_auto_steam_social().await)
+}
+
+static HD_BACKDROP_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+#[tauri::command]
+pub async fn get_hd_backdrop(appid: String) -> Option<String> {
+    let key = appid.trim().to_string();
+    if key.is_empty() {
+        return None;
+    }
+
+    let cache = HD_BACKDROP_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.get(&key) {
+            return Some(cached.clone());
+        }
+    }
+
+    let resolved = if let Some((hero, _)) = curated_external_artwork(&key, &key) {
+        Some(hero)
+    } else {
+        fetch_hd_backdrop(&key).await
+    };
+    if let Some(ref val) = resolved {
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(key, val.clone());
+        }
+    }
+    resolved
+}
+
+static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<String, GameDetails>>> = OnceLock::new();
+
+#[tauri::command]
+pub async fn get_game_details(appid: String) -> Option<GameDetails> {
+    let key = appid.trim().to_string();
+    if key.is_empty() {
+        return None;
+    }
+
+    let cache = GAME_DETAILS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.get(&key) {
+            return Some(cached.clone());
+        }
+    }
+
+    let resolved = if let Some(ext) = get_external_game_details(&key) {
+        Some(ext)
+    } else if key.contains(':') || key.starts_with("epic_") {
+        get_epic_game_details(&key)
+    } else {
+        fetch_game_details(&key).await
+    };
+    if let Some(ref val) = resolved {
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(key, val.clone());
+        }
+    }
+    resolved
+}
+
+static ACHIEVEMENTS_CACHE: OnceLock<Mutex<HashMap<String, GameAchievementsSummary>>> =
+    OnceLock::new();
+
+#[tauri::command]
+pub async fn get_game_achievements(
+    app: AppHandle,
+    appid: String,
+) -> Option<GameAchievementsSummary> {
+    let key = appid.trim().to_string();
+    if key.is_empty() {
+        return None;
+    }
+
+    let cache = ACHIEVEMENTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.get(&key) {
+            return Some(cached.clone());
+        }
+    }
+
+    let api_key = load_settings(&app).steam_api_key;
+    let resolved = fetch_game_achievements(&key, &api_key).await;
+    if let Some(ref val) = resolved {
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(key, val.clone());
+        }
+    }
+    resolved
+}
+
+#[tauri::command]
+pub fn update_discord_settings(
+    app: AppHandle,
+    _enabled: bool,
+    _client_id: String,
+    webhook_url: String,
+) -> Result<AppSettings, String> {
+    let clean_webhook = webhook_url.trim().to_string();
+    if !clean_webhook.is_empty()
+        && !(clean_webhook.starts_with("https://discord.com/api/webhooks/")
+            || clean_webhook.starts_with("https://discordapp.com/api/webhooks/"))
+    {
+        return Err(
+            "L'URL Webhook doit commencer par https://discord.com/api/webhooks/".to_string(),
+        );
+    }
+
+    let mut settings = load_settings(&app);
+    settings.discord_rpc_enabled = true;
+    settings.discord_client_id = String::new();
+    settings.discord_webhook_url = clean_webhook;
+    save_settings_to_disk(&app, &settings)?;
+
+    let active_game = detect_active_game_name(&app);
+    discord_rpc::sync_discord_presence(
+        true,
+        discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
+        active_game.as_deref(),
+    );
+
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn get_boost_status() -> BoostStatus {
+    optimizer::get_boost_status()
+}
+
+#[tauri::command]
+pub fn update_boost_settings(
+    app: AppHandle,
+    boost_settings: BoostSettings,
+) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    settings.boost = boost_settings;
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn run_manual_boost(app: AppHandle) -> BoostStatus {
+    let settings = load_settings(&app);
+    let label = detect_active_game_name(&app).unwrap_or_else(|| "Kuro".to_string());
+    optimizer::activate_boost_for_launch(&settings.boost, &label, None)
+}
+
+#[tauri::command]
+pub fn apply_boost_preset(app: AppHandle, preset: String) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    settings.boost = optimizer::preset_to_settings(&preset);
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn set_game_boost_config(
+    app: AppHandle,
+    game_id: String,
+    profile: String,
+    launch_args: String,
+) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    let clean_profile = profile.trim().to_ascii_lowercase();
+    if clean_profile.is_empty() || clean_profile == "inherit" {
+        settings.game_boost_profiles.remove(&game_id);
+    } else {
+        settings.game_boost_profiles.insert(game_id.clone(), clean_profile);
+    }
+    let clean_args = launch_args.trim().to_string();
+    if clean_args.is_empty() {
+        settings.game_launch_args.remove(&game_id);
+    } else {
+        settings.game_launch_args.insert(game_id, clean_args);
+    }
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn apply_windows_gaming_baseline(app: AppHandle) -> BoostStatus {
+    let settings = load_settings(&app);
+    optimizer::apply_windows_baseline_tweaks(&settings.boost)
+}
+
+#[tauri::command]
+pub fn restore_boost() -> BoostStatus {
+    optimizer::restore_after_game()
+}
+
+#[tauri::command]
+pub fn clean_shader_and_temp_cache() -> CacheCleanResult {
+    optimizer::clean_shader_and_temp_cache()
+}
+
+#[tauri::command]
+pub fn get_discord_rpc_status() -> DiscordRpcStatus {
+    discord_rpc::get_discord_rpc_status()
+}
+
+#[tauri::command]
+pub async fn send_capture_to_discord_webhook(
+    app: AppHandle,
+    path: String,
+) -> Result<String, String> {
+    capture::send_capture_to_discord_webhook(&app, path).await
+}
+
+#[tauri::command]
+pub fn set_custom_hero(
+    app: AppHandle,
+    game_id: String,
+    hero_url: String,
+) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    let clean = hero_url.trim().to_string();
+    if clean.is_empty() {
+        settings.custom_heroes.remove(&game_id);
+    } else {
+        settings.custom_heroes.insert(game_id, clean);
+    }
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn open_game_folder(
+    app: AppHandle,
+    id: String,
+    source: String,
+    exe_path: Option<String>,
+) -> Result<(), String> {
+    let target_dir = if source == "steam" {
+        scan_steam_games()
+            .into_iter()
+            .find(|g| g.id == id)
+            .and_then(|g| g.install_dir)
+            .ok_or_else(|| "Dossier d'installation Steam introuvable".to_string())?
+    } else if source == "epic" {
+        let epic_game = scan_epic_games().into_iter().find(|g| g.id == id);
+        epic_game
+            .as_ref()
+            .and_then(|g| g.install_dir.clone())
+            .or_else(|| {
+                exe_path
+                    .as_deref()
+                    .or_else(|| epic_game.as_ref().and_then(|g| g.exe_path.as_deref()))
+                    .and_then(|p| Path::new(p).parent())
+                    .map(|p| p.to_string_lossy().to_string())
+            })
+            .ok_or_else(|| "Dossier d'installation Epic Games introuvable".to_string())?
+    } else {
+        let settings = load_settings(&app);
+        let resolved_exe = exe_path.or_else(|| {
+            settings
+                .custom_games
+                .into_iter()
+                .find(|g| g.id == id)
+                .map(|g| g.exe_path)
+        });
+        let path_str = resolved_exe.ok_or_else(|| "Chemin .exe introuvable".to_string())?;
+        Path::new(&path_str)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .ok_or_else(|| "Dossier parent introuvable".to_string())?
+    };
+
+    if !Path::new(&target_dir).exists() {
+        return Err(format!("Dossier introuvable: {target_dir}"));
+    }
+
+    Command::new("explorer")
+        .arg(&target_dir)
+        .spawn()
+        .map_err(|e| format!("Impossible d'ouvrir le dossier: {e}"))?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_replay_status(app: AppHandle) -> ReplayStatus {
+    capture::get_replay_status(&app)
+}
+
+#[tauri::command]
+pub fn start_replay_buffer(app: AppHandle) -> Result<ReplayStatus, String> {
+    capture::start_replay_buffer(&app)
+}
+
+#[tauri::command]
+pub fn stop_replay_buffer(app: AppHandle) -> ReplayStatus {
+    capture::stop_replay_buffer(&app)
+}
+
+#[tauri::command]
+pub fn save_replay_clip(app: AppHandle) -> Result<CaptureItem, String> {
+    capture::save_replay_clip(&app)
+}
+
+#[tauri::command]
+pub fn trim_clip(
+    app: AppHandle,
+    path: String,
+    start_sec: f64,
+    end_sec: f64,
+) -> Result<CaptureItem, String> {
+    capture::trim_clip(&app, path, start_sec, end_sec)
+}
+
+#[tauri::command]
+pub fn take_screenshot(app: AppHandle) -> Result<CaptureItem, String> {
+    capture::take_screenshot(&app)
+}
+
+#[tauri::command]
+pub fn list_captures(app: AppHandle) -> Vec<CaptureItem> {
+    capture::list_captures(&app)
+}
+
+#[tauri::command]
+pub fn delete_capture(app: AppHandle, path: String) -> Result<(), String> {
+    capture::delete_capture(&app, path)
+}
+
+#[tauri::command]
+pub fn open_captures_folder(app: AppHandle) -> Result<(), String> {
+    capture::open_captures_folder(&app)
+}
+
+#[tauri::command]
+pub fn list_audio_devices() -> Vec<String> {
+    capture::list_audio_devices()
+}
+
+#[tauri::command]
+pub fn toggle_pin_capture(app: AppHandle, filename: String) -> Result<bool, String> {
+    capture::toggle_pin_capture(&app, filename)
+}
+
+#[tauri::command]
+pub fn copy_capture_to_clipboard(app: AppHandle, path: String) -> Result<(), String> {
+    capture::copy_capture_to_clipboard(&app, path)
+}
+
+#[tauri::command]
+pub fn compress_for_discord(app: AppHandle, path: String) -> Result<CaptureItem, String> {
+    capture::compress_for_discord(&app, path)
+}
+
+#[tauri::command]
+pub async fn share_clip_link(
+    app: AppHandle,
+    path: String,
+    expire_minutes: u32,
+) -> Result<ShareLinkResult, String> {
+    capture::share_clip_link(&app, path, expire_minutes).await
+}
+
+#[tauri::command]
+pub fn get_clip_waveform(app: AppHandle, path: String) -> Result<Vec<f32>, String> {
+    capture::get_clip_waveform(&app, path)
+}
+
+#[tauri::command]
+pub fn capture_clip_frame(
+    app: AppHandle,
+    path: String,
+    time_sec: f64,
+) -> Result<CaptureItem, String> {
+    capture::capture_clip_frame(&app, path, time_sec)
+}
+
+#[tauri::command]
+pub fn rename_capture(
+    app: AppHandle,
+    filename: String,
+    title: String,
+) -> Result<Option<String>, String> {
+    capture::rename_capture(&app, filename, title)
+}
+
+#[tauri::command]
+pub fn add_timeline_bookmark(app: AppHandle, label: Option<String>) {
+    capture::add_timeline_bookmark(&app, label, "bookmark");
+}
+
+#[tauri::command]
+pub fn get_latest_overlay_toast() -> Option<OverlayToastPayload> {
+    overlay::get_latest_overlay_toast()
+}
+
+#[tauri::command]
+pub fn test_overlay_notification(app: AppHandle) {
+    overlay::show_overlay_notification_force(
+        &app,
+        "autoclip",
+        "Auto-Clip · ACE".to_string(),
+        "Aperçu de l'overlay en jeu".to_string(),
+    );
+}
+
+#[tauri::command]
+pub fn update_capture_settings(
+    app: AppHandle,
+    capture_settings: CaptureSettings,
+) -> Result<AppSettings, String> {
+    let prev = load_settings(&app);
+    let was_active = capture::get_replay_status(&app).active;
+    let need_restart = was_active
+        && (prev.capture.replay_duration != capture_settings.replay_duration
+            || prev.capture.fps != capture_settings.fps
+            || prev.capture.codec != capture_settings.codec
+            || prev.capture.quality != capture_settings.quality
+            || prev.capture.resolution != capture_settings.resolution
+            || prev.capture.include_cursor != capture_settings.include_cursor
+            || prev.capture.custom_captures_dir != capture_settings.custom_captures_dir
+            || prev.capture.audio_device != capture_settings.audio_device
+            || prev.capture.mic_device != capture_settings.mic_device
+            || prev.capture.mic_noise_suppression != capture_settings.mic_noise_suppression);
+
+    capture::sync_global_shortcuts(&app, &capture_settings)?;
+
+    let mut next = prev;
+    next.capture = capture_settings;
+    save_settings_to_disk(&app, &next)?;
+    capture::enforce_storage_limit(&app);
+
+    if need_restart {
+        capture::stop_replay_buffer_process();
+        let _ = capture::start_replay_buffer(&app);
+    }
+
+    Ok(next)
+}
+
+pub fn detect_active_game_name(app: &AppHandle) -> Option<String> {
+    let running = get_running_games(app.clone());
+    if let Some(first_id) = running.first() {
+        if let Some(name) = get_games(app.clone())
+            .into_iter()
+            .find(|g| &g.id == first_id)
+            .map(|g| g.name)
+        {
+            return Some(name);
+        }
+    }
+    watcher::detect_active_external_game()
+}
+
+#[tauri::command]
+pub fn install_cs2_gsi() -> Result<String, String> {
+    watcher::install_cs2_gsi_config()
+}
+
+#[tauri::command]
+pub fn install_dota2_gsi() -> Result<String, String> {
+    watcher::install_dota2_gsi_config()
+}
+
+fn parse_session_slot_weekday(date: &str, start_time: &str) -> Option<(usize, usize)> {
+    let mut dp = date.trim().split('-');
+    let y: i64 = dp.next()?.parse().ok()?;
+    let m: i64 = dp.next()?.parse().ok()?;
+    let d: i64 = dp.next()?.parse().ok()?;
+    let y_adj = y - if m <= 2 { 1 } else { 0 };
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = y_adj - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let weekday = ((days + 3).rem_euclid(7)) as usize;
+
+    let hh: u32 = start_time.trim().split(':').next()?.parse().ok()?;
+    let slot = match hh {
+        0..=7 => 0,
+        8..=11 => 1,
+        12..=17 => 2,
+        _ => 3,
+    };
+    Some((slot, weekday))
+}
+
+#[tauri::command]
+pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
+    let settings = load_settings(&app);
+    let games = get_games(app);
+    let mut name_lookup: HashMap<String, String> = HashMap::new();
+    for g in &games {
+        name_lookup.insert(g.id.clone(), g.name.clone());
+    }
+
+    let mut analytics = detect_steam_path()
+        .map(|p| read_steam_playtime_analytics(&p, &name_lookup))
+        .unwrap_or_default();
+
+    // Sum hourly_matrix for exact Steam total session minutes before merging non-Steam sessions
+    let mut total_session_mins: u64 = analytics
+        .hourly_matrix
+        .iter()
+        .flat_map(|row| row.iter())
+        .map(|&m| m as u64)
+        .sum();
+
+    // Merge tracked Epic & Local sessions into hourly matrix, counts, and recent timeline
+    for mut sess in settings.tracked_sessions {
+        if sess.duration_mins == 0 {
+            continue;
+        }
+        if let Some(resolved_name) = name_lookup.get(&sess.game_id) {
+            sess.game_name = resolved_name.clone();
+        }
+        if let Some((slot, weekday)) = parse_session_slot_weekday(&sess.date, &sess.start_time) {
+            analytics.hourly_matrix[slot][weekday] =
+                analytics.hourly_matrix[slot][weekday].saturating_add(sess.duration_mins);
+        }
+        let day_entry = analytics
+            .game_daily_minutes
+            .entry(sess.game_id.clone())
+            .or_default()
+            .entry(sess.date.clone())
+            .or_insert(0);
+        if sess.duration_mins > *day_entry {
+            *day_entry = sess.duration_mins;
+        }
+        total_session_mins = total_session_mins.saturating_add(sess.duration_mins as u64);
+        analytics.total_sessions += 1;
+        analytics.recent_sessions.push(sess);
+    }
+
+    // Merge live tracked minutes (max per game+date so active/non-Steam sessions appear too)
+    for (game_id, day_map) in settings.game_daily_playtime {
+        let entry = analytics.game_daily_minutes.entry(game_id).or_default();
+        for (date, mins) in day_map {
+            let cur = entry.entry(date).or_insert(0);
+            if mins > *cur {
+                *cur = mins;
+            }
+        }
+    }
+
+    if analytics.total_sessions > 0 {
+        analytics.avg_session_mins =
+            (total_session_mins / analytics.total_sessions as u64) as u32;
+    }
+
+    analytics
+        .recent_sessions
+        .sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    analytics.recent_sessions.truncate(20);
+
+    let mut recomputed_daily: HashMap<String, u32> = HashMap::new();
+    for day_map in analytics.game_daily_minutes.values() {
+        for (date, mins) in day_map {
+            *recomputed_daily.entry(date.clone()).or_insert(0) += *mins;
+        }
+    }
+    analytics.daily_totals = recomputed_daily;
+    analytics
+}

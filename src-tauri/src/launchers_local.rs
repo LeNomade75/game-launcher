@@ -1,0 +1,1180 @@
+use serde_json::Value;
+use std::collections::HashSet;
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use winreg::enums::HKEY_LOCAL_MACHINE;
+use winreg::RegKey;
+
+use crate::models::{Game, GameDetails};
+
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+struct CuratedAsset {
+    hero_url: &'static str,
+    cover_url: &'static str,
+    description: &'static str,
+    developer: &'static str,
+    publisher: &'static str,
+    genres: &'static [&'static str],
+    screenshots: &'static [&'static str],
+}
+
+fn curated_asset_for_key(key: &str) -> Option<&'static CuratedAsset> {
+    let norm = key.trim().to_ascii_lowercase();
+    if norm.contains("valorant") {
+        return Some(&CuratedAsset {
+            hero_url: "https://media.valorant-api.com/maps/7eaecc1b-4337-bbf6-6ab9-04b8f06b3319/splash.png",
+            cover_url: "https://media.valorant-api.com/agents/add6443a-41bd-e414-f6ad-e58d267f4e95/fullportrait.png",
+            description: "Jeu de tir tactique 5v5 basé sur les compétences d'agents, mêlant précision balistique et capacités uniques.",
+            developer: "Riot Games",
+            publisher: "Riot Games",
+            genres: &["FPS tactique", "Compétitif", "Action"],
+            screenshots: &[
+                "https://media.valorant-api.com/maps/7eaecc1b-4337-bbf6-6ab9-04b8f06b3319/splash.png",
+                "https://media.valorant-api.com/maps/2bee0dc9-4ffe-519b-1cbd-7fbe763a6047/splash.png",
+                "https://media.valorant-api.com/maps/e2ad5c54-4114-a870-9641-8ea21279579a/splash.png",
+            ],
+        });
+    }
+    if norm.contains("league_of_legends") || norm.contains("league of legends") {
+        return Some(&CuratedAsset {
+            hero_url: "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Jinx_0.jpg",
+            cover_url: "https://ddragon.leagueoflegends.com/cdn/img/champion/loading/Jinx_0.jpg",
+            description: "MOBA stratégique en 5 contre 5 avec plus de 160 champions aux mécaniques uniques dans la Faille de l'invocateur.",
+            developer: "Riot Games",
+            publisher: "Riot Games",
+            genres: &["MOBA", "Stratégie", "Compétitif"],
+            screenshots: &[
+                "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Jinx_0.jpg",
+                "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Ahri_0.jpg",
+                "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Yasuo_0.jpg",
+                "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Lux_0.jpg",
+            ],
+        });
+    }
+    if norm.contains("minecraft") {
+        return Some(&CuratedAsset {
+            hero_url: "https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/Homepage_Discover-our-games_MC-Vanilla-KeyArt_864x864.jpg",
+            cover_url: "https://www.minecraft.net/content/dam/games/minecraft/key-art/Games_Subnav_Minecraft-300x465.jpg",
+            description: "Jeu bac à sable emblématique d'exploration, construction et survie dans un monde infini en blocs.",
+            developer: "Mojang Studios",
+            publisher: "Xbox Game Studios",
+            genres: &["Sandbox", "Survie", "Aventure"],
+            screenshots: &[
+                "https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/Homepage_Discover-our-games_MC-Vanilla-KeyArt_864x864.jpg",
+            ],
+        });
+    }
+    if norm == "bacon" || norm.contains("runeterra") {
+        return Some(&CuratedAsset {
+            hero_url: "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/1a0c19d7924f8498e704f5c7e982b1d707f3f9a0-1920x1080.jpg",
+            cover_url: "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/1a0c19d7924f8498e704f5c7e982b1d707f3f9a0-1920x1080.jpg",
+            description: "Jeu de cartes stratégique dans l'univers de Runeterra mettant en scène champions, régions et synergies dynamiques.",
+            developer: "Riot Games",
+            publisher: "Riot Games",
+            genres: &["Jeu de cartes", "Stratégie"],
+            screenshots: &[],
+        });
+    }
+    if norm == "lion" || norm.contains("2xko") {
+        return Some(&CuratedAsset {
+            hero_url: "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/a7a265f2268f45a3d74b76e3f08c4cc1d3f5ee5d-1920x1080.jpg",
+            cover_url: "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/a7a265f2268f45a3d74b76e3f08c4cc1d3f5ee5d-1920x1080.jpg",
+            description: "Jeu de combat en tag-team 2v2 avec les champions emblématiques de League of Legends.",
+            developer: "Riot Games",
+            publisher: "Riot Games",
+            genres: &["Combat", "Action"],
+            screenshots: &[],
+        });
+    }
+    if norm == "prometheus" || norm.contains("overwatch") {
+        return Some(&CuratedAsset {
+            hero_url: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2357570/library_hero.jpg",
+            cover_url: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2357570/library_600x900.jpg",
+            description: "Hero shooter en équipe 5v5 se déroulant dans un futur optimiste avec plus de 40 héros dotés de capacités uniques.",
+            developer: "Blizzard Entertainment",
+            publisher: "Blizzard Entertainment",
+            genres: &["Hero Shooter", "FPS", "Compétitif"],
+            screenshots: &[
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2357570/library_hero.jpg",
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2357570/header.jpg",
+            ],
+        });
+    }
+    if norm == "auks" || norm.contains("call of duty") {
+        return Some(&CuratedAsset {
+            hero_url: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1938090/library_hero.jpg",
+            cover_url: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1938090/library_600x900.jpg",
+            description: "Expérience Call of Duty unifiée réunissant campagne, multijoueur compétitif, Zombies et Warzone.",
+            developer: "Activision / Treyarch / Infinity Ward",
+            publisher: "Activision",
+            genres: &["FPS", "Action", "Multijoueur"],
+            screenshots: &[
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1938090/library_hero.jpg",
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1938090/header.jpg",
+            ],
+        });
+    }
+    if norm == "fenris" || norm.contains("diablo iv") || norm.contains("diablo 4") {
+        return Some(&CuratedAsset {
+            hero_url: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2344520/library_hero.jpg",
+            cover_url: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2344520/library_600x900.jpg",
+            description: "Action-RPG sombre en monde ouvert à Sanctuaire face au retour de Lilith, Fille de la Haine.",
+            developer: "Blizzard Entertainment",
+            publisher: "Blizzard Entertainment",
+            genres: &["Action-RPG", "Hack & Slash"],
+            screenshots: &[
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2344520/library_hero.jpg",
+                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2344520/header.jpg",
+            ],
+        });
+    }
+    if norm == "hs_beta" || norm.contains("hearthstone") {
+        return Some(&CuratedAsset {
+            hero_url: "https://bnetcmsus-a.akamaihd.net/cms/blog_header/o0/O0G0Q74X1M6A1584479264784.jpg",
+            cover_url: "https://bnetcmsus-a.akamaihd.net/cms/blog_header/o0/O0G0Q74X1M6A1584479264784.jpg",
+            description: "Jeu de cartes stratégique effréné et accessible dans l'univers légendaire de Warcraft.",
+            developer: "Blizzard Entertainment",
+            publisher: "Blizzard Entertainment",
+            genres: &["Jeu de cartes", "Stratégie"],
+            screenshots: &[],
+        });
+    }
+    if norm == "wow" || norm.contains("world of warcraft") {
+        return Some(&CuratedAsset {
+            hero_url: "https://bnetcmsus-a.akamaihd.net/cms/blog_header/2g/2G409142M9P31724782461449.jpg",
+            cover_url: "https://bnetcmsus-a.akamaihd.net/cms/blog_header/2g/2G409142M9P31724782461449.jpg",
+            description: "MMORPG emblématique d'Azeroth à travers donjons, raids, exploration et affrontements PvP.",
+            developer: "Blizzard Entertainment",
+            publisher: "Blizzard Entertainment",
+            genres: &["MMORPG", "Aventure", "RPG"],
+            screenshots: &[],
+        });
+    }
+    if norm == "s2" || norm.contains("starcraft") {
+        return Some(&CuratedAsset {
+            hero_url: "https://bnetcmsus-a.akamaihd.net/cms/blog_header/x4/X492694787531521057435197.jpg",
+            cover_url: "https://bnetcmsus-a.akamaihd.net/cms/blog_header/x4/X492694787531521057435197.jpg",
+            description: "Jeu de stratégie en temps réel culte opposant Terrans, Zergs et Protoss dans le secteur de Koprulu.",
+            developer: "Blizzard Entertainment",
+            publisher: "Blizzard Entertainment",
+            genres: &["STR", "Compétitif"],
+            screenshots: &[],
+        });
+    }
+    None
+}
+
+pub fn curated_external_artwork(id_or_appid: &str, name: &str) -> Option<(String, String)> {
+    let asset = curated_asset_for_key(id_or_appid).or_else(|| curated_asset_for_key(name))?;
+    Some((asset.hero_url.to_string(), asset.cover_url.to_string()))
+}
+
+pub fn get_external_game_details(appid: &str) -> Option<GameDetails> {
+    let asset = curated_asset_for_key(appid)?;
+    let appid_lower = appid.trim().to_ascii_lowercase();
+    let display_name = match appid_lower.as_str() {
+        "valorant" => "VALORANT",
+        "league_of_legends" => "League of Legends",
+        "bacon" => "Legends of Runeterra",
+        "lion" => "2XKO",
+        "prometheus" => "Overwatch",
+        "auks" => "Call of Duty",
+        "fenris" => "Diablo IV",
+        "wow" => "World of Warcraft",
+        "hs_beta" => "Hearthstone",
+        "s2" => "StarCraft II",
+        other => other,
+    };
+    let mut shots: Vec<String> = asset.screenshots.iter().map(|s| s.to_string()).collect();
+    if shots.is_empty() && !asset.hero_url.is_empty() {
+        shots.push(asset.hero_url.to_string());
+    }
+    Some(GameDetails {
+        appid: appid.to_string(),
+        short_description: format!("{display_name} — {}", asset.description),
+        developers: vec![asset.developer.to_string()],
+        publishers: vec![asset.publisher.to_string()],
+        release_date: String::new(),
+        genres: asset.genres.iter().map(|s| s.to_string()).collect(),
+        metacritic_score: None,
+        screenshots: shots,
+        header_image: asset.hero_url.to_string(),
+    })
+}
+
+fn clean_exe_path(raw: &str) -> Option<String> {
+    let mut s = raw.trim().to_string();
+    if s.starts_with('"') {
+        if let Some(end_q) = s[1..].find('"') {
+            s = s[1..1 + end_q].to_string();
+        }
+    }
+    if let Some(idx) = s.rfind(',') {
+        let after = s[idx + 1..].trim();
+        if after.chars().all(|c| c.is_ascii_digit() || c == '-') && !after.is_empty() {
+            s = s[..idx].trim().to_string();
+        }
+    }
+    let clean = s.trim_matches('"').trim().to_string();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+fn dir_size_quick(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut sum = 0u64;
+    for e in entries.flatten().take(40) {
+        if let Ok(meta) = e.metadata() {
+            if meta.is_file() {
+                sum = sum.saturating_add(meta.len());
+            }
+        }
+    }
+    sum
+}
+
+fn slugify(s: &str) -> String {
+    let mut out = String::new();
+    let mut prev_us = false;
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_us = false;
+        } else if !prev_us && !out.is_empty() {
+            out.push('_');
+            prev_us = true;
+        }
+    }
+    out.trim_matches('_').to_string()
+}
+
+fn find_main_exe_in_dir(dir: &Path, preferred_hint: &str) -> Option<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return None;
+    };
+    let hint_lower = preferred_hint.to_ascii_lowercase();
+    let mut fallback: Option<String> = None;
+
+    for e in entries.flatten() {
+        let p = e.path();
+        if !p.is_file() {
+            continue;
+        }
+        let Some(ext) = p.extension().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !ext.eq_ignore_ascii_case("exe") {
+            continue;
+        }
+        let fname = e.file_name().to_string_lossy().to_ascii_lowercase();
+        if fname.contains("unins")
+            || fname.contains("crash")
+            || fname.contains("redist")
+            || fname.contains("setup")
+            || fname.contains("cleanup")
+            || fname.contains("launcher")
+            || fname.contains("anticheat")
+        {
+            continue;
+        }
+        let full = p.to_string_lossy().to_string();
+        if !hint_lower.is_empty() && fname.contains(&hint_lower.split_whitespace().next().unwrap_or("")) {
+            return Some(full);
+        }
+        if fallback.is_none() {
+            fallback = Some(full);
+        }
+    }
+    fallback
+}
+
+/* -------------------------------------------------------------------------
+   1. Riot Games (VALORANT, League of Legends, TFT, Legends of Runeterra, 2XKO)
+   ------------------------------------------------------------------------- */
+
+fn riot_product_display_name(product: &str) -> &'static str {
+    match product {
+        "valorant" => "VALORANT",
+        "league_of_legends" => "League of Legends",
+        "bacon" => "Legends of Runeterra",
+        "lion" => "2XKO",
+        _ => "Riot Game",
+    }
+}
+
+pub fn parse_riot_installs_json(raw: &str) -> (Option<String>, Vec<(String, String, String)>) {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return (None, Vec::new());
+    };
+    let rc_exe = v
+        .get("rc_live")
+        .or_else(|| v.get("rc_default"))
+        .and_then(|x| x.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let mut installs = Vec::new();
+    if let Some(map) = v.get("associated_client").and_then(|x| x.as_object()) {
+        for (install_dir, client_exe) in map {
+            let dir_norm = install_dir
+                .to_ascii_lowercase()
+                .replace('\\', "/");
+            let dir_trimmed = dir_norm.trim_end_matches('/');
+            let product = if dir_trimmed.ends_with("/league of legends")
+                || dir_trimmed.contains("/league of legends")
+            {
+                "league_of_legends"
+            } else if dir_trimmed.contains("runeterra") || dir_trimmed.contains("/bacon") {
+                "bacon"
+            } else if dir_trimmed.contains("2xko") || dir_trimmed.contains("/lion") {
+                "lion"
+            } else if dir_trimmed.ends_with("/valorant/live")
+                || dir_trimmed.ends_with("/valorant")
+                || dir_trimmed.contains("/valorant/live")
+            {
+                "valorant"
+            } else {
+                continue;
+            };
+            let exe = client_exe
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .or_else(|| rc_exe.clone())
+                .unwrap_or_default();
+            installs.push((
+                product.to_string(),
+                install_dir.trim_end_matches(&['/', '\\'][..]).to_string(),
+                exe,
+            ));
+        }
+    }
+    (rc_exe, installs)
+}
+
+fn scan_riot_games() -> Vec<Game> {
+    let program_data = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_string());
+    let riot_root = Path::new(&program_data).join("Riot Games");
+    let installs_file = riot_root.join("RiotClientInstalls.json");
+
+    let mut rc_exe: Option<String> = None;
+    let mut products: Vec<(String, Option<String>, String)> = Vec::new();
+    let mut seen_products: HashSet<String> = HashSet::new();
+
+    if let Ok(raw) = fs::read_to_string(&installs_file) {
+        let (default_rc, parsed) = parse_riot_installs_json(&raw);
+        rc_exe = default_rc;
+        for (product, dir, exe) in parsed {
+            if seen_products.insert(product.clone()) {
+                let dir_opt = if Path::new(&dir).exists() {
+                    Some(dir)
+                } else {
+                    None
+                };
+                if dir_opt.is_some() {
+                    products.push((product, dir_opt, exe));
+                }
+            }
+        }
+    }
+
+    // Fallback: inspect Metadata/*.live/*.product_settings.yaml for additional installed Riot titles
+    let meta_dir = riot_root.join("Metadata");
+    if let Ok(entries) = fs::read_dir(&meta_dir) {
+        for entry in entries.flatten() {
+            let folder = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if !folder.ends_with(".live") {
+                continue;
+            }
+            let product = folder.trim_end_matches(".live");
+            if product == "teamfighttactics" {
+                // TFT is launched inside the League of Legends client
+                continue;
+            }
+            if !matches!(product, "valorant" | "league_of_legends" | "bacon" | "lion") {
+                continue;
+            }
+            if seen_products.contains(product) {
+                continue;
+            }
+            let settings_yaml = entry.path().join(format!("{folder}.product_settings.yaml"));
+            if let Ok(yaml) = fs::read_to_string(&settings_yaml) {
+                let install_dir = yaml.lines().find_map(|line| {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("product_install_full_path:") {
+                        let clean = rest.trim().trim_matches('"').trim_matches('\'').to_string();
+                        if !clean.is_empty() && Path::new(&clean).exists() {
+                            return Some(clean);
+                        }
+                    }
+                    None
+                });
+                if let Some(dir) = install_dir {
+                    seen_products.insert(product.to_string());
+                    products.push((
+                        product.to_string(),
+                        Some(dir),
+                        rc_exe.clone().unwrap_or_default(),
+                    ));
+                }
+            }
+        }
+    }
+
+    products
+        .into_iter()
+        .map(|(product, install_dir, exe)| {
+            let name = riot_product_display_name(&product).to_string();
+            let (hero_url, cover_url) = curated_external_artwork(&product, &name).unwrap_or_default();
+            let size_on_disk = install_dir
+                .as_deref()
+                .map(|d| dir_size_quick(Path::new(d)))
+                .unwrap_or(0);
+            Game {
+                id: format!("riot_{product}"),
+                appid: Some(product),
+                name,
+                source: "riot".to_string(),
+                size_on_disk,
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path: if exe.is_empty() { rc_exe.clone() } else { Some(exe) },
+                install_dir,
+                hero_url,
+                logo_url: String::new(),
+                cover_url: cover_url.clone(),
+                icon_url: cover_url,
+                is_favorite: false,
+                tag: "Riot".to_string(),
+            }
+        })
+        .collect()
+}
+
+/* -------------------------------------------------------------------------
+   2. Battle.net (Overwatch, Call of Duty, Diablo IV, WoW, Hearthstone, SC2)
+   ------------------------------------------------------------------------- */
+
+pub fn extract_battlenet_uid(uninstall_str: &str) -> Option<String> {
+    let marker = "--uid=";
+    let idx = uninstall_str.find(marker)?;
+    let rest = &uninstall_str[idx + marker.len()..];
+    let uid: String = rest
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != '"')
+        .collect();
+    let clean = uid.trim().to_ascii_lowercase();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+pub fn battlenet_launch_code(uid: &str) -> String {
+    match uid.trim().to_ascii_lowercase().as_str() {
+        "prometheus" => "Pro".to_string(),
+        "auks" => "AUKS".to_string(),
+        "fenris" => "Fen".to_string(),
+        "wow" => "WoW".to_string(),
+        "wow_classic" => "WoWC".to_string(),
+        "hs_beta" => "WTCG".to_string(),
+        "hero" => "Hero".to_string(),
+        "s2" => "S2".to_string(),
+        "s1" => "S1".to_string(),
+        "diablo3" => "D3".to_string(),
+        "osi" => "OSI".to_string(),
+        "odin" => "ODIN".to_string(),
+        "lazr" => "LAZR".to_string(),
+        "fore" => "FORE".to_string(),
+        "wlby" => "WLBY".to_string(),
+        "viper" => "VIPR".to_string(),
+        "rtro" => "RTRO".to_string(),
+        "w3" => "W3".to_string(),
+        "zeus" => "ZEUS".to_string(),
+        other => other.to_ascii_uppercase(),
+    }
+}
+
+fn find_battlenet_client_exe() -> Option<String> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    for base in [
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Battle.net",
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Battle.net",
+    ] {
+        if let Ok(key) = hklm.open_subkey(base) {
+            if let Ok(icon) = key.get_value::<String, _>("DisplayIcon") {
+                if let Some(clean) = clean_exe_path(&icon) {
+                    if Path::new(&clean).exists() {
+                        return Some(clean);
+                    }
+                }
+            }
+            if let Ok(loc) = key.get_value::<String, _>("InstallLocation") {
+                let candidate = Path::new(loc.trim()).join("Battle.net.exe");
+                if candidate.exists() {
+                    return Some(candidate.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    let default_exe = Path::new(r"C:\Program Files (x86)\Battle.net\Battle.net.exe");
+    if default_exe.exists() {
+        return Some(default_exe.to_string_lossy().to_string());
+    }
+    None
+}
+
+fn scan_battlenet_games() -> Vec<Game> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for root_path in [
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+    ] {
+        let Ok(root) = hklm.open_subkey(root_path) else {
+            continue;
+        };
+        for name_res in root.enum_keys() {
+            let Ok(sub_name) = name_res else {
+                continue;
+            };
+            let Ok(sub) = root.open_subkey(&sub_name) else {
+                continue;
+            };
+            let Ok(uninstall) = sub.get_value::<String, _>("UninstallString") else {
+                continue;
+            };
+            if !uninstall.to_ascii_lowercase().contains("blizzard uninstaller") {
+                continue;
+            }
+            let Some(uid) = extract_battlenet_uid(&uninstall) else {
+                continue;
+            };
+            if uid == "battle.net" || uid == "bna" || seen.contains(&uid) {
+                continue;
+            }
+
+            let display_name = sub
+                .get_value::<String, _>("DisplayName")
+                .unwrap_or_else(|_| sub_name.clone());
+            let install_dir = sub
+                .get_value::<String, _>("InstallLocation")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && Path::new(s).exists());
+            if install_dir.is_none() {
+                continue;
+            }
+
+            let exe_path = sub
+                .get_value::<String, _>("DisplayIcon")
+                .ok()
+                .and_then(|s| clean_exe_path(&s))
+                .filter(|p| Path::new(p).exists())
+                .or_else(|| {
+                    install_dir
+                        .as_deref()
+                        .and_then(|d| find_main_exe_in_dir(Path::new(d), &display_name))
+                });
+
+            seen.insert(uid.clone());
+            let (hero_url, cover_url) =
+                curated_external_artwork(&uid, &display_name).unwrap_or_default();
+            let size_on_disk = install_dir
+                .as_deref()
+                .map(|d| dir_size_quick(Path::new(d)))
+                .unwrap_or(0);
+
+            out.push(Game {
+                id: format!("bnet_{uid}"),
+                appid: Some(uid),
+                name: display_name,
+                source: "battlenet".to_string(),
+                size_on_disk,
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path,
+                install_dir,
+                hero_url,
+                logo_url: String::new(),
+                cover_url: cover_url.clone(),
+                icon_url: cover_url,
+                is_favorite: false,
+                tag: "Battle.net".to_string(),
+            });
+        }
+    }
+
+    out
+}
+
+/* -------------------------------------------------------------------------
+   3. Ubisoft Connect
+   ------------------------------------------------------------------------- */
+
+fn scan_ubisoft_games() -> Vec<Game> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut out = Vec::new();
+    let Ok(installs) = hklm.open_subkey(r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs") else {
+        return out;
+    };
+
+    for id_res in installs.enum_keys() {
+        let Ok(uid) = id_res else {
+            continue;
+        };
+        let Ok(sub) = installs.open_subkey(&uid) else {
+            continue;
+        };
+        let Ok(dir) = sub.get_value::<String, _>("InstallDir") else {
+            continue;
+        };
+        let clean_dir = dir.trim().trim_end_matches(&['/', '\\'][..]).to_string();
+        if clean_dir.is_empty() || !Path::new(&clean_dir).exists() {
+            continue;
+        }
+
+        let uninstall_path =
+            format!(r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install {uid}");
+        let name = hklm
+            .open_subkey(&uninstall_path)
+            .ok()
+            .and_then(|k| k.get_value::<String, _>("DisplayName").ok())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                Path::new(&clean_dir)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| format!("Ubisoft {uid}"))
+            });
+
+        let exe_path = find_main_exe_in_dir(Path::new(&clean_dir), &name);
+        out.push(Game {
+            id: format!("ubisoft_{uid}"),
+            appid: Some(uid),
+            name,
+            source: "ubisoft".to_string(),
+            size_on_disk: dir_size_quick(Path::new(&clean_dir)),
+            last_played: 0,
+            playtime_minutes: 0,
+            playtime_2weeks_minutes: 0,
+            exe_path,
+            install_dir: Some(clean_dir),
+            hero_url: String::new(),
+            logo_url: String::new(),
+            cover_url: String::new(),
+            icon_url: String::new(),
+            is_favorite: false,
+            tag: "Ubisoft".to_string(),
+        });
+    }
+
+    out
+}
+
+/* -------------------------------------------------------------------------
+   4. GOG Galaxy
+   ------------------------------------------------------------------------- */
+
+fn scan_gog_games() -> Vec<Game> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut out = Vec::new();
+    let Ok(games_key) = hklm.open_subkey(r"SOFTWARE\WOW6432Node\GOG.com\Games") else {
+        return out;
+    };
+
+    for gid_res in games_key.enum_keys() {
+        let Ok(gid) = gid_res else {
+            continue;
+        };
+        let Ok(sub) = games_key.open_subkey(&gid) else {
+            continue;
+        };
+        let Ok(name) = sub.get_value::<String, _>("gameName") else {
+            continue;
+        };
+        let dir = sub
+            .get_value::<String, _>("path")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && Path::new(s).exists());
+        let Some(install_dir) = dir else {
+            continue;
+        };
+        let exe_path = sub
+            .get_value::<String, _>("exe")
+            .ok()
+            .and_then(|s| clean_exe_path(&s))
+            .filter(|p| Path::new(p).exists())
+            .or_else(|| find_main_exe_in_dir(Path::new(&install_dir), &name));
+
+        out.push(Game {
+            id: format!("gog_{gid}"),
+            appid: Some(gid),
+            name,
+            source: "gog".to_string(),
+            size_on_disk: dir_size_quick(Path::new(&install_dir)),
+            last_played: 0,
+            playtime_minutes: 0,
+            playtime_2weeks_minutes: 0,
+            exe_path,
+            install_dir: Some(install_dir),
+            hero_url: String::new(),
+            logo_url: String::new(),
+            cover_url: String::new(),
+            icon_url: String::new(),
+            is_favorite: false,
+            tag: "GOG".to_string(),
+        });
+    }
+
+    out
+}
+
+/* -------------------------------------------------------------------------
+   5. EA App
+   ------------------------------------------------------------------------- */
+
+fn scan_ea_games() -> Vec<Game> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut out = Vec::new();
+    let mut seen_dirs: HashSet<String> = HashSet::new();
+
+    for base in [r"SOFTWARE\WOW6432Node\EA Games", r"SOFTWARE\EA Games"] {
+        let Ok(ea_root) = hklm.open_subkey(base) else {
+            continue;
+        };
+        for key_res in ea_root.enum_keys() {
+            let Ok(title) = key_res else {
+                continue;
+            };
+            let lower = title.to_ascii_lowercase();
+            if lower.contains("ea app")
+                || lower.contains("ea desktop")
+                || lower.contains("origin")
+                || lower.contains("anticheat")
+                || lower.contains("javelin")
+            {
+                continue;
+            }
+            let Ok(sub) = ea_root.open_subkey(&title) else {
+                continue;
+            };
+            let Ok(dir) = sub.get_value::<String, _>("Install Dir") else {
+                continue;
+            };
+            let clean_dir = dir.trim().trim_end_matches(&['/', '\\'][..]).to_string();
+            if clean_dir.is_empty() || !Path::new(&clean_dir).exists() {
+                continue;
+            }
+            let norm_dir = clean_dir.to_ascii_lowercase();
+            if !seen_dirs.insert(norm_dir) {
+                continue;
+            }
+            let display_name = sub
+                .get_value::<String, _>("DisplayName")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| title.clone());
+            let exe_path = find_main_exe_in_dir(Path::new(&clean_dir), &display_name);
+            let slug = slugify(&display_name);
+            out.push(Game {
+                id: format!("ea_{slug}"),
+                appid: Some(slug),
+                name: display_name,
+                source: "ea".to_string(),
+                size_on_disk: dir_size_quick(Path::new(&clean_dir)),
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path,
+                install_dir: Some(clean_dir),
+                hero_url: String::new(),
+                logo_url: String::new(),
+                cover_url: String::new(),
+                icon_url: String::new(),
+                is_favorite: false,
+                tag: "EA".to_string(),
+            });
+        }
+    }
+
+    out
+}
+
+/* -------------------------------------------------------------------------
+   6. Xbox / Microsoft Store (C..F:\XboxGames\*\Content\MicrosoftGame.Config)
+   ------------------------------------------------------------------------- */
+
+fn extract_xml_attr(tag: &str, attr: &str) -> Option<String> {
+    let needle = format!(r#"{attr}=""#);
+    let idx = tag.find(&needle)?;
+    let rest = &tag[idx + needle.len()..];
+    let end = rest.find('"')?;
+    let val = rest[..end].trim();
+    if val.is_empty() {
+        None
+    } else {
+        Some(val.to_string())
+    }
+}
+
+pub struct XboxConfigInfo {
+    pub name: String,
+    pub exe: Option<String>,
+    pub splash: Option<String>,
+    pub logo: Option<String>,
+}
+
+pub fn parse_xbox_game_config(xml: &str) -> Option<XboxConfigInfo> {
+    let mut name: Option<String> = None;
+    let mut exe: Option<String> = None;
+    let mut splash: Option<String> = None;
+    let mut logo: Option<String> = None;
+
+    for part in xml.split('<') {
+        if part.starts_with("ShellVisuals") || part.starts_with("Identity") {
+            if name.is_none() {
+                if let Some(n) = extract_xml_attr(part, "DefaultDisplayName") {
+                    if !n.starts_with("ms-resource:") {
+                        name = Some(n);
+                    }
+                }
+            }
+            if splash.is_none() {
+                splash = extract_xml_attr(part, "SplashScreenImage");
+            }
+            if logo.is_none() {
+                logo = extract_xml_attr(part, "Square480x480Logo")
+                    .or_else(|| extract_xml_attr(part, "StoreLogo"))
+                    .or_else(|| extract_xml_attr(part, "Square150x150Logo"));
+            }
+        }
+        if exe.is_none() && part.starts_with("Executable ") {
+            if let Some(e) = extract_xml_attr(part, "Name") {
+                exe = Some(e);
+            }
+        }
+    }
+
+    name.map(|n| XboxConfigInfo {
+        name: n,
+        exe,
+        splash,
+        logo,
+    })
+}
+
+fn scan_xbox_games() -> Vec<Game> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for drive in ["C", "D", "E", "F"] {
+        let root = PathBuf::from(format!(r"{drive}:\XboxGames"));
+        if !root.exists() {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let game_dir = entry.path();
+            if !game_dir.is_dir() {
+                continue;
+            }
+            let content_dir = game_dir.join("Content");
+            let cfg_path = content_dir.join("MicrosoftGame.Config");
+            let Ok(xml) = fs::read_to_string(&cfg_path) else {
+                continue;
+            };
+            let folder_name = entry.file_name().to_string_lossy().to_string();
+            let parsed = parse_xbox_game_config(&xml);
+            let name = parsed
+                .as_ref()
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| folder_name.clone());
+            if name.to_ascii_lowercase().contains("launcher") {
+                continue;
+            }
+            let slug = slugify(&name);
+            if slug.is_empty() || !seen.insert(slug.clone()) {
+                continue;
+            }
+
+            let rel_exe = parsed.as_ref().and_then(|c| c.exe.clone());
+            let exe_path = rel_exe
+                .map(|r| content_dir.join(r))
+                .filter(|p| p.exists())
+                .map(|p| p.to_string_lossy().to_string())
+                .or_else(|| find_main_exe_in_dir(&content_dir, &name));
+
+            let local_splash = parsed
+                .as_ref()
+                .and_then(|c| c.splash.as_deref())
+                .map(|r| content_dir.join(r))
+                .filter(|p| p.exists())
+                .map(|p| p.to_string_lossy().to_string());
+            let local_logo = parsed
+                .as_ref()
+                .and_then(|c| c.logo.as_deref())
+                .map(|r| content_dir.join(r))
+                .filter(|p| p.exists())
+                .map(|p| p.to_string_lossy().to_string());
+
+            let (curated_hero, curated_cover) =
+                curated_external_artwork(&slug, &name).unwrap_or_default();
+            let hero_url = local_splash.unwrap_or(curated_hero);
+            let cover_url = if !curated_cover.is_empty() {
+                curated_cover
+            } else {
+                local_logo.unwrap_or_default()
+            };
+
+            out.push(Game {
+                id: format!("xbox_{slug}"),
+                appid: Some(slug),
+                name,
+                source: "xbox".to_string(),
+                size_on_disk: dir_size_quick(&content_dir),
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path,
+                install_dir: Some(game_dir.to_string_lossy().to_string()),
+                hero_url,
+                logo_url: String::new(),
+                cover_url: cover_url.clone(),
+                icon_url: cover_url,
+                is_favorite: false,
+                tag: "Xbox".to_string(),
+            });
+        }
+    }
+
+    out
+}
+
+pub fn scan_other_launcher_games() -> Vec<Game> {
+    let mut games = Vec::new();
+    games.extend(scan_riot_games());
+    games.extend(scan_battlenet_games());
+    games.extend(scan_ubisoft_games());
+    games.extend(scan_gog_games());
+    games.extend(scan_ea_games());
+    games.extend(scan_xbox_games());
+    games
+}
+
+pub fn is_external_launcher_source(source: &str) -> bool {
+    matches!(
+        source,
+        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "xbox"
+    )
+}
+
+pub fn is_external_launcher_id(id: &str) -> bool {
+    id.starts_with("riot_")
+        || id.starts_with("bnet_")
+        || id.starts_with("ubisoft_")
+        || id.starts_with("gog_")
+        || id.starts_with("ea_")
+        || id.starts_with("xbox_")
+}
+
+pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
+    matches!(
+        proc_name,
+        "riotclientservices.exe"
+            | "riotclientux.exe"
+            | "riotclientuxrender.exe"
+            | "riotclientcrashhandler.exe"
+            | "vgc.exe"
+            | "vgtray.exe"
+            | "battle.net.exe"
+            | "agent.exe"
+            | "blizzard uninstaller.exe"
+            | "blizzarderror.exe"
+            | "upc.exe"
+            | "ubisoftgamelauncher.exe"
+            | "eadesktop.exe"
+            | "eabackgroundservice.exe"
+            | "ealauncher.exe"
+            | "eaconnect_microsoft.exe"
+            | "galaxyclient.exe"
+            | "galaxyclientservice.exe"
+            | "crashpad_handler.exe"
+            | "bootstrapper.exe"
+    )
+}
+
+pub fn known_external_process_names(id: &str, name: &str) -> &'static [&'static str] {
+    let id_l = id.to_ascii_lowercase();
+    let name_l = name.to_ascii_lowercase();
+    if id_l == "riot_valorant" || name_l.contains("valorant") {
+        &["valorant-win64-shipping.exe", "valorant.exe"]
+    } else if id_l == "riot_league_of_legends" || name_l.contains("league of legends") {
+        &["league of legends.exe", "leagueclient.exe", "leagueclientux.exe"]
+    } else if id_l == "riot_bacon" || name_l.contains("runeterra") {
+        &["lor.exe"]
+    } else if id_l == "riot_lion" || name_l.contains("2xko") {
+        &["2xko.exe", "lion-win64-shipping.exe"]
+    } else if id_l == "bnet_prometheus" || name_l.contains("overwatch") {
+        &["overwatch.exe"]
+    } else if id_l == "bnet_auks" || name_l.contains("call of duty") {
+        &["cod.exe", "blackops6.exe", "mwiii.exe", "warzone.exe"]
+    } else if id_l == "bnet_fenris" || name_l.contains("diablo iv") {
+        &["diablo iv.exe"]
+    } else if id_l == "bnet_wow" || name_l.contains("world of warcraft") {
+        &["wow.exe", "wowclassic.exe"]
+    } else if id_l == "bnet_hs_beta" || name_l.contains("hearthstone") {
+        &["hearthstone.exe"]
+    } else if id_l == "bnet_s2" || name_l.contains("starcraft") {
+        &["sc2_x64.exe", "sc2.exe"]
+    } else if id_l == "bnet_osi" || name_l.contains("diablo ii") {
+        &["d2r.exe"]
+    } else {
+        &[]
+    }
+}
+
+pub fn launch_external_launcher_game(
+    id: &str,
+    source: &str,
+    exe_path: Option<&str>,
+    extra_args: Option<&str>,
+) -> Result<(), String> {
+    let extra_tokens: Vec<&str> = extra_args
+        .map(|s| s.split_whitespace().collect())
+        .unwrap_or_default();
+
+    if source == "riot" {
+        let product = id.strip_prefix("riot_").unwrap_or(id);
+        let rc_exe = exe_path
+            .map(str::trim)
+            .filter(|p| !p.is_empty() && Path::new(p).exists())
+            .map(|p| p.to_string())
+            .or_else(|| {
+                let pd = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_string());
+                let raw = fs::read_to_string(Path::new(&pd).join(r"Riot Games\RiotClientInstalls.json")).ok()?;
+                parse_riot_installs_json(&raw).0
+            })
+            .ok_or_else(|| "RiotClientServices.exe introuvable".to_string())?;
+
+        Command::new(&rc_exe)
+            .args([
+                &format!("--launch-product={product}"),
+                "--launch-patchline=live",
+            ])
+            .spawn()
+            .map_err(|e| format!("Impossible de lancer Riot ({product}): {e}"))?;
+        return Ok(());
+    }
+
+    if source == "battlenet" {
+        let uid = id.strip_prefix("bnet_").unwrap_or(id);
+        if let Some(bnet_exe) = find_battlenet_client_exe() {
+            let code = battlenet_launch_code(uid);
+            Command::new(&bnet_exe)
+                .args([&format!("--exec=launch {code}")])
+                .spawn()
+                .map_err(|e| format!("Impossible de lancer Battle.net ({code}): {e}"))?;
+            return Ok(());
+        }
+        if let Some(exe) = exe_path.filter(|p| Path::new(p).exists()) {
+            let mut cmd = Command::new(exe);
+            if let Some(parent) = Path::new(exe).parent() {
+                cmd.current_dir(parent);
+            }
+            if !extra_tokens.is_empty() {
+                cmd.args(&extra_tokens);
+            }
+            cmd.spawn()
+                .map_err(|e| format!("Impossible de lancer {exe}: {e}"))?;
+            return Ok(());
+        }
+        return Err("Client Battle.net introuvable".to_string());
+    }
+
+    if source == "ubisoft" {
+        let uid = id.strip_prefix("ubisoft_").unwrap_or(id);
+        let uri = format!("uplay://launch/{uid}/0");
+        Command::new("cmd")
+            .args(["/C", "start", "", &uri])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Impossible de lancer Ubisoft ({uri}): {e}"))?;
+        return Ok(());
+    }
+
+    // GOG, EA, Xbox: launch resolved executable directly
+    let exe = exe_path
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && Path::new(p).exists())
+        .ok_or_else(|| format!("Exécutable introuvable pour {id}"))?;
+    let mut cmd = Command::new(exe);
+    if let Some(parent) = Path::new(exe).parent() {
+        cmd.current_dir(parent);
+    }
+    if !extra_tokens.is_empty() {
+        cmd.args(&extra_tokens);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Impossible de lancer {exe}: {e}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_riot_client_installs_json() {
+        let raw = r#"{
+            "associated_client": {
+                "D:/Jeux/Valorant/Riot Games/League of Legends/": "D:/Jeux/Valorant/Riot Games/Riot Client/RiotClientServices.exe",
+                "D:/Jeux/Valorant/Riot Games/VALORANT/live/": "D:/Jeux/Valorant/Riot Games/Riot Client/RiotClientServices.exe"
+            },
+            "rc_live": "D:/Jeux/Valorant/Riot Games/Riot Client/RiotClientServices.exe"
+        }"#;
+        let (rc, installs) = parse_riot_installs_json(raw);
+        assert!(rc.unwrap().ends_with("RiotClientServices.exe"));
+        assert_eq!(installs.len(), 2);
+        assert!(installs.iter().any(|(p, _, _)| p == "valorant"));
+        assert!(installs.iter().any(|(p, _, _)| p == "league_of_legends"));
+    }
+
+    #[test]
+    fn test_extract_battlenet_uid_and_product_code() {
+        let s = r#""C:\ProgramData\Battle.net\Agent\Blizzard Uninstaller.exe" --lang=frFR --uid=prometheus --displayname="Overwatch""#;
+        let uid = extract_battlenet_uid(s).expect("uid");
+        assert_eq!(uid, "prometheus");
+        assert_eq!(battlenet_launch_code(&uid), "Pro");
+        assert_eq!(battlenet_launch_code("auks"), "AUKS");
+    }
+
+    #[test]
+    fn test_parse_xbox_game_config() {
+        let xml = r#"<Game configVersion="1">
+          <Identity Name="Test.Game" Publisher="CN=Test" Version="1.0.0.0"/>
+          <ExecutableList>
+            <Executable Name="Game-Win64.exe" Id="Game"/>
+          </ExecutableList>
+          <ShellVisuals DefaultDisplayName="Halo Infinite" PublisherDisplayName="Xbox Game Studios"/>
+        </Game>"#;
+        let cfg = parse_xbox_game_config(xml).expect("parsed");
+        assert_eq!(cfg.name, "Halo Infinite");
+        assert_eq!(cfg.exe.as_deref(), Some("Game-Win64.exe"));
+    }
+}

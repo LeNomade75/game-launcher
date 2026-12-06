@@ -1,0 +1,349 @@
+import { useEffect, useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import { Gamepad2, Play, Plus, Search, Square, Star, X } from "lucide-react";
+import type { Game, GameSource, LibrarySortMode } from "../types";
+import { resolveImageSrc } from "../lib/tauri";
+import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
+import { useI18n } from "../lib/i18n";
+
+type FilterKind = "all" | "favorites" | GameSource;
+
+interface LibraryGridProps {
+  games: Game[];
+  runningGameIds: Set<string>;
+  initialFilter?: FilterKind;
+  defaultSort?: LibrarySortMode;
+  hasFriendsDock: boolean;
+  onSelectGame: (game: Game) => void;
+  onPlayGame: (game: Game) => void;
+  onStopGame: (game: Game) => void;
+  onToggleFavorite: (game: Game) => void;
+  onOpenSettings: () => void;
+  onClose: () => void;
+}
+
+const CALM: [number, number, number, number] = [0.16, 1, 0.3, 1];
+
+function LibraryCard({
+  game,
+  isRunning,
+  onSelect,
+  onPlay,
+  onStop,
+  onToggleFavorite,
+}: {
+  game: Game;
+  isRunning: boolean;
+  onSelect: () => void;
+  onPlay: () => void;
+  onStop: () => void;
+  onToggleFavorite: () => void;
+}) {
+  const [imgIdx, setImgIdx] = useState(0);
+
+  const candidates = useMemo(() => {
+    const raw: string[] = [];
+    if (game.cover_url) raw.push(resolveImageSrc(game.cover_url));
+    if (game.icon_url) raw.push(resolveImageSrc(game.icon_url));
+    if (game.hero_url) raw.push(resolveImageSrc(game.hero_url));
+    if (game.source === "steam" && game.appid) {
+      raw.push(
+        `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${game.appid}/library_600x900.jpg`
+      );
+      raw.push(
+        `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${game.appid}/header.jpg`
+      );
+    }
+    return Array.from(new Set(raw.filter(Boolean)));
+  }, [game.id, game.cover_url, game.icon_url, game.hero_url, game.source, game.appid]);
+
+  useEffect(() => {
+    setImgIdx(0);
+  }, [game.id, candidates]);
+
+  const src = imgIdx < candidates.length ? candidates[imgIdx] : "";
+
+  return (
+    <div onClick={onSelect} className="group cursor-pointer flex flex-col">
+      <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-white/[0.04] transition-transform duration-200 group-hover:scale-[1.03]">
+        {src ? (
+          <img
+            src={src}
+            alt={game.name}
+            onError={() => setImgIdx((prev) => prev + 1)}
+            loading="lazy"
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-zinc-900/80">
+            <Gamepad2 className="w-7 h-7 text-white/25 mb-2" />
+            <span className="text-xs font-medium text-white/60 line-clamp-2">
+              {game.name}
+            </span>
+          </div>
+        )}
+
+        {/* Subtle hover vignette */}
+        <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
+
+        {/* Favorite toggle */}
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite();
+          }}
+          title={game.is_favorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+          className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-200 ${
+            game.is_favorite
+              ? "bg-black/60 text-amber-400 opacity-100"
+              : "bg-black/50 text-white/75 hover:text-white opacity-0 group-hover:opacity-100"
+          }`}
+        >
+          <Star
+            className={`w-3.5 h-3.5 ${game.is_favorite ? "fill-amber-400" : ""}`}
+          />
+        </button>
+
+        {/* Minimal Play / Stop action */}
+        {isRunning ? (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onStop();
+            }}
+            title={`Arrêter ${game.name}`}
+            className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg transition-all duration-200 hover:bg-zinc-100 hover:scale-105"
+          >
+            <Square className="w-3 h-3 fill-current rounded-[2px]" strokeWidth={2} />
+          </button>
+        ) : (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onPlay();
+            }}
+            title={`Lancer ${game.name}`}
+            className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 hover:scale-105"
+          >
+            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+          </button>
+        )}
+      </div>
+
+      <span className="mt-2 text-xs font-medium text-white/80 group-hover:text-white truncate transition-colors">
+        {game.name}
+      </span>
+    </div>
+  );
+}
+
+export function LibraryGrid({
+  games,
+  runningGameIds,
+  initialFilter = "all",
+  defaultSort = "recent",
+  hasFriendsDock,
+  onSelectGame,
+  onPlayGame,
+  onStopGame,
+  onToggleFavorite,
+  onOpenSettings,
+  onClose,
+}: LibraryGridProps) {
+  const { pick } = useI18n();
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<FilterKind>(initialFilter);
+  const [sort, setSort] = useState<LibrarySortMode>(defaultSort);
+
+  useEffect(() => {
+    setFilter(initialFilter);
+  }, [initialFilter]);
+
+  useEffect(() => {
+    setSort(defaultSort);
+  }, [defaultSort]);
+
+  const filteredGames = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = games.filter((g) => {
+      if (filter === "favorites" && !g.is_favorite) return false;
+      if (filter !== "all" && filter !== "favorites" && g.source !== filter) {
+        return false;
+      }
+      if (q && !g.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    list.sort((a, b) => {
+      if (sort === "name") return a.name.localeCompare(b.name);
+      if (sort === "playtime") {
+        return b.playtime_minutes - a.playtime_minutes || a.name.localeCompare(b.name);
+      }
+      if (sort === "size") {
+        return b.size_on_disk - a.size_on_disk || a.name.localeCompare(b.name);
+      }
+      return b.last_played - a.last_played || a.name.localeCompare(b.name);
+    });
+    return list;
+  }, [games, search, filter, sort]);
+
+  const filters = useMemo<{ id: FilterKind; label: string }[]>(() => {
+    const present = new Set<GameSource>(games.map((g) => g.source));
+    const platformFilters = PLATFORM_ORDER.filter((src) => present.has(src)).map(
+      (src) => ({
+        id: src as FilterKind,
+        label:
+          src === "local"
+            ? pick("Locaux", "Local", "Locales", "Lokal")
+            : PLATFORM_LABELS[src],
+      })
+    );
+    return [
+      { id: "all", label: pick("Tous", "All", "Todos", "Alle") },
+      { id: "favorites", label: pick("Favoris", "Favorites", "Favoritos", "Favoriten") },
+      ...platformFilters,
+    ];
+  }, [games, pick]);
+  const filterIdx = filters.findIndex((f) => f.id === filter);
+
+  const sorts: { id: LibrarySortMode; label: string }[] = [
+    { id: "recent", label: pick("Récents", "Recent", "Recientes", "Zuletzt") },
+    { id: "playtime", label: pick("Temps", "Time", "Tiempo", "Spielzeit") },
+    { id: "name", label: "A–Z" },
+    { id: "size", label: pick("Taille", "Size", "Tamaño", "Größe") },
+  ];
+
+  return (
+    <motion.section
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className={`fixed inset-0 z-20 flex flex-col bg-black/82 backdrop-blur-2xl pl-28 pt-[74px] pb-8 overflow-hidden ${
+        hasFriendsDock ? "pr-28" : "pr-10"
+      }`}
+    >
+      <div className="max-w-7xl mx-auto w-full flex flex-col flex-1 min-h-0">
+        {/* Clean single-line header */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-white/10">
+          <div className="flex flex-wrap items-center gap-5">
+            <h2 className="text-lg font-semibold text-white tracking-tight">
+              {pick("Bibliothèque", "Library", "Biblioteca", "Bibliothek")}{" "}
+              <span className="text-xs font-mono text-white/40 ml-1">
+                {filteredGames.length}
+              </span>
+            </h2>
+
+            <div className="relative inline-grid auto-cols-fr grid-flow-col rounded-full bg-white/[0.06] p-[3px]">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-[3px] left-[3px]"
+                style={{ width: `calc((100% - 6px) / ${filters.length})` }}
+              >
+                <motion.span
+                  className="block h-full rounded-full bg-white shadow-sm"
+                  initial={false}
+                  animate={{ x: `${filterIdx * 100}%` }}
+                  transition={{ duration: 0.35, ease: CALM }}
+                />
+              </span>
+              {filters.map((f) => {
+                const active = filter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFilter(f.id)}
+                    className={`relative z-[1] h-7 px-3.5 rounded-full text-xs font-semibold transition-colors ${
+                      active ? "text-zinc-950" : "text-white/60 hover:text-white"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={pick("Rechercher...", "Search...", "Buscar...", "Suchen...")}
+                className="pl-9 pr-3.5 h-8 w-44 rounded-full bg-white/[0.06] text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-white/[0.11] transition-colors"
+              />
+            </div>
+
+            <div className="inline-flex rounded-full bg-white/[0.06] p-0.5 gap-0.5">
+              {sorts.map((s) => {
+                const on = sort === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSort(s.id)}
+                    className={`px-3 h-7 rounded-full text-xs font-medium transition ${
+                      on
+                        ? "bg-white text-zinc-950 font-semibold"
+                        : "text-white/60 hover:text-white"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              onClick={onOpenSettings}
+              title={pick("Ajouter un exécutable (.exe)", "Add executable (.exe)", "Añadir ejecutable (.exe)", "Programm hinzufügen (.exe)")}
+              className="inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-white transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>.exe</span>
+            </button>
+
+            <button
+              onClick={onClose}
+              title={pick("Fermer (Échap)", "Close (Esc)", "Cerrar (Esc)", "Schließen (Esc)")}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Poster grid */}
+        <div className="flex-1 overflow-y-auto no-scrollbar pt-6 pr-1">
+          {filteredGames.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center">
+              <p className="text-sm text-white/45">
+                {pick("Aucun jeu trouvé", "No games found", "No se encontraron juegos", "Keine Spiele gefunden")}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-5 pb-4">
+              {filteredGames.map((game) => (
+                <LibraryCard
+                  key={game.id}
+                  game={game}
+                  isRunning={runningGameIds.has(game.id)}
+                  onSelect={() => {
+                    onSelectGame(game);
+                    onClose();
+                  }}
+                  onPlay={() => onPlayGame(game)}
+                  onStop={() => onStopGame(game)}
+                  onToggleFavorite={() => onToggleFavorite(game)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </motion.section>
+  );
+}

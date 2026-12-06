@@ -1,0 +1,320 @@
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use windows::core::HSTRING;
+use windows::Graphics::Imaging::BitmapDecoder;
+use windows::Media::Ocr::OcrEngine;
+use windows::Storage::{FileAccessMode, StorageFile};
+
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+static FRAME_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn strip_verbatim_prefix(p: &Path) -> String {
+    let s = p.to_string_lossy().to_string();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
+pub fn ocr_image_file(path: &Path) -> Option<String> {
+    let canon = fs::canonicalize(path).ok()?;
+    let clean_path = strip_verbatim_prefix(&canon);
+
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(clean_path))
+        .ok()?
+        .get()
+        .ok()?;
+    let stream = file.OpenAsync(FileAccessMode::Read).ok()?.get().ok()?;
+    let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.get().ok()?;
+    let bitmap = decoder.GetSoftwareBitmapAsync().ok()?.get().ok()?;
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages().ok()?;
+    let result = engine.RecognizeAsync(&bitmap).ok()?.get().ok()?;
+    let text = result.Text().ok()?.to_string();
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+pub fn extract_hud_frames_from_segment(
+    ts_path: &Path,
+    out_dir: &Path,
+    game_name: &str,
+) -> Vec<PathBuf> {
+    let _ = fs::create_dir_all(out_dir);
+    let seq = FRAME_SEQ.fetch_add(1, Ordering::Relaxed);
+    let game_lower = game_name.to_ascii_lowercase();
+
+    // Game-targeted HUD zones with contrast boost for sharp WinRT OCR on bright/alpha HUDs
+    let vf = if game_lower.contains("overwatch") {
+        "fps=1,crop=iw*0.72:ih*0.76:iw*0.14:ih*0.12,eq=contrast=1.45:brightness=0.05"
+    } else if game_lower.contains("valorant") {
+        "fps=1,crop=iw*0.70:ih*0.52:iw*0.15:ih*0.06,eq=contrast=1.45:brightness=0.05"
+    } else {
+        "fps=1,crop=iw*0.74:ih*0.66:iw*0.13:ih*0.12,eq=contrast=1.45:brightness=0.05"
+    };
+
+    let out_pattern = out_dir.join(format!("hud_{seq}_%d.png"));
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(ts_path)
+        .args(["-vf", vf, "-frames:v", "3"])
+        .arg(&out_pattern)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+
+    if !matches!(status, Ok(s) if s.success()) {
+        return Vec::new();
+    }
+
+    let mut frames = Vec::new();
+    for idx in 1..=3 {
+        let p = out_dir.join(format!("hud_{seq}_{idx}.png"));
+        if p.exists() {
+            frames.push(p);
+        }
+    }
+    frames
+}
+
+fn normalize_for_match(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        let lower = match ch {
+            'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'à' | 'á' | 'â' | 'ã' | 'ä' => 'a',
+            'Ç' | 'ç' => 'c',
+            'È' | 'É' | 'Ê' | 'Ë' | 'è' | 'é' | 'ê' | 'ë' => 'e',
+            'Ì' | 'Í' | 'Î' | 'Ï' | 'ì' | 'í' | 'î' | 'ï' => 'i',
+            'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'Ù' | 'Ú' | 'Û' | 'Ü' | 'ù' | 'ú' | 'û' | 'ü' => 'u',
+            '’' | '‘' => '\'',
+            other => other.to_ascii_lowercase(),
+        };
+        out.push(lower);
+    }
+    out
+}
+
+/// Checks word boundaries around `needle` inside `haystack` so short tokens like
+/// "ace" never match "interface", "espace", "place", or "surface".
+fn has_whole_phrase(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let bytes = haystack.as_bytes();
+    let mut offset = 0;
+    while let Some(pos) = haystack[offset..].find(needle) {
+        let start = offset + pos;
+        let end = start + needle.len();
+        let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        offset = start + 1;
+        while offset < bytes.len() && !haystack.is_char_boundary(offset) {
+            offset += 1;
+        }
+    }
+    false
+}
+
+/// Rejects menus, buy phases, scoreboards, and death screens that cause OCR spam.
+fn is_false_positive_context(norm: &str) -> bool {
+    const REJECT_PHRASES: &[&str] = &[
+        "elimine par",
+        "eliminated by",
+        "killed by",
+        "tue par",
+        "vous avez ete elimine",
+        "you were eliminated",
+        "achat en cours",
+        "buy phase",
+        "parametres",
+        "settings",
+        "boutique",
+        "carriere",
+        "passe de combat",
+        "battle pass",
+        "tableau des scores",
+        "scoreboard",
+        "eliminations:",
+        "eliminations :",
+    ];
+    REJECT_PHRASES.iter().any(|p| norm.contains(p))
+}
+
+pub fn match_highlight_keyword(game_name: &str, ocr_text: &str) -> Option<String> {
+    let norm = normalize_for_match(ocr_text);
+    if is_false_positive_context(&norm) {
+        return None;
+    }
+
+    let game_lower = game_name.to_ascii_lowercase();
+
+    let rules: &[(&str, &str)] = if game_lower.contains("overwatch") {
+        // Strict highlight banners only (never generic single-kill/menu "éliminé")
+        &[
+            ("action de la partie", "POTG"),
+            ("play of the game", "POTG"),
+            ("elimination d'equipe", "Team Kill"),
+            ("team kill", "Team Kill"),
+            ("quintuple", "Quintuple Kill"),
+            ("quadruple", "Quadruple Kill"),
+            ("triple frag", "Triple Kill"),
+            ("triple elimination", "Triple Kill"),
+            ("triple kill", "Triple Kill"),
+            ("double frag", "Double Kill"),
+            ("double elimination", "Double Kill"),
+            ("double kill", "Double Kill"),
+        ]
+    } else if game_lower.contains("valorant") {
+        &[
+            ("flawless", "Flawless"),
+            ("impeccable", "Impeccable"),
+            ("thrifty", "Thrifty"),
+            ("econome", "Économe"),
+            ("quadra", "Quadra Kill"),
+            ("triple", "Triple Kill"),
+            ("clutch", "Clutch"),
+            ("ace", "ACE"),
+        ]
+    } else if game_lower.contains("apex") {
+        &[
+            ("escouade eliminee", "Squad Wiped"),
+            ("squad wiped", "Squad Wiped"),
+            ("leader de frags", "Kill Leader"),
+            ("kill leader", "Kill Leader"),
+            ("champion", "Champion"),
+        ]
+    } else if game_lower.contains("league of legends") {
+        &[
+            ("pentakill", "Pentakill"),
+            ("penta kill", "Pentakill"),
+            ("quadra kill", "Quadra Kill"),
+            ("quadruple", "Quadruple"),
+            ("triple kill", "Triple Kill"),
+            ("double kill", "Double Kill"),
+            ("extermination", "ACE"),
+            ("ace", "ACE"),
+        ]
+    } else if game_lower.contains("rocket league") {
+        &[
+            ("arret epique", "Arrêt Épique"),
+            ("epic save", "Epic Save"),
+            ("hat trick", "Hat Trick"),
+            ("but !", "But"),
+            ("goal!", "Goal"),
+            ("aerien", "Aérien"),
+            ("aerial", "Aerial"),
+        ]
+    } else if game_lower.contains("fortnite") {
+        &[
+            ("victoire royale", "Victoire Royale"),
+            ("victory royale", "Victory Royale"),
+        ]
+    } else {
+        &[
+            ("action de la partie", "POTG"),
+            ("play of the game", "POTG"),
+            ("victoire royale", "Victoire Royale"),
+            ("victory royale", "Victory Royale"),
+            ("pentakill", "Pentakill"),
+            ("penta kill", "Pentakill"),
+            ("quadra kill", "Quadra Kill"),
+            ("triple kill", "Triple Kill"),
+            ("team kill", "Team Kill"),
+            ("clutch", "Clutch"),
+            ("ace", "ACE"),
+            ("great enemy felled", "Boss Vaincu"),
+            ("legend felled", "Boss Vaincu"),
+            ("demigod felled", "Boss Vaincu"),
+            ("ennemi majeur abattu", "Boss Vaincu"),
+            ("legende abattue", "Boss Vaincu"),
+        ]
+    };
+
+    for (needle, label) in rules {
+        // Punctuated banners ("but !", "goal!") or single/multi-word phrases
+        let matched = if needle.ends_with('!') {
+            norm.contains(needle)
+        } else {
+            has_whole_phrase(&norm, needle)
+        };
+        if matched {
+            return Some((*label).to_string());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_match_highlight_keywords_multigame() {
+        assert_eq!(
+            match_highlight_keyword("Overwatch 2", "ACTION DE LA PARTIE · TRIPLE ÉLIMINATION"),
+            Some("POTG".to_string())
+        );
+        assert_eq!(
+            match_highlight_keyword("Overwatch 2", "QUADRUPLE FRAG!"),
+            Some("Quadruple Kill".to_string())
+        );
+        assert_eq!(
+            match_highlight_keyword("Valorant", "MANCHE IMPECCABLE"),
+            Some("Impeccable".to_string())
+        );
+        assert_eq!(
+            match_highlight_keyword("Valorant", "CLUTCH"),
+            Some("Clutch".to_string())
+        );
+        assert_eq!(
+            match_highlight_keyword("Valorant", "ACE !"),
+            Some("ACE".to_string())
+        );
+        assert_eq!(
+            match_highlight_keyword("Apex Legends", "ESCOUADE ÉLIMINÉE"),
+            Some("Squad Wiped".to_string())
+        );
+        assert_eq!(
+            match_highlight_keyword("Rocket League", "ARRÊT ÉPIQUE"),
+            Some("Arrêt Épique".to_string())
+        );
+        assert_eq!(
+            match_highlight_keyword("Fortnite", "VICTOIRE ROYALE"),
+            Some("Victoire Royale".to_string())
+        );
+        assert_eq!(
+            match_highlight_keyword("Elden Ring", "GREAT ENEMY FELLED"),
+            Some("Boss Vaincu".to_string())
+        );
+    }
+
+    #[test]
+    fn test_rejects_false_positives_and_deaths() {
+        // "ace" substring inside words must NEVER trigger
+        assert_eq!(match_highlight_keyword("Valorant", "interface utilisateur"), None);
+        assert_eq!(match_highlight_keyword("Valorant", "espace libre · surface"), None);
+        assert_eq!(match_highlight_keyword("Valorant", "Place du marchand"), None);
+        // Death screens and scoreboards must NEVER trigger
+        assert_eq!(match_highlight_keyword("Overwatch 2", "ÉLIMINÉ PAR GENJI"), None);
+        assert_eq!(match_highlight_keyword("Overwatch 2", "Eliminated by Widowmaker"), None);
+        assert_eq!(match_highlight_keyword("Overwatch 2", "Éliminations: 12 · Triple kill"), None);
+        // Buy phase / menus must NEVER trigger
+        assert_eq!(match_highlight_keyword("Valorant", "Achat en cours 0:18 · ACE"), None);
+        assert_eq!(match_highlight_keyword("Overwatch 2", "Éliminé Hanzo"), None);
+    }
+
+    #[test]
+    fn test_winrt_ocr_engine_initializes() {
+        let engine = OcrEngine::TryCreateFromUserProfileLanguages();
+        assert!(engine.is_ok());
+    }
+}

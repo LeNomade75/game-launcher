@@ -1,0 +1,2382 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+
+use crate::commands::detect_active_game_name;
+use crate::models::{CaptureItem, CaptureSettings, ClipMarker, ReplayStatus, ShareLinkResult};
+use crate::overlay;
+use crate::storage::load_settings;
+
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+const SEGMENT_SECS: u32 = 3;
+
+#[derive(Debug, Clone)]
+struct PendingBookmark {
+    recorded_at: SystemTime,
+    label: String,
+    kind: String,
+}
+
+struct ReplayState {
+    child: Option<Child>,
+    encoder: String,
+    audio_active: bool,
+    mic_active: bool,
+    audio_device: String,
+    buffer_dir: Option<PathBuf>,
+    active_game: Option<String>,
+    last_error: Option<String>,
+    last_event: Option<String>,
+    bookmarks: Vec<PendingBookmark>,
+}
+
+impl Default for ReplayState {
+    fn default() -> Self {
+        Self {
+            child: None,
+            encoder: String::new(),
+            audio_active: false,
+            mic_active: false,
+            audio_device: String::new(),
+            buffer_dir: None,
+            active_game: None,
+            last_error: None,
+            last_event: None,
+            bookmarks: Vec::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct HotkeyRegistry {
+    clip_shortcut: Option<Shortcut>,
+    screenshot_shortcut: Option<Shortcut>,
+    bookmark_shortcut: Option<Shortcut>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct CaptureMetaEntry {
+    game_name: Option<String>,
+    auto_captured: bool,
+    trigger_label: Option<String>,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    custom_title: Option<String>,
+    #[serde(default)]
+    markers: Vec<ClipMarker>,
+}
+
+static REPLAY_STATE: OnceLock<Mutex<ReplayState>> = OnceLock::new();
+static HOTKEY_REGISTRY: OnceLock<Mutex<HotkeyRegistry>> = OnceLock::new();
+static EXPORT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static FILE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn state_mutex() -> &'static Mutex<ReplayState> {
+    REPLAY_STATE.get_or_init(|| Mutex::new(ReplayState::default()))
+}
+
+fn hotkey_mutex() -> &'static Mutex<HotkeyRegistry> {
+    HOTKEY_REGISTRY.get_or_init(|| Mutex::new(HotkeyRegistry::default()))
+}
+
+fn export_lock() -> &'static Mutex<()> {
+    EXPORT_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Serialize)]
+struct CaptureNoticePayload {
+    message: String,
+    kind: String,
+    play_sound: bool,
+}
+
+pub fn set_active_game_telemetry(game_name: Option<String>) {
+    let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    guard.active_game = game_name;
+}
+
+pub fn record_engine_event(event: String) {
+    let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    guard.last_event = Some(event);
+}
+
+pub fn add_timeline_bookmark(app: &AppHandle, label: Option<String>, kind: &str) {
+    let now = SystemTime::now();
+    let keep_window = Duration::from_secs(load_settings(app).capture.replay_duration as u64 + 20);
+    let final_label = label
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Marqueur".to_string());
+
+    let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    guard.bookmarks.push(PendingBookmark {
+        recorded_at: now,
+        label: final_label.clone(),
+        kind: kind.to_string(),
+    });
+    guard
+        .bookmarks
+        .retain(|b| b.recorded_at.elapsed().map(|d| d <= keep_window).unwrap_or(false));
+    guard.last_event = Some(format!("Marqueur posé ({final_label})"));
+    let game_sub = guard.active_game.clone().unwrap_or_else(|| "Session active".to_string());
+    drop(guard);
+
+    overlay::show_overlay_notification(
+        app,
+        "bookmark",
+        format!("Marqueur posé · {final_label}"),
+        game_sub,
+    );
+}
+
+pub fn captures_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let settings = load_settings(app);
+    let custom = settings.capture.custom_captures_dir.trim();
+    if !custom.is_empty() {
+        let dir = PathBuf::from(custom);
+        if fs::create_dir_all(&dir).is_ok() {
+            return Ok(dir);
+        }
+    }
+
+    let base = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Impossible d'accéder au dossier local: {e}"))?;
+    let dir = base.join("captures");
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Impossible de créer le dossier captures: {e}"))?;
+    Ok(dir)
+}
+
+pub fn buffer_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = captures_dir(app)?.join(".buffer");
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Impossible de créer le dossier buffer: {e}"))?;
+    Ok(dir)
+}
+
+fn load_meta_map(dir: &Path) -> HashMap<String, CaptureMetaEntry> {
+    let path = dir.join("captures_meta.json");
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_meta_map(dir: &Path, map: &HashMap<String, CaptureMetaEntry>) {
+    if let Ok(json) = serde_json::to_string_pretty(map) {
+        let _ = fs::write(dir.join("captures_meta.json"), json);
+    }
+}
+
+fn save_meta_entry(dir: &Path, filename: &str, entry: CaptureMetaEntry) {
+    let mut map = load_meta_map(dir);
+    map.insert(filename.to_string(), entry);
+    save_meta_map(dir, &map);
+}
+
+fn remove_meta_entry(dir: &Path, filename: &str) {
+    let mut map = load_meta_map(dir);
+    if map.remove(filename).is_some() {
+        save_meta_map(dir, &map);
+    }
+}
+
+pub fn is_ffmpeg_available() -> bool {
+    Command::new("ffmpeg")
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Discovers all DirectShow audio capture devices available on Windows.
+pub fn list_audio_devices() -> Vec<String> {
+    let Ok(output) = Command::new("ffmpeg")
+        .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return Vec::new();
+    };
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut devices = Vec::new();
+    for line in stderr.lines() {
+        if !line.contains("(audio)") {
+            continue;
+        }
+        if let Some(first_q) = line.find('"') {
+            let rest = &line[first_q + 1..];
+            if let Some(second_q) = rest.find('"') {
+                let name = rest[..second_q].trim().to_string();
+                if !name.is_empty() && !devices.contains(&name) {
+                    devices.push(name);
+                }
+            }
+        }
+    }
+    devices
+}
+
+fn resolve_system_audio_device(requested: &str, available: &[String]) -> Option<String> {
+    let req = requested.trim();
+    if req.eq_ignore_ascii_case("none") || available.is_empty() {
+        return None;
+    }
+
+    if !req.is_empty() && !req.eq_ignore_ascii_case("auto") {
+        return available
+            .iter()
+            .find(|d| d.eq_ignore_ascii_case(req))
+            .cloned();
+    }
+
+    let priorities = [
+        "virtual-audio-capturer",
+        "stereo mix",
+        "mixage stéréo",
+        "what u hear",
+        "cable output",
+        "voicemeeter out 1",
+    ];
+    for needle in priorities {
+        if let Some(found) = available
+            .iter()
+            .find(|d| d.to_ascii_lowercase().contains(needle))
+        {
+            return Some(found.clone());
+        }
+    }
+    None
+}
+
+fn resolve_mic_device(requested: &str, available: &[String], sys_dev: Option<&str>) -> Option<String> {
+    let req = requested.trim();
+    if req.is_empty() || req.eq_ignore_ascii_case("none") || available.is_empty() {
+        return None;
+    }
+    let found = available
+        .iter()
+        .find(|d| d.eq_ignore_ascii_case(req))
+        .cloned()?;
+    if sys_dev.map(|s| s.eq_ignore_ascii_case(&found)).unwrap_or(false) {
+        return None;
+    }
+    Some(found)
+}
+
+fn clear_buffer_ts(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("ts") {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
+fn count_valid_ts_segments(dir: &Path) -> u32 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let p = e.path();
+            p.extension().and_then(|ext| ext.to_str()) == Some("ts")
+                && e.metadata().map(|m| m.len() > 2048).unwrap_or(false)
+        })
+        .count() as u32
+}
+
+pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
+    let available = is_ffmpeg_available();
+    let cap_cfg = load_settings(app).capture;
+
+    let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let mut active = false;
+    if let Some(child) = guard.child.as_mut() {
+        match child.try_wait() {
+            Ok(None) => active = true,
+            _ => {
+                guard.child = None;
+                guard.encoder.clear();
+                guard.audio_active = false;
+                guard.mic_active = false;
+                guard.audio_device.clear();
+            }
+        }
+    }
+
+    let buffered_secs = if active {
+        if let Some(dir) = &guard.buffer_dir {
+            (count_valid_ts_segments(dir) * SEGMENT_SECS).min(cap_cfg.replay_duration)
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
+    ReplayStatus {
+        active,
+        encoder: guard.encoder.clone(),
+        ffmpeg_available: available,
+        replay_duration: cap_cfg.replay_duration,
+        fps: cap_cfg.fps,
+        clip_hotkey: cap_cfg.clip_hotkey,
+        screenshot_hotkey: cap_cfg.screenshot_hotkey,
+        bookmark_hotkey: cap_cfg.bookmark_hotkey,
+        buffered_secs,
+        audio_active: guard.audio_active,
+        mic_active: guard.mic_active,
+        audio_device: guard.audio_device.clone(),
+        active_game: guard.active_game.clone(),
+        last_error: guard.last_error.clone(),
+        last_event: guard.last_event.clone(),
+    }
+}
+
+pub fn stop_replay_buffer_process() {
+    let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(mut child) = guard.child.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    guard.encoder.clear();
+    guard.audio_active = false;
+    guard.mic_active = false;
+    guard.audio_device.clear();
+    guard.bookmarks.clear();
+    if let Some(dir) = &guard.buffer_dir {
+        clear_buffer_ts(dir);
+    }
+}
+
+pub fn stop_replay_buffer(app: &AppHandle) -> ReplayStatus {
+    stop_replay_buffer_process();
+    get_replay_status(app)
+}
+
+fn quality_cq(quality: &str) -> &'static str {
+    match quality {
+        "high" => "19",
+        "low" => "28",
+        _ => "23",
+    }
+}
+
+struct PipelineSpec {
+    label: String,
+    has_audio: bool,
+    has_mic: bool,
+    args: Vec<String>,
+}
+
+fn encoder_candidates_for_codec(codec: &str, cq: &str) -> Vec<(&'static str, &'static str, Vec<String>)> {
+    let mut list: Vec<(&'static str, &'static str, Vec<String>)> = Vec::new();
+    match codec {
+        "av1" => {
+            list.push((
+                "AV1 NVENC",
+                "nvenc",
+                vec![
+                    "-c:v".into(),
+                    "av1_nvenc".into(),
+                    "-preset".into(),
+                    "p1".into(),
+                    "-tune".into(),
+                    "ll".into(),
+                    "-rc".into(),
+                    "vbr".into(),
+                    "-cq".into(),
+                    cq.into(),
+                ],
+            ));
+            list.push((
+                "AV1 QSV",
+                "qsv",
+                vec![
+                    "-c:v".into(),
+                    "av1_qsv".into(),
+                    "-preset".into(),
+                    "veryfast".into(),
+                    "-global_quality".into(),
+                    cq.into(),
+                ],
+            ));
+            list.push((
+                "AV1 AMF",
+                "amf",
+                vec![
+                    "-c:v".into(),
+                    "av1_amf".into(),
+                    "-quality".into(),
+                    "speed".into(),
+                ],
+            ));
+        }
+        "hevc" => {
+            list.push((
+                "HEVC NVENC",
+                "nvenc",
+                vec![
+                    "-c:v".into(),
+                    "hevc_nvenc".into(),
+                    "-preset".into(),
+                    "p1".into(),
+                    "-tune".into(),
+                    "ll".into(),
+                    "-rc".into(),
+                    "vbr".into(),
+                    "-cq".into(),
+                    cq.into(),
+                    "-bf".into(),
+                    "0".into(),
+                ],
+            ));
+            list.push((
+                "HEVC QSV",
+                "qsv",
+                vec![
+                    "-c:v".into(),
+                    "hevc_qsv".into(),
+                    "-preset".into(),
+                    "veryfast".into(),
+                    "-global_quality".into(),
+                    cq.into(),
+                ],
+            ));
+            list.push((
+                "HEVC AMF",
+                "amf",
+                vec![
+                    "-c:v".into(),
+                    "hevc_amf".into(),
+                    "-quality".into(),
+                    "speed".into(),
+                ],
+            ));
+        }
+        _ => {}
+    }
+
+    // Universal H.264 hardware/software chain always included as reliable target & fallback
+    list.push((
+        "NVENC",
+        "nvenc",
+        vec![
+            "-c:v".into(),
+            "h264_nvenc".into(),
+            "-preset".into(),
+            "p1".into(),
+            "-tune".into(),
+            "ll".into(),
+            "-rc".into(),
+            "vbr".into(),
+            "-cq".into(),
+            cq.into(),
+            "-bf".into(),
+            "0".into(),
+        ],
+    ));
+    list.push((
+        "QSV",
+        "qsv",
+        vec![
+            "-c:v".into(),
+            "h264_qsv".into(),
+            "-preset".into(),
+            "veryfast".into(),
+            "-global_quality".into(),
+            cq.into(),
+        ],
+    ));
+    list.push((
+        "AMF",
+        "amf",
+        vec![
+            "-c:v".into(),
+            "h264_amf".into(),
+            "-quality".into(),
+            "speed".into(),
+        ],
+    ));
+    list.push((
+        "x264",
+        "x264",
+        vec![
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "ultrafast".into(),
+            "-tune".into(),
+            "zerolatency".into(),
+            "-crf".into(),
+            cq.into(),
+        ],
+    ));
+    list
+}
+
+fn build_video_pipelines(
+    fps: u32,
+    codec: &str,
+    draw_mouse: &str,
+    cq: &str,
+    scale_opt: Option<&str>,
+    sys_audio: Option<&str>,
+    mic_audio: Option<&str>,
+    mic_ns: bool,
+) -> Vec<PipelineSpec> {
+    let fps_str = fps.to_string();
+    let encoders = encoder_candidates_for_codec(codec, cq);
+    let mut out = Vec::new();
+
+    let append_audio_mode = |list: &mut Vec<PipelineSpec>, sys: Option<&str>, mic: Option<&str>| {
+        let has_sys = sys.is_some();
+        let has_mic = mic.is_some();
+        let mic_filter = if mic_ns {
+            ",highpass=f=80,afftdn=nf=-25"
+        } else {
+            ""
+        };
+
+        // 1) Try DDA + NVENC (zero-copy or hybrid) when NVENC is in encoders
+        for (enc_label, _family, enc_args) in encoders.iter().filter(|(_, fam, _)| *fam == "nvenc") {
+            let dda_video_filter = match scale_opt {
+                Some(sc) => format!(
+                    "ddagrab=framerate={fps}:draw_mouse={draw_mouse},hwdownload,format=bgra,{sc},format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                ),
+                None => format!(
+                    "ddagrab=framerate={fps}:draw_mouse={draw_mouse},hwdownload,format=bgra,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                ),
+            };
+
+            let mut fc_parts = vec![dda_video_filter];
+            let mut inputs = Vec::new();
+            let mut next_idx = 0usize;
+
+            let sys_idx = sys.map(|s| {
+                inputs.extend([
+                    "-f".into(),
+                    "dshow".into(),
+                    "-thread_queue_size".into(),
+                    "512".into(),
+                    "-audio_buffer_size".into(),
+                    "50".into(),
+                    "-i".into(),
+                    format!("audio={s}"),
+                ]);
+                let i = next_idx;
+                next_idx += 1;
+                i
+            });
+            let mic_idx = mic.map(|m| {
+                inputs.extend([
+                    "-f".into(),
+                    "dshow".into(),
+                    "-thread_queue_size".into(),
+                    "512".into(),
+                    "-audio_buffer_size".into(),
+                    "50".into(),
+                    "-i".into(),
+                    format!("audio={m}"),
+                ]);
+                next_idx
+            });
+
+            let mut maps = vec!["-map".into(), "[vout]".into()];
+            match (sys_idx, mic_idx) {
+                (Some(si), Some(mi)) => {
+                    fc_parts.push(format!(
+                        "[{si}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo[sa];[{mi}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo{mic_filter}[ma];[sa][ma]amix=inputs=2:duration=longest:dropout_transition=0[aout]"
+                    ));
+                    maps.extend([
+                        "-map".into(),
+                        "[aout]".into(),
+                        "-c:a".into(),
+                        "aac".into(),
+                        "-b:a".into(),
+                        "128k".into(),
+                        "-ac".into(),
+                        "2".into(),
+                    ]);
+                }
+                (Some(si), None) => {
+                    fc_parts.push(format!(
+                        "[{si}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo[aout]"
+                    ));
+                    maps.extend([
+                        "-map".into(),
+                        "[aout]".into(),
+                        "-c:a".into(),
+                        "aac".into(),
+                        "-b:a".into(),
+                        "128k".into(),
+                        "-ac".into(),
+                        "2".into(),
+                    ]);
+                }
+                (None, Some(mi)) => {
+                    fc_parts.push(format!(
+                        "[{mi}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo{mic_filter}[aout]"
+                    ));
+                    maps.extend([
+                        "-map".into(),
+                        "[aout]".into(),
+                        "-c:a".into(),
+                        "aac".into(),
+                        "-b:a".into(),
+                        "128k".into(),
+                        "-ac".into(),
+                        "2".into(),
+                    ]);
+                }
+                (None, None) => {}
+            }
+
+            let mut args = vec!["-init_hw_device".into(), "d3d11va".into()];
+            args.extend(inputs);
+            args.extend(["-filter_complex".into(), fc_parts.join(";")]);
+            args.extend(maps);
+            args.extend(enc_args.clone());
+
+            list.push(PipelineSpec {
+                label: format!("DDA+{enc_label}"),
+                has_audio: has_sys || has_mic,
+                has_mic,
+                args,
+            });
+        }
+
+        // 2) Try gdigrab across all matching encoders
+        for (enc_label, family, enc_args) in &encoders {
+            let mut args = vec![
+                "-f".into(),
+                "gdigrab".into(),
+                "-thread_queue_size".into(),
+                "256".into(),
+                "-framerate".into(),
+                fps_str.clone(),
+                "-draw_mouse".into(),
+                draw_mouse.into(),
+                "-i".into(),
+                "desktop".into(),
+            ];
+            let mut next_idx = 1usize;
+            let sys_idx = sys.map(|s| {
+                args.extend([
+                    "-f".into(),
+                    "dshow".into(),
+                    "-thread_queue_size".into(),
+                    "512".into(),
+                    "-audio_buffer_size".into(),
+                    "50".into(),
+                    "-i".into(),
+                    format!("audio={s}"),
+                ]);
+                let i = next_idx;
+                next_idx += 1;
+                i
+            });
+            let mic_idx = mic.map(|m| {
+                args.extend([
+                    "-f".into(),
+                    "dshow".into(),
+                    "-thread_queue_size".into(),
+                    "512".into(),
+                    "-audio_buffer_size".into(),
+                    "50".into(),
+                    "-i".into(),
+                    format!("audio={m}"),
+                ]);
+                next_idx
+            });
+
+            let pix = if *family == "qsv" { "nv12" } else { "yuv420p" };
+            let v_filter = match scale_opt {
+                Some(sc) => format!("[0:v]{sc},format={pix},setpts=PTS-STARTPTS[vout]"),
+                None => format!("[0:v]format={pix},setpts=PTS-STARTPTS[vout]"),
+            };
+
+            let mut fc_parts = vec![v_filter];
+            let mut maps = vec!["-map".into(), "[vout]".into()];
+
+            match (sys_idx, mic_idx) {
+                (Some(si), Some(mi)) => {
+                    fc_parts.push(format!(
+                        "[{si}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo[sa];[{mi}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo{mic_filter}[ma];[sa][ma]amix=inputs=2:duration=longest:dropout_transition=0[aout]"
+                    ));
+                    maps.extend([
+                        "-map".into(),
+                        "[aout]".into(),
+                        "-c:a".into(),
+                        "aac".into(),
+                        "-b:a".into(),
+                        "128k".into(),
+                        "-ac".into(),
+                        "2".into(),
+                    ]);
+                }
+                (Some(si), None) => {
+                    fc_parts.push(format!(
+                        "[{si}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo[aout]"
+                    ));
+                    maps.extend([
+                        "-map".into(),
+                        "[aout]".into(),
+                        "-c:a".into(),
+                        "aac".into(),
+                        "-b:a".into(),
+                        "128k".into(),
+                        "-ac".into(),
+                        "2".into(),
+                    ]);
+                }
+                (None, Some(mi)) => {
+                    fc_parts.push(format!(
+                        "[{mi}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo{mic_filter}[aout]"
+                    ));
+                    maps.extend([
+                        "-map".into(),
+                        "[aout]".into(),
+                        "-c:a".into(),
+                        "aac".into(),
+                        "-b:a".into(),
+                        "128k".into(),
+                        "-ac".into(),
+                        "2".into(),
+                    ]);
+                }
+                (None, None) => {}
+            }
+
+            args.extend(["-filter_complex".into(), fc_parts.join(";")]);
+            args.extend(maps);
+            args.extend(enc_args.clone());
+
+            list.push(PipelineSpec {
+                label: (*enc_label).to_string(),
+                has_audio: has_sys || has_mic,
+                has_mic,
+                args,
+            });
+        }
+    };
+
+    if sys_audio.is_some() && mic_audio.is_some() {
+        append_audio_mode(&mut out, sys_audio, mic_audio);
+    }
+    if sys_audio.is_some() {
+        append_audio_mode(&mut out, sys_audio, None);
+    } else if mic_audio.is_some() {
+        append_audio_mode(&mut out, None, mic_audio);
+    }
+    // Always include video-only fallback so recording never fails due to audio driver errors
+    append_audio_mode(&mut out, None, None);
+
+    out
+}
+
+pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
+    if !is_ffmpeg_available() {
+        let mut g = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        g.last_error = Some("FFmpeg introuvable dans le PATH système".to_string());
+        return Err("FFmpeg introuvable dans le PATH système".to_string());
+    }
+
+    let current = get_replay_status(app);
+    if current.active {
+        return Ok(current);
+    }
+
+    let cap_cfg = load_settings(app).capture;
+    let fps = match cap_cfg.fps {
+        30 => 30,
+        120 => 120,
+        _ => 60,
+    };
+    let gop_str = fps.to_string();
+    let draw_mouse = if cap_cfg.include_cursor { "1" } else { "0" };
+    let cq = quality_cq(&cap_cfg.quality);
+
+    let segments = (cap_cfg.replay_duration / SEGMENT_SECS).max(4);
+    let wrap_count = (segments + 3).to_string();
+
+    let scale_opt = match cap_cfg.resolution.as_str() {
+        "1440p" => Some("scale=-2:1440"),
+        "1080p" => Some("scale=-2:1080"),
+        "720p" => Some("scale=-2:720"),
+        _ => None,
+    };
+
+    let buf_dir = buffer_dir(app)?;
+    clear_buffer_ts(&buf_dir);
+    let seg_pattern = buf_dir.join("seg_%03d.ts").to_string_lossy().to_string();
+
+    let available_devs = list_audio_devices();
+    let sys_audio = resolve_system_audio_device(&cap_cfg.audio_device, &available_devs);
+    let mic_audio = resolve_mic_device(&cap_cfg.mic_device, &available_devs, sys_audio.as_deref());
+
+    let pipelines = build_video_pipelines(
+        fps,
+        &cap_cfg.codec,
+        draw_mouse,
+        cq,
+        scale_opt,
+        sys_audio.as_deref(),
+        mic_audio.as_deref(),
+        cap_cfg.mic_noise_suppression,
+    );
+
+    let mut last_stderr_msg = String::new();
+
+    for spec in pipelines {
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+        cmd.args(&spec.args);
+        cmd.args([
+            "-g",
+            &gop_str,
+            "-f",
+            "segment",
+            "-segment_time",
+            &SEGMENT_SECS.to_string(),
+            "-segment_wrap",
+            &wrap_count,
+            "-segment_format",
+            "mpegts",
+            "-reset_timestamps",
+            "1",
+            &seg_pattern,
+        ]);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW);
+
+        let Ok(mut child) = cmd.spawn() else {
+            continue;
+        };
+
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let tail_clone = Arc::clone(&stderr_tail);
+            std::thread::spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Ok(mut g) = tail_clone.lock() {
+                        *g = line;
+                    }
+                }
+            });
+        }
+
+        let mut healthy = false;
+        let mut exited_early = false;
+        for _ in 0..18 {
+            std::thread::sleep(Duration::from_millis(200));
+            match child.try_wait() {
+                Ok(None) => {
+                    if fs::read_dir(&buf_dir)
+                        .ok()
+                        .map(|rd| {
+                            rd.flatten().any(|e| {
+                                e.path().extension().and_then(|x| x.to_str()) == Some("ts")
+                                    && e.metadata().map(|m| m.len() > 4096).unwrap_or(false)
+                            })
+                        })
+                        .unwrap_or(false)
+                    {
+                        healthy = true;
+                        break;
+                    }
+                }
+                _ => {
+                    exited_early = true;
+                    break;
+                }
+            }
+        }
+
+        if healthy {
+            let audio_label = if spec.has_audio {
+                sys_audio.clone().or_else(|| mic_audio.clone()).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+            guard.child = Some(child);
+            guard.encoder = spec.label.clone();
+            guard.audio_active = spec.has_audio;
+            guard.mic_active = spec.has_mic;
+            guard.audio_device = audio_label;
+            guard.buffer_dir = Some(buf_dir);
+            guard.last_error = None;
+            guard.last_event = Some(format!(
+                "Buffer actif ({}{}{})",
+                spec.label,
+                if spec.has_audio { " + Audio" } else { "" },
+                if spec.has_mic { " + Micro" } else { "" }
+            ));
+            drop(guard);
+            return Ok(get_replay_status(app));
+        }
+
+        if !exited_early {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        if let Ok(g) = stderr_tail.lock() {
+            if !g.trim().is_empty() {
+                last_stderr_msg = g.trim().to_string();
+            } else if !exited_early {
+                last_stderr_msg = format!("{}: aucune trame capturée", spec.label);
+            }
+        }
+        clear_buffer_ts(&buf_dir);
+    }
+
+    let final_err = if last_stderr_msg.is_empty() {
+        "Impossible de démarrer le buffer Replay (aucun encodeur compatible)".to_string()
+    } else {
+        format!("Échec buffer Replay : {last_stderr_msg}")
+    };
+
+    let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    guard.last_error = Some(final_err.clone());
+    Err(final_err)
+}
+
+/// Automatically deletes oldest UNPINNED captures when folder size exceeds max_storage_gb.
+pub fn enforce_storage_limit(app: &AppHandle) {
+    let max_gb = load_settings(app).capture.max_storage_gb;
+    if max_gb == 0 {
+        return;
+    }
+    let limit_bytes = (max_gb as u64) * 1024 * 1024 * 1024;
+    let Ok(dir) = captures_dir(app) else {
+        return;
+    };
+    let meta_map = load_meta_map(&dir);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+
+    let mut files: Vec<(SystemTime, u64, bool, String, PathBuf)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "mp4" | "mkv" | "png" | "jpg" | "jpeg" | "webp") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let sz = meta.len();
+        total_bytes = total_bytes.saturating_add(sz);
+        let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+        let fname = entry.file_name().to_string_lossy().to_string();
+        let pinned = meta_map.get(&fname).map(|m| m.pinned).unwrap_or(false);
+        files.push((modified, sz, pinned, fname, p));
+    }
+
+    if total_bytes <= limit_bytes {
+        return;
+    }
+
+    files.sort_by_key(|(t, _, _, _, _)| *t);
+    for (_, sz, pinned, fname, path) in files {
+        if total_bytes <= limit_bytes {
+            break;
+        }
+        if pinned {
+            continue;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total_bytes = total_bytes.saturating_sub(sz);
+            remove_meta_entry(&dir, &fname);
+        }
+    }
+}
+
+pub fn save_replay_clip_with_meta(
+    app: &AppHandle,
+    game_name: Option<String>,
+    auto_captured: bool,
+    trigger_label: Option<String>,
+) -> Result<CaptureItem, String> {
+    let status = get_replay_status(app);
+    if !status.active {
+        return Err("Activez d'abord le Replay pour sauvegarder un clip".to_string());
+    }
+
+    let _lock = export_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let cap_cfg = load_settings(app).capture;
+    let keep_segments = ((cap_cfg.replay_duration / SEGMENT_SECS).max(4)) as usize;
+
+    let buf_dir = buffer_dir(app)?;
+    let out_dir = captures_dir(app)?;
+
+    let mut segments: Vec<(SystemTime, PathBuf)> = fs::read_dir(&buf_dir)
+        .map_err(|e| format!("Lecture buffer impossible: {e}"))?
+        .flatten()
+        .filter_map(|entry| {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("ts") {
+                return None;
+            }
+            let meta = entry.metadata().ok()?;
+            if meta.len() < 2048 {
+                return None;
+            }
+            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+            Some((modified, p))
+        })
+        .collect();
+
+    segments.sort_by_key(|(t, _)| *t);
+
+    if segments.is_empty() {
+        return Err("Buffer en cours d'initialisation, patientez 2 secondes".to_string());
+    }
+
+    if segments.len() >= 2 {
+        if let Some((newest_t, _)) = segments.last() {
+            if newest_t
+                .elapsed()
+                .map(|d| d < Duration::from_millis(700))
+                .unwrap_or(false)
+            {
+                segments.pop();
+            }
+        }
+    }
+
+    let start_idx = segments.len().saturating_sub(keep_segments);
+    let chosen = &segments[start_idx..];
+
+    let clip_span_secs = (chosen.len() as f64) * (SEGMENT_SECS as f64);
+    let now_sys = SystemTime::now();
+    let clip_start_sys = now_sys
+        .checked_sub(Duration::from_secs_f64(clip_span_secs))
+        .unwrap_or(UNIX_EPOCH);
+
+    let ts = now_unix();
+    let seq = FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let concat_path = buf_dir.join(format!("concat_{ts}_{seq}.txt"));
+    let mut concat_body = String::new();
+    for (_, seg_path) in chosen {
+        let escaped = seg_path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace('\'', "'\\''");
+        concat_body.push_str(&format!("file '{escaped}'\n"));
+    }
+    fs::write(&concat_path, concat_body)
+        .map_err(|e| format!("Erreur création liste concat: {e}"))?;
+
+    let prefix = if auto_captured { "autoclip" } else { "clip" };
+    let filename = format!("{prefix}_{ts}_{seq}.mp4");
+    let out_path = out_dir.join(&filename);
+
+    let result = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-fflags",
+            "+genpts",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+        ])
+        .arg(&concat_path)
+        .args(["-c", "copy", "-movflags", "+faststart"])
+        .arg(&out_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+
+    let _ = fs::remove_file(&concat_path);
+
+    match result {
+        Ok(s) if s.success() && out_path.exists() => {
+            let resolved_game = game_name.or_else(|| detect_active_game_name(app));
+
+            // Collect timeline bookmarks within this clip window
+            let mut markers: Vec<ClipMarker> = {
+                let guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .bookmarks
+                    .iter()
+                    .filter_map(|bm| {
+                        let offset = bm.recorded_at.duration_since(clip_start_sys).ok()?.as_secs_f64();
+                        if offset >= 0.0 && offset <= clip_span_secs + 1.0 {
+                            Some(ClipMarker {
+                                time_sec: offset.min(clip_span_secs.max(1.0)),
+                                label: bm.label.clone(),
+                                kind: bm.kind.clone(),
+                            })
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            };
+
+            if auto_captured {
+                let lbl = trigger_label.clone().unwrap_or_else(|| "Action".to_string());
+                markers.push(ClipMarker {
+                    time_sec: (clip_span_secs - 2.5).max(1.0),
+                    label: lbl,
+                    kind: "autoclip".to_string(),
+                });
+            }
+
+            save_meta_entry(
+                &out_dir,
+                &filename,
+                CaptureMetaEntry {
+                    game_name: resolved_game.clone(),
+                    auto_captured,
+                    trigger_label: trigger_label.clone(),
+                    pinned: false,
+                    custom_title: None,
+                    markers: markers.clone(),
+                },
+            );
+            enforce_storage_limit(app);
+
+            let evt = trigger_label
+                .as_ref()
+                .map(|l| format!("{l} · {}", resolved_game.as_deref().unwrap_or("Clip")))
+                .unwrap_or_else(|| {
+                    format!(
+                        "Clip sauvegardé · {}",
+                        resolved_game.as_deref().unwrap_or("Manuel")
+                    )
+                });
+            record_engine_event(evt);
+
+            let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+            Ok(CaptureItem {
+                id: filename.clone(),
+                filename,
+                path: out_path.to_string_lossy().to_string(),
+                kind: "clip".to_string(),
+                created_at: ts,
+                size_bytes,
+                game_name: resolved_game,
+                auto_captured,
+                trigger_label,
+                pinned: false,
+                custom_title: None,
+                markers,
+            })
+        }
+        _ => {
+            let mut g = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+            g.last_error = Some("Échec de l'exportation concat du clip".to_string());
+            Err("Échec de l'exportation du clip".to_string())
+        }
+    }
+}
+
+pub fn save_replay_clip(app: &AppHandle) -> Result<CaptureItem, String> {
+    save_replay_clip_with_meta(app, None, false, None)
+}
+
+pub fn trim_clip(
+    app: &AppHandle,
+    path: String,
+    start_sec: f64,
+    end_sec: f64,
+) -> Result<CaptureItem, String> {
+    if !is_ffmpeg_available() {
+        return Err("FFmpeg introuvable dans le PATH système".to_string());
+    }
+    if end_sec <= start_sec || (end_sec - start_sec) < 0.4 {
+        return Err("La durée de découpe doit être d'au moins 0,4 s".to_string());
+    }
+
+    let base = captures_dir(app)?;
+    let src = PathBuf::from(&path);
+    let canon_base = fs::canonicalize(&base).map_err(|e| format!("Erreur dossier: {e}"))?;
+    let canon_src = fs::canonicalize(&src).map_err(|e| format!("Fichier introuvable: {e}"))?;
+
+    if !canon_src.starts_with(&canon_base) {
+        return Err("Chemin de clip invalide".to_string());
+    }
+
+    let src_name = src
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let prev_meta = load_meta_map(&base).get(&src_name).cloned();
+
+    let ts = now_unix();
+    let seq = FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let filename = format!("clip_trim_{ts}_{seq}.mp4");
+    let out_path = base.join(&filename);
+    let start_str = format!("{start_sec:.3}");
+    let end_str = format!("{end_sec:.3}");
+
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &start_str,
+            "-to",
+            &end_str,
+            "-i",
+        ])
+        .arg(&canon_src)
+        .args(["-c", "copy", "-movflags", "+faststart"])
+        .arg(&out_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("Erreur FFmpeg trim: {e}"))?;
+
+    if !status.success() || !out_path.exists() {
+        return Err("Échec de la découpe du clip".to_string());
+    }
+
+    let game_name = prev_meta.as_ref().and_then(|m| m.game_name.clone());
+    let custom_title = prev_meta.as_ref().and_then(|m| m.custom_title.clone());
+    let shifted_markers: Vec<ClipMarker> = prev_meta
+        .as_ref()
+        .map(|m| {
+            m.markers
+                .iter()
+                .filter(|mk| mk.time_sec >= start_sec && mk.time_sec <= end_sec)
+                .map(|mk| ClipMarker {
+                    time_sec: (mk.time_sec - start_sec).max(0.0),
+                    label: mk.label.clone(),
+                    kind: mk.kind.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    save_meta_entry(
+        &base,
+        &filename,
+        CaptureMetaEntry {
+            game_name: game_name.clone(),
+            auto_captured: false,
+            trigger_label: Some("Découpé".to_string()),
+            pinned: false,
+            custom_title: custom_title.clone(),
+            markers: shifted_markers.clone(),
+        },
+    );
+
+    let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+    Ok(CaptureItem {
+        id: filename.clone(),
+        filename,
+        path: out_path.to_string_lossy().to_string(),
+        kind: "clip".to_string(),
+        created_at: ts,
+        size_bytes,
+        game_name,
+        auto_captured: false,
+        trigger_label: Some("Découpé".to_string()),
+        pinned: false,
+        custom_title,
+        markers: shifted_markers,
+    })
+}
+
+fn probe_duration_secs(path: &Path) -> f64 {
+    let Ok(output) = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(path)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return 30.0;
+    };
+
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|d| *d > 1.0 && d.is_finite())
+        .unwrap_or(30.0)
+}
+
+/// Extracts 120 normalized RMS audio amplitude bars (0.08..=1.0) via FFmpeg for the Segra Studio waveform.
+pub fn get_clip_waveform(app: &AppHandle, path: String) -> Result<Vec<f32>, String> {
+    const BARS: usize = 120;
+    let base = captures_dir(app)?;
+    let src = PathBuf::from(&path);
+    let canon_base = fs::canonicalize(&base).map_err(|e| format!("Erreur dossier: {e}"))?;
+    let canon_src = fs::canonicalize(&src).map_err(|e| format!("Fichier introuvable: {e}"))?;
+    if !canon_src.starts_with(&canon_base) {
+        return Err("Chemin de clip invalide".to_string());
+    }
+
+    let Ok(output) = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(&canon_src)
+        .args(["-vn", "-ac", "1", "-ar", "200", "-f", "s16le", "-"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return Ok(vec![0.12; BARS]);
+    };
+
+    let bytes = output.stdout;
+    if !output.status.success() || bytes.len() < 4 {
+        return Ok(vec![0.12; BARS]);
+    }
+
+    let sample_count = bytes.len() / 2;
+    let mut samples = Vec::with_capacity(sample_count);
+    for chunk in bytes.chunks_exact(2) {
+        samples.push(i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0);
+    }
+
+    let bucket_size = (samples.len() / BARS).max(1);
+    let mut peaks = Vec::with_capacity(BARS);
+    for i in 0..BARS {
+        let start = i * bucket_size;
+        if start >= samples.len() {
+            peaks.push(0.08);
+            continue;
+        }
+        let end = ((i + 1) * bucket_size).min(samples.len());
+        let sum_sq: f32 = samples[start..end].iter().map(|s| s * s).sum();
+        let rms = (sum_sq / ((end - start).max(1) as f32)).sqrt();
+        peaks.push(rms);
+    }
+
+    let max_peak = peaks.iter().copied().fold(0.001_f32, f32::max);
+    Ok(peaks
+        .into_iter()
+        .map(|p| (0.1 + 0.9 * (p / max_peak)).clamp(0.08, 1.0))
+        .collect())
+}
+
+/// Captures a high-res PNG frame directly from an exact timestamp inside any video clip.
+pub fn capture_clip_frame(
+    app: &AppHandle,
+    path: String,
+    time_sec: f64,
+) -> Result<CaptureItem, String> {
+    if !is_ffmpeg_available() {
+        return Err("FFmpeg introuvable dans le PATH système".to_string());
+    }
+
+    let base = captures_dir(app)?;
+    let src = PathBuf::from(&path);
+    let canon_base = fs::canonicalize(&base).map_err(|e| format!("Erreur dossier: {e}"))?;
+    let canon_src = fs::canonicalize(&src).map_err(|e| format!("Fichier introuvable: {e}"))?;
+    if !canon_src.starts_with(&canon_base) {
+        return Err("Chemin de clip invalide".to_string());
+    }
+
+    let src_name = src
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let prev_meta = load_meta_map(&base).get(&src_name).cloned();
+
+    let ts = now_unix();
+    let seq = FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let filename = format!("frame_{ts}_{seq}.png");
+    let out_path = base.join(&filename);
+    let t_str = format!("{:.3}", time_sec.max(0.0));
+
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-ss", &t_str, "-i"])
+        .arg(&canon_src)
+        .args(["-frames:v", "1"])
+        .arg(&out_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("Erreur extraction image: {e}"))?;
+
+    if !status.success() || !out_path.exists() {
+        return Err("Échec d'extraction de l'image".to_string());
+    }
+
+    let game_name = prev_meta.as_ref().and_then(|m| m.game_name.clone());
+    save_meta_entry(
+        &base,
+        &filename,
+        CaptureMetaEntry {
+            game_name: game_name.clone(),
+            auto_captured: false,
+            trigger_label: Some("Image du clip".to_string()),
+            pinned: false,
+            custom_title: None,
+            markers: Vec::new(),
+        },
+    );
+
+    overlay::show_overlay_notification(
+        app,
+        "screenshot",
+        "Image extraite du clip".to_string(),
+        game_name.clone().unwrap_or_else(|| filename.clone()),
+    );
+
+    let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+    Ok(CaptureItem {
+        id: filename.clone(),
+        filename,
+        path: out_path.to_string_lossy().to_string(),
+        kind: "screenshot".to_string(),
+        created_at: ts,
+        size_bytes,
+        game_name,
+        auto_captured: false,
+        trigger_label: Some("Image du clip".to_string()),
+        pinned: false,
+        custom_title: None,
+        markers: Vec::new(),
+    })
+}
+
+/// Re-encodes any clip to strictly fit under Discord's 10 MB free upload limit (~8.8 MB target).
+pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem, String> {
+    if !is_ffmpeg_available() {
+        return Err("FFmpeg introuvable dans le PATH système".to_string());
+    }
+
+    let base = captures_dir(app)?;
+    let src = PathBuf::from(&path);
+    let canon_base = fs::canonicalize(&base).map_err(|e| format!("Erreur dossier: {e}"))?;
+    let canon_src = fs::canonicalize(&src).map_err(|e| format!("Fichier introuvable: {e}"))?;
+    if !canon_src.starts_with(&canon_base) {
+        return Err("Chemin de clip invalide".to_string());
+    }
+
+    let src_name = src
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let prev_meta = load_meta_map(&base).get(&src_name).cloned();
+
+    let duration = probe_duration_secs(&canon_src).max(2.0);
+    let total_kbps = (8.8 * 8.0 * 1024.0) / duration;
+    let video_kbps = (total_kbps - 96.0).clamp(250.0, 4500.0).round() as u32;
+    let vrate = format!("{video_kbps}k");
+    let maxrate = format!("{}k", (video_kbps * 12) / 10);
+    let bufsize = format!("{}k", video_kbps * 2);
+
+    let ts = now_unix();
+    let seq = FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let filename = format!("discord_{ts}_{seq}.mp4");
+    let out_path = base.join(&filename);
+
+    let scale = if duration > 45.0 {
+        "scale=-2:720"
+    } else {
+        "scale=-2:1080"
+    };
+
+    let mut encoded = false;
+    for (codec, preset) in [("h264_nvenc", "p4"), ("libx264", "veryfast")] {
+        let status = Command::new("ffmpeg")
+            .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&canon_src)
+            .args([
+                "-vf",
+                scale,
+                "-c:v",
+                codec,
+                "-preset",
+                preset,
+                "-b:v",
+                &vrate,
+                "-maxrate",
+                &maxrate,
+                "-bufsize",
+                &bufsize,
+                "-c:a",
+                "aac",
+                "-b:a",
+                "96k",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&out_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+
+        if matches!(status, Ok(s) if s.success()) && out_path.exists() {
+            encoded = true;
+            break;
+        }
+        let _ = fs::remove_file(&out_path);
+    }
+
+    if !encoded {
+        return Err("Impossible de compresser le clip pour Discord".to_string());
+    }
+
+    let game_name = prev_meta.as_ref().and_then(|m| m.game_name.clone());
+    let custom_title = prev_meta.as_ref().and_then(|m| m.custom_title.clone());
+    let markers = prev_meta
+        .as_ref()
+        .map(|m| m.markers.clone())
+        .unwrap_or_default();
+
+    save_meta_entry(
+        &base,
+        &filename,
+        CaptureMetaEntry {
+            game_name: game_name.clone(),
+            auto_captured: false,
+            trigger_label: Some("Discord <10Mo".to_string()),
+            pinned: false,
+            custom_title: custom_title.clone(),
+            markers: markers.clone(),
+        },
+    );
+
+    let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+    Ok(CaptureItem {
+        id: filename.clone(),
+        filename,
+        path: out_path.to_string_lossy().to_string(),
+        kind: "clip".to_string(),
+        created_at: ts,
+        size_bytes,
+        game_name,
+        auto_captured: false,
+        trigger_label: Some("Discord <10Mo".to_string()),
+        pinned: false,
+        custom_title,
+        markers,
+    })
+}
+
+/// Builds a pure RFC-7578 multipart/form-data body without needing extra reqwest cargo features.
+pub fn build_multipart_form(
+    boundary: &str,
+    fields: &[(&str, &str)],
+    file_field: &str,
+    filename: &str,
+    content_type: &str,
+    file_bytes: &[u8],
+) -> Vec<u8> {
+    let mut body = Vec::with_capacity(file_bytes.len() + 512);
+    for (k, v) in fields {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")
+                .as_bytes(),
+        );
+    }
+    let clean_name = filename.replace('"', "_");
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{clean_name}\"\r\nContent-Type: {content_type}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(file_bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+fn copy_text_to_clipboard(text: &str) {
+    let _ = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-Command",
+            "Set-Clipboard -Value $env:SHARE_URL",
+        ])
+        .env("SHARE_URL", text)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
+/// Uploads a clip or screenshot to an expiring direct-MP4 host (litterbox.catbox.moe primary, uguu.se fallback)
+/// so the copied URL embeds an inline playable video player in Discord & browsers (like YouTube).
+pub async fn share_clip_link(
+    app: &AppHandle,
+    path: String,
+    expire_minutes: u32,
+) -> Result<ShareLinkResult, String> {
+    let base = captures_dir(app)?;
+    let target = PathBuf::from(&path);
+    let canon_base = fs::canonicalize(&base).map_err(|e| format!("Erreur dossier: {e}"))?;
+    let canon_target = fs::canonicalize(&target).map_err(|e| format!("Fichier introuvable: {e}"))?;
+    if !canon_target.starts_with(&canon_base) {
+        return Err("Chemin de capture invalide".to_string());
+    }
+
+    let bytes = fs::read(&canon_target).map_err(|e| format!("Lecture impossible: {e}"))?;
+    let filename = canon_target
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "clip.mp4".to_string());
+    let mime = if filename.to_ascii_lowercase().ends_with(".png") {
+        "image/png"
+    } else {
+        "video/mp4"
+    };
+
+    let mins = expire_minutes.clamp(60, 4320);
+    let (litter_time, effective_mins) = if mins <= 60 {
+        ("1h", 60)
+    } else if mins <= 720 {
+        ("12h", 720)
+    } else if mins <= 1440 {
+        ("24h", 1440)
+    } else {
+        ("72h", 4320)
+    };
+
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .user_agent("SteamLauncherClipStudio/1.0");
+    if let Ok(ca_path) = std::env::var("SSL_CERT_FILE") {
+        if let Ok(pem) = fs::read(ca_path) {
+            if let Ok(cert) = reqwest::Certificate::from_pem(&pem) {
+                builder = builder.add_root_certificate(cert);
+            }
+        }
+    }
+    let client = builder
+        .build()
+        .map_err(|e| format!("Client HTTP invalide: {e}"))?;
+
+    let boundary = format!(
+        "----SteamLauncherBoundary{:x}{}",
+        now_unix(),
+        FILE_SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+
+    // 1. Primary: litterbox.catbox.moe -> returns direct video/mp4 URL (inline player in Discord & browsers)
+    let litter_body = build_multipart_form(
+        &boundary,
+        &[("reqtype", "fileupload"), ("time", litter_time)],
+        "fileToUpload",
+        &filename,
+        mime,
+        &bytes,
+    );
+    if let Ok(resp) = client
+        .post("https://litterbox.catbox.moe/resources/internals/api.php")
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(litter_body)
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(txt) = resp.text().await {
+                let url = txt.trim().to_string();
+                if url.starts_with("http") {
+                    let res = ShareLinkResult {
+                        url: url.clone(),
+                        direct_url: url,
+                        provider: "litterbox.catbox.moe".to_string(),
+                        expire_minutes: effective_mins,
+                        expires_at: now_unix().saturating_add((effective_mins as u64) * 60),
+                    };
+                    copy_text_to_clipboard(&res.url);
+                    overlay::show_overlay_notification(
+                        app,
+                        "share",
+                        format!("Lien vidéo copié ({litter_time})"),
+                        res.url.clone(),
+                    );
+                    return Ok(res);
+                }
+            }
+        }
+    }
+
+    // 2. Fallback: uguu.se -> direct .mp4 link (expires in 3h)
+    let uguu_body = build_multipart_form(
+        &boundary,
+        &[],
+        "files[]",
+        &filename,
+        mime,
+        &bytes,
+    );
+    let resp = client
+        .post("https://uguu.se/upload")
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(uguu_body)
+        .send()
+        .await
+        .map_err(|e| format!("Échec envoi lien vidéo: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Serveur de partage HTTP {}", resp.status()));
+    }
+    let json: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Réponse partage invalide: {e}"))?;
+    let url = json
+        .get("files")
+        .and_then(|f| f.get(0))
+        .and_then(|first| first.get("url"))
+        .and_then(|u| u.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.starts_with("http"))
+        .ok_or_else(|| "URL vidéo directe introuvable dans la réponse".to_string())?;
+
+    let res = ShareLinkResult {
+        url: url.clone(),
+        direct_url: url,
+        provider: "uguu.se".to_string(),
+        expire_minutes: 180,
+        expires_at: now_unix().saturating_add(180 * 60),
+    };
+    copy_text_to_clipboard(&res.url);
+    overlay::show_overlay_notification(
+        app,
+        "share",
+        "Lien vidéo copié (3h)".to_string(),
+        res.url.clone(),
+    );
+    Ok(res)
+}
+
+pub async fn send_capture_to_discord_webhook(app: &AppHandle, path: String) -> Result<String, String> {
+    let settings = load_settings(app);
+    let webhook = settings.discord_webhook_url.trim().to_string();
+    if !(webhook.starts_with("https://discord.com/api/webhooks/")
+        || webhook.starts_with("https://discordapp.com/api/webhooks/"))
+    {
+        return Err(
+            "Configurez d'abord une URL Webhook Discord valide dans Paramètres → Système"
+                .to_string(),
+        );
+    }
+
+    let base = captures_dir(app)?;
+    let target = PathBuf::from(&path);
+    let canon_base = fs::canonicalize(&base).map_err(|e| format!("Erreur dossier: {e}"))?;
+    let canon_target = fs::canonicalize(&target).map_err(|e| format!("Fichier introuvable: {e}"))?;
+    if !canon_target.starts_with(&canon_base) {
+        return Err("Chemin de capture invalide".to_string());
+    }
+
+    let filename = canon_target
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "capture.mp4".to_string());
+    let is_png = filename.to_ascii_lowercase().ends_with(".png");
+    let mime = if is_png { "image/png" } else { "video/mp4" };
+
+    let meta_map = load_meta_map(&base);
+    let meta_entry = meta_map.get(&filename);
+
+    let orig_size = fs::metadata(&canon_target).map(|m| m.len()).unwrap_or(0);
+    let mut temp_file: Option<PathBuf> = None;
+
+    let upload_bytes = if !is_png && orig_size > 9_600_000 && is_ffmpeg_available() {
+        let duration = probe_duration_secs(&canon_target).max(2.0);
+        let total_kbps = (8.8 * 8.0 * 1024.0) / duration;
+        let video_kbps = (total_kbps - 96.0).clamp(250.0, 4500.0).round() as u32;
+        let vrate = format!("{video_kbps}k");
+        let maxrate = format!("{}k", (video_kbps * 12) / 10);
+        let bufsize = format!("{}k", video_kbps * 2);
+        let scale = if duration > 45.0 {
+            "scale=-2:720"
+        } else {
+            "scale=-2:1080"
+        };
+
+        let tmp = std::env::temp_dir().join(format!(
+            "sl_discord_{}_{}.mp4",
+            now_unix(),
+            FILE_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut encoded = false;
+        for (codec, preset) in [("h264_nvenc", "p4"), ("libx264", "veryfast")] {
+            let status = Command::new("ffmpeg")
+                .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+                .arg(&canon_target)
+                .args([
+                    "-vf",
+                    scale,
+                    "-c:v",
+                    codec,
+                    "-preset",
+                    preset,
+                    "-b:v",
+                    &vrate,
+                    "-maxrate",
+                    &maxrate,
+                    "-bufsize",
+                    &bufsize,
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "96k",
+                    "-movflags",
+                    "+faststart",
+                ])
+                .arg(&tmp)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            if matches!(status, Ok(s) if s.success()) && tmp.exists() {
+                encoded = true;
+                break;
+            }
+            let _ = fs::remove_file(&tmp);
+        }
+
+        if encoded {
+            temp_file = Some(tmp.clone());
+            fs::read(&tmp).map_err(|e| format!("Lecture temporaire impossible: {e}"))?
+        } else {
+            fs::read(&canon_target).map_err(|e| format!("Lecture impossible: {e}"))?
+        }
+    } else {
+        fs::read(&canon_target).map_err(|e| format!("Lecture impossible: {e}"))?
+    };
+
+    if let Some(tmp) = temp_file {
+        let _ = fs::remove_file(tmp);
+    }
+
+    if upload_bytes.len() > 24 * 1024 * 1024 {
+        return Err("Fichier trop volumineux pour le Webhook Discord".to_string());
+    }
+
+    let content_text = match (
+        meta_entry.and_then(|m| m.custom_title.as_deref()),
+        meta_entry.and_then(|m| m.game_name.as_deref()),
+        meta_entry.and_then(|m| m.trigger_label.as_deref()),
+    ) {
+        (Some(title), Some(game), _) => format!("**{title}** · {game}"),
+        (_, Some(game), Some(trig)) => format!("**{game}** · {trig}"),
+        (_, Some(game), None) => format!("**{game}**"),
+        (Some(title), None, _) => format!("**{title}**"),
+        _ => "Capture partagée".to_string(),
+    };
+
+    let payload_json = serde_json::json!({ "content": content_text }).to_string();
+    let boundary = format!(
+        "----SteamLauncherDiscord{:x}{}",
+        now_unix(),
+        FILE_SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    let body = build_multipart_form(
+        &boundary,
+        &[("payload_json", &payload_json)],
+        "files[0]",
+        &filename,
+        mime,
+        &upload_bytes,
+    );
+
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .user_agent("SteamLauncherWebhook/1.0");
+    if let Ok(ca_path) = std::env::var("SSL_CERT_FILE") {
+        if let Ok(pem) = fs::read(ca_path) {
+            if let Ok(cert) = reqwest::Certificate::from_pem(&pem) {
+                builder = builder.add_root_certificate(cert);
+            }
+        }
+    }
+    let client = builder
+        .build()
+        .map_err(|e| format!("Client HTTP invalide: {e}"))?;
+
+    let resp = client
+        .post(&webhook)
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("Échec envoi Discord: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Webhook Discord HTTP {}", resp.status()));
+    }
+
+    overlay::show_overlay_notification(
+        app,
+        "share",
+        "Envoyé sur Discord".to_string(),
+        meta_entry
+            .and_then(|m| m.game_name.clone())
+            .unwrap_or(filename),
+    );
+    Ok("Envoyé sur Discord".to_string())
+}
+
+/// Copies the actual video/image file onto the Windows file-drop clipboard (direct Ctrl+V in Discord).
+pub fn copy_capture_to_clipboard(app: &AppHandle, path: String) -> Result<(), String> {
+    let base = captures_dir(app)?;
+    let target = PathBuf::from(&path);
+    let canon_base = fs::canonicalize(&base).map_err(|e| format!("Erreur dossier: {e}"))?;
+    let canon_target = fs::canonicalize(&target).map_err(|e| format!("Fichier introuvable: {e}"))?;
+    if !canon_target.starts_with(&canon_base) {
+        return Err("Chemin de capture invalide".to_string());
+    }
+
+    let raw = canon_target.to_string_lossy().to_string();
+    let clean_path = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
+
+    let status = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-Command",
+            "Add-Type -AssemblyName System.Windows.Forms; $col = New-Object System.Collections.Specialized.StringCollection; [void]$col.Add($env:CLIP_FILE_PATH); [System.Windows.Forms.Clipboard]::SetFileDropList($col)",
+        ])
+        .env("CLIP_FILE_PATH", &clean_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("Erreur presse-papiers: {e}"))?;
+
+    if !status.success() {
+        return Err("Impossible de copier le fichier dans le presse-papiers".to_string());
+    }
+    Ok(())
+}
+
+pub fn toggle_pin_capture(app: &AppHandle, filename: String) -> Result<bool, String> {
+    let dir = captures_dir(app)?;
+    let mut map = load_meta_map(&dir);
+    let entry = map.entry(filename).or_default();
+    entry.pinned = !entry.pinned;
+    let next = entry.pinned;
+    save_meta_map(&dir, &map);
+    Ok(next)
+}
+
+pub fn rename_capture(
+    app: &AppHandle,
+    filename: String,
+    title: String,
+) -> Result<Option<String>, String> {
+    let dir = captures_dir(app)?;
+    let mut map = load_meta_map(&dir);
+    let entry = map.entry(filename).or_default();
+    let clean = title.trim().to_string();
+    entry.custom_title = if clean.is_empty() { None } else { Some(clean) };
+    let out = entry.custom_title.clone();
+    save_meta_map(&dir, &map);
+    Ok(out)
+}
+
+pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
+    if !is_ffmpeg_available() {
+        return Err("FFmpeg introuvable dans le PATH système".to_string());
+    }
+
+    let cap_cfg = load_settings(app).capture;
+    let draw_mouse = if cap_cfg.include_cursor { "1" } else { "0" };
+
+    let out_dir = captures_dir(app)?;
+    let ts = now_unix();
+    let seq = FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let filename = format!("screen_{ts}_{seq}.png");
+    let out_path = out_dir.join(&filename);
+
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "gdigrab",
+            "-framerate",
+            "1",
+            "-draw_mouse",
+            draw_mouse,
+            "-i",
+            "desktop",
+            "-frames:v",
+            "1",
+        ])
+        .arg(&out_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("Erreur FFmpeg screenshot: {e}"))?;
+
+    if !status.success() || !out_path.exists() {
+        return Err("Échec de la capture d'écran".to_string());
+    }
+
+    let game_name = detect_active_game_name(app);
+    if game_name.is_some() {
+        save_meta_entry(
+            &out_dir,
+            &filename,
+            CaptureMetaEntry {
+                game_name: game_name.clone(),
+                auto_captured: false,
+                trigger_label: None,
+                pinned: false,
+                custom_title: None,
+                markers: Vec::new(),
+            },
+        );
+    }
+    enforce_storage_limit(app);
+
+    let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+    Ok(CaptureItem {
+        id: filename.clone(),
+        filename,
+        path: out_path.to_string_lossy().to_string(),
+        kind: "screenshot".to_string(),
+        created_at: ts,
+        size_bytes,
+        game_name,
+        auto_captured: false,
+        trigger_label: None,
+        pinned: false,
+        custom_title: None,
+        markers: Vec::new(),
+    })
+}
+
+pub fn list_captures(app: &AppHandle) -> Vec<CaptureItem> {
+    let Ok(dir) = captures_dir(app) else {
+        return Vec::new();
+    };
+    let meta_map = load_meta_map(&dir);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+
+    let mut items = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+
+        let kind = match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "webp" => "screenshot",
+            "mp4" | "mkv" => "clip",
+            _ => continue,
+        };
+
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let created_at = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let filename = entry.file_name().to_string_lossy().to_string();
+        let cap_meta = meta_map.get(&filename);
+
+        items.push(CaptureItem {
+            id: filename.clone(),
+            filename,
+            path: path.to_string_lossy().to_string(),
+            kind: kind.to_string(),
+            created_at,
+            size_bytes: meta.len(),
+            game_name: cap_meta.and_then(|m| m.game_name.clone()),
+            auto_captured: cap_meta.map(|m| m.auto_captured).unwrap_or(false),
+            trigger_label: cap_meta.and_then(|m| m.trigger_label.clone()),
+            pinned: cap_meta.map(|m| m.pinned).unwrap_or(false),
+            custom_title: cap_meta.and_then(|m| m.custom_title.clone()),
+            markers: cap_meta.map(|m| m.markers.clone()).unwrap_or_default(),
+        });
+    }
+
+    items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    items
+}
+
+pub fn delete_capture(app: &AppHandle, path: String) -> Result<(), String> {
+    let base = captures_dir(app)?;
+    let target = PathBuf::from(&path);
+    let canon_base = fs::canonicalize(&base).map_err(|e| format!("Erreur dossier: {e}"))?;
+    let canon_target = fs::canonicalize(&target).map_err(|e| format!("Fichier introuvable: {e}"))?;
+
+    if !canon_target.starts_with(&canon_base) {
+        return Err("Chemin de capture invalide".to_string());
+    }
+    let fname = canon_target
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string());
+    fs::remove_file(canon_target).map_err(|e| format!("Suppression impossible: {e}"))?;
+    if let Some(f) = fname {
+        remove_meta_entry(&base, &f);
+    }
+    Ok(())
+}
+
+pub fn open_captures_folder(app: &AppHandle) -> Result<(), String> {
+    let dir = captures_dir(app)?;
+    Command::new("explorer")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Impossible d'ouvrir le dossier captures: {e}"))?;
+    Ok(())
+}
+
+pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+
+    let clip_str = settings.clip_hotkey.trim();
+    let screen_str = settings.screenshot_hotkey.trim();
+    let bm_str = settings.bookmark_hotkey.trim();
+
+    if !clip_str.is_empty() && clip_str.eq_ignore_ascii_case(screen_str) {
+        return Err("Les raccourcis Clip et Screenshot doivent être différents".to_string());
+    }
+    if !bm_str.is_empty()
+        && (bm_str.eq_ignore_ascii_case(clip_str) || bm_str.eq_ignore_ascii_case(screen_str))
+    {
+        return Err("Le raccourci Marqueur doit être différent de Clip et Screenshot".to_string());
+    }
+
+    let register_opt = |raw: &str, label: &str| -> Result<Option<Shortcut>, String> {
+        if raw.is_empty() {
+            return Ok(None);
+        }
+        let sc = Shortcut::from_str(raw)
+            .map_err(|_| format!("Raccourci {label} invalide: {raw}"))?;
+        gs.register(sc)
+            .map_err(|e| format!("Impossible d'enregistrer {raw}: {e}"))?;
+        Ok(Some(sc))
+    };
+
+    let clip_shortcut = register_opt(clip_str, "Clip")?;
+    let screenshot_shortcut = match register_opt(screen_str, "Screenshot") {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = gs.unregister_all();
+            return Err(e);
+        }
+    };
+    let bookmark_shortcut = match register_opt(bm_str, "Marqueur") {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = gs.unregister_all();
+            return Err(e);
+        }
+    };
+
+    let mut reg = hotkey_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reg.clip_shortcut = clip_shortcut;
+    reg.screenshot_shortcut = screenshot_shortcut;
+    reg.bookmark_shortcut = bookmark_shortcut;
+    Ok(())
+}
+
+pub fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
+    let (is_clip, is_screen, is_bookmark) = {
+        let reg = hotkey_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        (
+            reg.clip_shortcut.as_ref() == Some(shortcut),
+            reg.screenshot_shortcut.as_ref() == Some(shortcut),
+            reg.bookmark_shortcut.as_ref() == Some(shortcut),
+        )
+    };
+
+    if !is_clip && !is_screen && !is_bookmark {
+        return;
+    }
+
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        let sound = load_settings(&app_handle).capture.sound_feedback;
+        if is_bookmark {
+            add_timeline_bookmark(&app_handle, Some("Marqueur F10".to_string()), "bookmark");
+            let _ = app_handle.emit(
+                "capture-notice",
+                CaptureNoticePayload {
+                    message: "Marqueur posé sur le replay".to_string(),
+                    kind: "screenshot".to_string(),
+                    play_sound: sound,
+                },
+            );
+        } else if is_clip {
+            match save_replay_clip(&app_handle) {
+                Ok(item) => {
+                    overlay::show_overlay_notification(
+                        &app_handle,
+                        "clip",
+                        "Clip sauvegardé".to_string(),
+                        item.game_name
+                            .clone()
+                            .unwrap_or_else(|| item.filename.clone()),
+                    );
+                    let _ = app_handle.emit("capture-created", item);
+                    let _ = app_handle.emit(
+                        "capture-notice",
+                        CaptureNoticePayload {
+                            message: "Clip sauvegardé".to_string(),
+                            kind: "clip".to_string(),
+                            play_sound: sound,
+                        },
+                    );
+                }
+                Err(err) => {
+                    let _ = app_handle.emit(
+                        "capture-notice",
+                        CaptureNoticePayload {
+                            message: err,
+                            kind: "error".to_string(),
+                            play_sound: false,
+                        },
+                    );
+                }
+            }
+        } else if is_screen {
+            match take_screenshot(&app_handle) {
+                Ok(item) => {
+                    overlay::show_overlay_notification(
+                        &app_handle,
+                        "screenshot",
+                        "Screenshot enregistré".to_string(),
+                        item.game_name
+                            .clone()
+                            .unwrap_or_else(|| item.filename.clone()),
+                    );
+                    let _ = app_handle.emit("capture-created", item);
+                    let _ = app_handle.emit(
+                        "capture-notice",
+                        CaptureNoticePayload {
+                            message: "Screenshot enregistré".to_string(),
+                            kind: "screenshot".to_string(),
+                            play_sound: sound,
+                        },
+                    );
+                }
+                Err(err) => {
+                    let _ = app_handle.emit(
+                        "capture-notice",
+                        CaptureNoticePayload {
+                            message: err,
+                            kind: "error".to_string(),
+                            play_sound: false,
+                        },
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_multipart_form_format() {
+        let body = build_multipart_form(
+            "TESTBOUNDARY",
+            &[("expire", "600")],
+            "file",
+            "ace_clip.mp4",
+            "video/mp4",
+            b"FAKE_MP4",
+        );
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("--TESTBOUNDARY\r\nContent-Disposition: form-data; name=\"expire\"\r\n\r\n600\r\n"));
+        assert!(text.contains("filename=\"ace_clip.mp4\"\r\nContent-Type: video/mp4\r\n\r\nFAKE_MP4\r\n--TESTBOUNDARY--\r\n"));
+    }
+}
