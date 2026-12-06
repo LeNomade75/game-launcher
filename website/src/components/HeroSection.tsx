@@ -4,12 +4,11 @@ import {
   ChevronDown,
   Cpu,
   Download,
-  HardDrive,
   Maximize2,
   Sparkles,
 } from "lucide-react";
 import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
-import { WindowsIcon } from "./BrandIcons";
+import { AppleIcon, WindowsIcon } from "./BrandIcons";
 import type { LightboxImage } from "./ImageLightbox";
 
 interface HeroSectionProps {
@@ -108,7 +107,7 @@ export function HeroSection({
                   className="kuro-press inline-flex items-center gap-2.5 pl-[22px] pr-3 min-h-[58px] text-[15px] font-semibold leading-none tracking-[0.01em] hover:opacity-90"
                 >
                   <WindowsIcon className="w-[18px] h-[18px]" />
-                  <span>Download for Windows</span>
+                  <span>Download Kuro</span>
                 </button>
                 <button
                   type="button"
@@ -135,8 +134,8 @@ export function HeroSection({
                     className="absolute left-1/2 -translate-x-1/2 top-[calc(100%+12px)] w-[min(420px,calc(100vw-28px))] rounded-[20px] bg-[#333333] p-2.5 shadow-[0_18px_44px_rgba(0,0,0,0.45)] text-left z-50"
                   >
                     <div className="flex items-center justify-between px-3 pt-2 pb-2.5 text-[12px] text-[#b4b4b4]">
-                      <span>Windows 10 &amp; 11 (x64)</span>
-                      <span className="font-mono">v0.1.0 · Tauri v2</span>
+                      <span>Windows x64 &amp; macOS Universal</span>
+                      <span className="font-mono">Tauri v2</span>
                     </div>
 
                     <a
@@ -151,10 +150,10 @@ export function HeroSection({
                       </span>
                       <span className="min-w-0">
                         <strong className="block text-[15px] font-semibold text-[#f5f5f5]">
-                          Windows Installer (.exe)
+                          Windows (.exe)
                         </strong>
                         <span className="block text-[12px] text-[#b4b4b4]">
-                          GitHub Release v0.1.0 · Recommended
+                          Windows 10 &amp; 11 (x64)
                         </span>
                       </span>
                       <span className="px-2 py-1 rounded-md bg-[#262626] text-[11px] font-mono font-semibold text-[#e4e4e4]">
@@ -170,18 +169,18 @@ export function HeroSection({
                       className="w-full grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 rounded-[14px] hover:bg-[#3f3f3f] transition-colors text-left"
                     >
                       <span className="w-10 h-10 rounded-xl bg-[#262626] flex items-center justify-center text-[#f5f5f5]">
-                        <HardDrive className="w-4 h-4" />
+                        <AppleIcon className="w-4 h-4" />
                       </span>
                       <span className="min-w-0">
                         <strong className="block text-[15px] font-semibold text-[#f5f5f5]">
-                          Windows Package (.msi)
+                          macOS (.dmg Universal)
                         </strong>
                         <span className="block text-[12px] text-[#b4b4b4]">
-                          GitHub Release v0.1.0 · MSI
+                          Apple Silicon &amp; Intel
                         </span>
                       </span>
                       <span className="px-2 py-1 rounded-md bg-[#262626] text-[11px] font-mono font-semibold text-[#e4e4e4]">
-                        .MSI
+                        .DMG
                       </span>
                     </a>
 

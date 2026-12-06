@@ -70,6 +70,7 @@ extern "system" {
     ) -> i32;
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(Clone, Debug)]
 pub struct RawCpuSetEntry {
     pub id: u32,
@@ -78,6 +79,7 @@ pub struct RawCpuSetEntry {
     pub eff_class: u8,
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(Clone, Debug)]
 pub struct CpuTopologyData {
     pub summary: CpuTopologySummary,
@@ -85,6 +87,7 @@ pub struct CpuTopologyData {
     pub bg_cpu_sets: Vec<u32>,
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(Clone, Copy)]
 enum EcoQosMode {
     Enable,
@@ -92,6 +95,7 @@ enum EcoQosMode {
     Default,
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(Default)]
 struct OptimizerRuntime {
     active: bool,
@@ -113,10 +117,12 @@ struct OptimizerRuntime {
     last_boost_summary: String,
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 static OPT_STATE: OnceLock<Mutex<OptimizerRuntime>> = OnceLock::new();
 static TOPOLOGY_CACHE: OnceLock<CpuTopologyData> = OnceLock::new();
 static SYS_MONITOR: OnceLock<Mutex<System>> = OnceLock::new();
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn runtime_mutex() -> &'static Mutex<OptimizerRuntime> {
     OPT_STATE.get_or_init(|| Mutex::new(OptimizerRuntime::default()))
 }
@@ -145,6 +151,7 @@ fn sys_monitor_mutex() -> &'static Mutex<System> {
    CPU Topology Detection (Intel P/E Hybrid & AMD Multi-CCD L3 awareness)
    ------------------------------------------------------------------------- */
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn classify_cpu_topology(entries: &[RawCpuSetEntry]) -> CpuTopologyData {
     if entries.is_empty() {
         let logical = std::thread::available_parallelism()
@@ -326,6 +333,7 @@ pub fn detect_cpu_topology() -> &'static CpuTopologyData {
    Power Plan, Timer Resolution & DirectX / Mouse Hardware Tweaks
    ------------------------------------------------------------------------- */
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn parse_powercfg_active_scheme(output: &str) -> Option<(String, String)> {
     let colon_idx = output.find(':')?;
     let rest = output[colon_idx + 1..].trim();
@@ -424,6 +432,7 @@ fn release_high_res_timer() {
     }
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn merge_directx_user_pref(existing: &str, key: &str, value: &str) -> String {
     let mut tokens: Vec<String> = existing
         .split(';')
@@ -517,6 +526,7 @@ fn set_mouse_accel_disabled(disable: bool) {
    Process Priority, EcoQoS Containment, CPU Sets & Smart RAM Guard
    ------------------------------------------------------------------------- */
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn is_throttlable_background_app(proc_name: &str) -> bool {
     matches!(
         proc_name.trim().to_ascii_lowercase().as_str(),
@@ -552,6 +562,7 @@ pub fn is_throttlable_background_app(proc_name: &str) -> bool {
     )
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn is_protected_process(proc_name: &str) -> bool {
     matches!(
         proc_name.trim().to_ascii_lowercase().as_str(),
@@ -1357,6 +1368,7 @@ pub fn start_realtime_boost_daemon(app: tauri::AppHandle) {
    Multi-Vendor Shader & Temp Cache Cleaner
    ------------------------------------------------------------------------- */
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn clean_old_files_in_dir(dir: &Path, min_age: Duration, depth: u8) -> (u64, u64) {
     if depth > 2 {
         return (0, 0);

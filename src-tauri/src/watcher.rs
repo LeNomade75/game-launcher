@@ -69,6 +69,7 @@ struct OcrJob {
     cooldown_secs: u64,
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn normalize_win_path(p: &str) -> String {
     p.replace('/', "\\").trim().to_ascii_lowercase()
 }

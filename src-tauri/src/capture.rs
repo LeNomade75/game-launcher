@@ -221,6 +221,7 @@ pub fn is_ffmpeg_available() -> bool {
 }
 
 /// Discovers all DirectShow audio capture devices available on Windows.
+#[cfg(target_os = "windows")]
 pub fn list_audio_devices() -> Vec<String> {
     let Ok(output) = Command::new("ffmpeg")
         .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
@@ -249,6 +250,11 @@ pub fn list_audio_devices() -> Vec<String> {
         }
     }
     devices
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn list_audio_devices() -> Vec<String> {
+    Vec::new()
 }
 
 fn resolve_system_audio_device(requested: &str, available: &[String]) -> Option<String> {
@@ -2111,33 +2117,59 @@ pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
     let filename = format!("screen_{ts}_{seq}.png");
     let out_path = out_dir.join(&filename);
 
-    let status = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "gdigrab",
-            "-framerate",
-            "1",
-            "-draw_mouse",
-            draw_mouse,
-            "-i",
-            "desktop",
-            "-frames:v",
-            "1",
-        ])
-        .arg(&out_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .no_window()
-        .status()
-        .map_err(|e| format!("Erreur FFmpeg screenshot: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "gdigrab",
+                "-framerate",
+                "1",
+                "-draw_mouse",
+                draw_mouse,
+                "-i",
+                "desktop",
+                "-frames:v",
+                "1",
+            ])
+            .arg(&out_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .no_window()
+            .status()
+            .map_err(|e| format!("Erreur FFmpeg screenshot: {e}"))?;
 
-    if !status.success() || !out_path.exists() {
-        return Err("Échec de la capture d'écran".to_string());
+        if !status.success() || !out_path.exists() {
+            return Err("Échec de la capture d'écran".to_string());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = draw_mouse;
+        let mut args = vec!["-x"];
+        if cap_cfg.include_cursor {
+            args.push("-C");
+        }
+        let status = Command::new("screencapture")
+            .args(&args)
+            .arg(&out_path)
+            .status()
+            .map_err(|e| format!("screencapture error: {e}"))?;
+        if !status.success() || !out_path.exists() {
+            return Err("Échec de la capture d'écran".to_string());
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = draw_mouse;
+        return Err("Capture d'écran non supportée sur cette plateforme".to_string());
     }
 
     let game_name = detect_active_game_name(app);

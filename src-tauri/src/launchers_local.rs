@@ -204,6 +204,7 @@ pub fn get_external_game_details(appid: &str) -> Option<GameDetails> {
     })
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn clean_exe_path(raw: &str) -> Option<String> {
     let mut s = raw.trim().to_string();
     if s.starts_with('"') {
@@ -462,6 +463,7 @@ fn scan_riot_games() -> Vec<Game> {
    2. Battle.net (Overwatch, Call of Duty, Diablo IV, WoW, Hearthstone, SC2)
    ------------------------------------------------------------------------- */
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn extract_battlenet_uid(uninstall_str: &str) -> Option<String> {
     let marker = "--uid=";
     let idx = uninstall_str.find(marker)?;

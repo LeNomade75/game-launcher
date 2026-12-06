@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Cpu, Download, HardDrive, ShieldCheck, X } from "lucide-react";
+import { Cpu, Download, ShieldCheck, X } from "lucide-react";
 import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
-import { BrandLogo, DiscordIcon, GitHubIcon, WindowsIcon } from "./BrandIcons";
+import { AppleIcon, BrandLogo, DiscordIcon, GitHubIcon, WindowsIcon } from "./BrandIcons";
 
 interface DownloadModalProps {
   open: boolean;
@@ -55,10 +55,10 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                     id="kuro-download-title"
                     className="font-semibold text-xl tracking-tight text-[#f5f5f5]"
                   >
-                    Download Kuro for Windows
+                    Download Kuro
                   </h3>
                   <p className="text-xs text-[#b4b4b4]">
-                    Release v0.1.0 · Tauri v2 (Rust) + WebView2
+                    Windows x64 &amp; macOS Universal · Tauri v2 (Rust)
                   </p>
                 </div>
               </div>
@@ -93,10 +93,10 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                   <Download className="w-4 h-4" />
                 </div>
                 <p className="mt-2 font-semibold text-base">
-                  Kuro v0.1.0 (Setup .exe)
+                  Kuro for Windows (.exe)
                 </p>
                 <p className="mt-0.5 text-xs opacity-85 font-mono whitespace-nowrap">
-                  GitHub Release · Windows x64
+                  GitHub Release · Windows 10/11 x64
                 </p>
               </a>
 
@@ -108,16 +108,16 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
               >
                 <div className="flex items-center justify-between text-zinc-300">
                   <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase">
-                    <HardDrive className="w-3.5 h-3.5" />
-                    .MSI Package
+                    <AppleIcon className="w-3.5 h-3.5" />
+                    .DMG Universal
                   </span>
                   <Download className="w-4 h-4" />
                 </div>
                 <p className="mt-2 font-semibold text-base">
-                  Kuro v0.1.0 (.msi)
+                  Kuro for macOS (.dmg)
                 </p>
                 <p className="mt-0.5 text-xs text-[#b4b4b4] font-mono whitespace-nowrap">
-                  GitHub Release · MSI x64
+                  GitHub Release · Apple Silicon &amp; Intel
                 </p>
               </a>
             </div>
