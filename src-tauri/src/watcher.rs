@@ -73,6 +73,7 @@ fn normalize_win_path(p: &str) -> String {
     p.replace('/', "\\").trim().to_ascii_lowercase()
 }
 
+#[cfg(target_os = "windows")]
 #[repr(C)]
 struct WinLocalTime {
     year: u16,
@@ -85,10 +86,12 @@ struct WinLocalTime {
     milliseconds: u16,
 }
 
+#[cfg(target_os = "windows")]
 extern "system" {
     fn GetLocalTime(lp_system_time: *mut WinLocalTime);
 }
 
+#[cfg(target_os = "windows")]
 fn current_local_date_time() -> (String, String) {
     let mut st = WinLocalTime {
         year: 0,
@@ -107,6 +110,23 @@ fn current_local_date_time() -> (String, String) {
         format!("{:04}-{:02}-{:02}", st.year, st.month, st.day),
         format!("{:02}:{:02}", st.hour, st.minute),
     )
+}
+
+#[cfg(not(target_os = "windows"))]
+fn current_local_date_time() -> (String, String) {
+    if let Ok(out) = std::process::Command::new("date").arg("+%Y-%m-%d %H:%M").output() {
+        let s = String::from_utf8_lossy(&out.stdout);
+        if let Some((d, t)) = s.trim().split_once(' ') {
+            return (d.to_string(), t.to_string());
+        }
+    }
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mins = (secs / 60) % 60;
+    let hours = (secs / 3600) % 24;
+    (crate::commands::today_ymd(), format!("{hours:02}:{mins:02}"))
 }
 
 fn try_claim_cooldown(guard: &CooldownGuard, cooldown_secs: u64) -> bool {
