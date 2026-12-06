@@ -2,14 +2,23 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
+#[cfg(target_os = "windows")]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "windows"))]
+use std::path::Path;
 #[cfg(target_os = "windows")]
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+#[cfg(target_os = "windows")]
 use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
     System, UpdateKind,
+};
+#[cfg(not(target_os = "windows"))]
+use sysinfo::{
+    CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
+    System,
 };
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -299,9 +308,12 @@ pub fn detect_cpu_topology() -> &'static CpuTopologyData {
             .unwrap_or(4);
         CpuTopologyData {
             summary: CpuTopologySummary {
-                mode: "Uniform".to_string(),
-                p_cores_count: count,
-                e_cores_count: 0,
+                architecture_kind: "uniform".to_string(),
+                label: format!("{count} threads"),
+                physical_cores: count,
+                logical_threads: count,
+                p_core_threads: count,
+                e_core_threads: 0,
                 l3_clusters: 1,
             },
             game_cpu_sets: Vec::new(),
@@ -1428,29 +1440,30 @@ pub fn get_boost_status() -> BoostStatus {
     let topology = detect_cpu_topology();
     BoostStatus {
         active: false,
-        game_name: None,
-        boosted_pids: 0,
-        throttled_apps_count: 0,
-        eco_qos_apps_count: 0,
-        cpu_sets_applied_count: 0,
+        boosted_game: None,
         ram_freed_mb: 0,
-        power_plan: "Standard".to_string(),
-        game_mode_enabled: false,
-        hags_enabled: false,
-        direct_flip_enabled: false,
-        mouse_accel_disabled: false,
-        timer_resolution_ms: 1.0,
-        optimization_score: 0,
-        realtime_active: false,
-        realtime_ticks: 0,
-        foreground_app: None,
-        contained_apps: Vec::new(),
-        cpu_topology: topology.summary.clone(),
         ram_used_pct,
         ram_available_gb,
         ram_total_gb,
         cpu_usage_pct,
-        last_summary: "Kuro HyperBoost (Windows uniquement)".to_string(),
+        power_plan_name: "Standard".to_string(),
+        boosted_pids_count: 0,
+        throttled_apps_count: 0,
+        game_mode_enabled: false,
+        hags_enabled: false,
+        last_boost_summary: "Kuro HyperBoost (Windows uniquement)".to_string(),
+        optimization_score: 0,
+        timer_resolution_ms: 1.0,
+        timer_boost_active: false,
+        direct_flip_enabled: false,
+        mouse_accel_disabled: false,
+        eco_qos_apps_count: 0,
+        pro_balance_caught_count: 0,
+        cpu_topology: topology.summary.clone(),
+        contained_apps: Vec::new(),
+        realtime_loop_active: false,
+        realtime_ticks: 0,
+        foreground_boosted_app: None,
     }
 }
 
@@ -1462,9 +1475,8 @@ pub fn apply_windows_baseline_tweaks(_settings: &BoostSettings) -> BoostStatus {
 #[cfg(not(target_os = "windows"))]
 pub fn activate_boost_for_launch(
     _settings: &BoostSettings,
-    _game_name: String,
-    _exe_path: Option<String>,
-    _running_pids: &[u32],
+    _game_name: &str,
+    _exe_path: Option<&str>,
 ) -> BoostStatus {
     get_boost_status()
 }
@@ -1472,10 +1484,10 @@ pub fn activate_boost_for_launch(
 #[cfg(not(target_os = "windows"))]
 pub fn maintain_boost_for_running_game(
     _settings: &BoostSettings,
-    _game_name: String,
-    _running_pids: &[u32],
-) -> BoostStatus {
-    get_boost_status()
+    _game_name: &str,
+    _game_pids: &[u32],
+    _exe_path: Option<&str>,
+) {
 }
 
 #[cfg(not(target_os = "windows"))]
