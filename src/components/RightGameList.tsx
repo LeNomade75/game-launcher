@@ -60,6 +60,8 @@ function GameCardItem({
         <img
           src={src && !imgFailed ? src : fallbackArt(game)}
           alt={game.name}
+          loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
         />

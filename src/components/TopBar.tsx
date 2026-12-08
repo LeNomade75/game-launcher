@@ -194,6 +194,7 @@ function GameDockIcon({
           <img
             src={activeSrc}
             alt={game.name}
+            decoding="async"
             onError={() => setImgIdx((prev) => prev + 1)}
             className="w-full h-full object-cover"
           />

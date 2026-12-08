@@ -68,7 +68,12 @@ function LibraryCard({
   const src = imgIdx < candidates.length ? candidates[imgIdx] : "";
 
   return (
-    <div onClick={onSelect} className="group cursor-pointer flex flex-col">
+    <div
+      onClick={onSelect}
+      className="group cursor-pointer flex flex-col"
+      // Offscreen cards skip layout and paint until scrolled near
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 300px" }}
+    >
       <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-white/[0.04] transition-transform duration-200 group-hover:scale-[1.03]">
         {src ? (
           <img
@@ -76,6 +81,7 @@ function LibraryCard({
             alt={game.name}
             onError={() => setImgIdx((prev) => prev + 1)}
             loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover"
           />
         ) : (

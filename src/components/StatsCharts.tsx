@@ -76,6 +76,8 @@ function GameThumb({
         <img
           src={src && !failed ? src : fallbackArt(game)}
           alt={game.name}
+          loading="lazy"
+          decoding="async"
           onError={() => setFailed(true)}
           className="w-full h-full object-cover"
         />

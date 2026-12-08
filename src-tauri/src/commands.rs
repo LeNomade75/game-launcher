@@ -198,6 +198,9 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
 
     for g in &mut games {
         g.is_favorite = fav_set.contains(&g.id);
+        // Library lists only need small art; swap in cached thumbnails (generated in the background)
+        g.cover_url = crate::thumbs::cached_or_queue(&app, &g.cover_url, crate::thumbs::COVER_WIDTH);
+        g.icon_url = crate::thumbs::cached_or_queue(&app, &g.icon_url, crate::thumbs::ICON_WIDTH);
 
         if g.source == "steam" {
             if let Some(pt) = playtime_map.get(&g.id) {

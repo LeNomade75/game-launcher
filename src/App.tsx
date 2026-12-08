@@ -315,6 +315,11 @@ export default function App() {
       void loadLibrary();
     });
 
+    // Thumbnails finished generating in the background: swap them in without the refresh spinner
+    const unlistenThumbs = listen("thumbs-updated", () => {
+      void api.getGames().then(setGames).catch(() => {});
+    });
+
     const unlistenReplay = listen<ReplayStatus>(
       "replay-status-changed",
       (event) => {
@@ -327,6 +332,7 @@ export default function App() {
       void unlistenNotice.then((fn) => fn());
       void unlistenPlaytime.then((fn) => fn());
       void unlistenReplay.then((fn) => fn());
+      void unlistenThumbs.then((fn) => fn());
     };
   }, [showToast, loadLibrary]);
 
