@@ -29,6 +29,7 @@ import { SettingsView, type SettingsTab } from "./components/SettingsView";
 import { GameDossier } from "./components/GameDossier";
 import { CapturesView } from "./components/CapturesView";
 import { BrandLogo } from "./components/BrandLogo";
+import { dlog, watchFrames } from "./lib/debug";
 
 export default function App() {
   const [games, setGames] = useState<Game[]>([]);
@@ -87,6 +88,23 @@ export default function App() {
     },
   });
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("activity");
+  const prevViewRef = useRef<ViewMode>("hero");
+  // Overlay -> overlay swaps are instant; only hero <-> overlay fades
+  const [nav, setNav] = useState({ cur: "hero" as ViewMode, instant: false });
+  if (nav.cur !== viewMode) {
+    setNav({ cur: viewMode, instant: nav.cur !== "hero" && viewMode !== "hero" });
+  }
+  useEffect(() => {
+    const from = prevViewRef.current;
+    if (from !== viewMode) {
+      dlog("nav", `view ${from} -> ${viewMode}`, { settingsTab });
+      watchFrames(`${from}->${viewMode}`);
+      prevViewRef.current = viewMode;
+    }
+  }, [viewMode, settingsTab]);
+  useEffect(() => {
+    dlog("nav", `settingsTab = ${settingsTab}`);
+  }, [settingsTab]);
   const [analytics, setAnalytics] = useState<PlaytimeAnalytics>({
     daily_totals: {},
     game_daily_minutes: {},
@@ -205,10 +223,11 @@ export default function App() {
         api.listCaptures(),
         api.getReplayStatus(),
       ]);
+      dlog("captures", "list loaded", { count: items.length, replayActive: status.active });
       setCaptures(items);
       setReplayStatus(status);
-    } catch {
-      // Ignore capture listing errors
+    } catch (e) {
+      dlog("captures", "list load failed", e);
     }
   }, []);
 
@@ -332,7 +351,13 @@ export default function App() {
   useEffect(() => {
     if (viewMode !== "captures") return;
     const sync = () => {
-      void api.getReplayStatus().then(setReplayStatus).catch(() => {});
+      void api
+        .getReplayStatus()
+        .then((st) => {
+          dlog("captures", "status poll", { active: st.active, buffered: st.buffered_secs, event: st.last_event });
+          setReplayStatus(st);
+        })
+        .catch((e) => dlog("captures", "status poll failed", e));
     };
     sync();
     const interval = setInterval(sync, 4_000);
@@ -932,10 +957,15 @@ export default function App() {
           </div>
         )}
 
-        {/* Full Library Grid Overlay */}
-        <AnimatePresence>
+        {/* Full-screen overlays: one at a time, so a leaving view never shows through the next */}
+        <AnimatePresence
+          custom={nav.instant}
+          onExitComplete={() => dlog("nav", "overlay exit complete", { viewMode })}
+        >
+          {/* Full Library Grid Overlay */}
           {viewMode === "library" && (
             <LibraryGrid
+              key="library"
               games={sortedGames}
               runningGameIds={runningGameIds}
               initialFilter={libraryFilter}
@@ -952,12 +982,11 @@ export default function App() {
               onClose={() => setViewMode("hero")}
             />
           )}
-        </AnimatePresence>
 
-        {/* Captures & Clips Overlay */}
-        <AnimatePresence>
+          {/* Captures & Clips Overlay */}
           {viewMode === "captures" && (
             <CapturesView
+              key="captures"
               captures={captures}
               replayStatus={replayStatus}
               togglingReplay={togglingReplay}
@@ -981,12 +1010,11 @@ export default function App() {
               onClose={() => setViewMode("hero")}
             />
           )}
-        </AnimatePresence>
 
-        {/* Settings & Activity Overlay */}
-        <AnimatePresence>
+          {/* Settings & Activity Overlay */}
           {viewMode === "settings" && (
             <SettingsView
+              key="settings"
               settings={settings}
               analytics={analytics}
               initialTab={settingsTab}

@@ -252,9 +252,110 @@ pub fn list_audio_devices() -> Vec<String> {
     devices
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+pub fn list_audio_devices() -> Vec<String> {
+    let Ok(output) = Command::new("pactl")
+        .args(["list", "short", "sources"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    let mut devices: Vec<String> = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if let Some(name) = line.split('\t').nth(1) {
+            let name = name.trim();
+            if !name.is_empty() && !devices.iter().any(|d| d == name) {
+                devices.push(name.to_string());
+            }
+        }
+    }
+    devices
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
 pub fn list_audio_devices() -> Vec<String> {
     Vec::new()
+}
+
+#[cfg(target_os = "linux")]
+fn default_sink_monitor() -> Option<String> {
+    let out = Command::new("pactl")
+        .arg("get-default-sink")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let sink = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if sink.is_empty() {
+        None
+    } else {
+        Some(format!("{sink}.monitor"))
+    }
+}
+
+/// ffmpeg input args for the desktop video source.
+fn video_input_args(fps: &str, draw_mouse: &str) -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string());
+        return vec![
+            "-f".into(),
+            "x11grab".into(),
+            "-thread_queue_size".into(),
+            "256".into(),
+            "-framerate".into(),
+            fps.into(),
+            "-draw_mouse".into(),
+            draw_mouse.into(),
+            "-i".into(),
+            display,
+        ];
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        vec![
+            "-f".into(),
+            "gdigrab".into(),
+            "-thread_queue_size".into(),
+            "256".into(),
+            "-framerate".into(),
+            fps.into(),
+            "-draw_mouse".into(),
+            draw_mouse.into(),
+            "-i".into(),
+            "desktop".into(),
+        ]
+    }
+}
+
+/// ffmpeg input args for one audio capture device (DirectShow on Windows, PulseAudio/PipeWire on Linux).
+fn audio_input_args(device: &str) -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        vec![
+            "-thread_queue_size".into(),
+            "512".into(),
+            "-f".into(),
+            "pulse".into(),
+            "-i".into(),
+            device.to_string(),
+        ]
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        vec![
+            "-f".into(),
+            "dshow".into(),
+            "-thread_queue_size".into(),
+            "512".into(),
+            "-audio_buffer_size".into(),
+            "50".into(),
+            "-i".into(),
+            format!("audio={device}"),
+        ]
+    }
 }
 
 fn resolve_system_audio_device(requested: &str, available: &[String]) -> Option<String> {
@@ -268,6 +369,18 @@ fn resolve_system_audio_device(requested: &str, available: &[String]) -> Option<
             .iter()
             .find(|d| d.eq_ignore_ascii_case(req))
             .cloned();
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(mon) = default_sink_monitor() {
+            if available.iter().any(|d| d == &mon) {
+                return Some(mon);
+            }
+        }
+        if let Some(found) = available.iter().find(|d| d.ends_with(".monitor")) {
+            return Some(found.clone());
+        }
     }
 
     let priorities = [
@@ -582,7 +695,8 @@ fn build_video_pipelines(
             ""
         };
 
-        // 1) Try DDA + NVENC (zero-copy or hybrid) when NVENC is in encoders
+        // 1) Try DDA + NVENC (zero-copy or hybrid) when NVENC is in encoders (Windows only)
+        #[cfg(target_os = "windows")]
         for (enc_label, _family, enc_args) in encoders.iter().filter(|(_, fam, _)| *fam == "nvenc") {
             let dda_video_filter = match scale_opt {
                 Some(sc) => format!(
@@ -598,31 +712,13 @@ fn build_video_pipelines(
             let mut next_idx = 0usize;
 
             let sys_idx = sys.map(|s| {
-                inputs.extend([
-                    "-f".into(),
-                    "dshow".into(),
-                    "-thread_queue_size".into(),
-                    "512".into(),
-                    "-audio_buffer_size".into(),
-                    "50".into(),
-                    "-i".into(),
-                    format!("audio={s}"),
-                ]);
+                inputs.extend(audio_input_args(s));
                 let i = next_idx;
                 next_idx += 1;
                 i
             });
             let mic_idx = mic.map(|m| {
-                inputs.extend([
-                    "-f".into(),
-                    "dshow".into(),
-                    "-thread_queue_size".into(),
-                    "512".into(),
-                    "-audio_buffer_size".into(),
-                    "50".into(),
-                    "-i".into(),
-                    format!("audio={m}"),
-                ]);
+                inputs.extend(audio_input_args(m));
                 next_idx
             });
 
@@ -690,47 +786,18 @@ fn build_video_pipelines(
             });
         }
 
-        // 2) Try gdigrab across all matching encoders
+        // 2) Try gdigrab/x11grab across all matching encoders
         for (enc_label, family, enc_args) in &encoders {
-            let mut args = vec![
-                "-f".into(),
-                "gdigrab".into(),
-                "-thread_queue_size".into(),
-                "256".into(),
-                "-framerate".into(),
-                fps_str.clone(),
-                "-draw_mouse".into(),
-                draw_mouse.into(),
-                "-i".into(),
-                "desktop".into(),
-            ];
+            let mut args = video_input_args(&fps_str, draw_mouse);
             let mut next_idx = 1usize;
             let sys_idx = sys.map(|s| {
-                args.extend([
-                    "-f".into(),
-                    "dshow".into(),
-                    "-thread_queue_size".into(),
-                    "512".into(),
-                    "-audio_buffer_size".into(),
-                    "50".into(),
-                    "-i".into(),
-                    format!("audio={s}"),
-                ]);
+                args.extend(audio_input_args(s));
                 let i = next_idx;
                 next_idx += 1;
                 i
             });
             let mic_idx = mic.map(|m| {
-                args.extend([
-                    "-f".into(),
-                    "dshow".into(),
-                    "-thread_queue_size".into(),
-                    "512".into(),
-                    "-audio_buffer_size".into(),
-                    "50".into(),
-                    "-i".into(),
-                    format!("audio={m}"),
-                ]);
+                args.extend(audio_input_args(m));
                 next_idx
             });
 
@@ -2104,7 +2171,8 @@ pub fn rename_capture(
 }
 
 pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
-    if !is_ffmpeg_available() {
+    // macOS and Linux use native screenshot tools; Linux falls back to ffmpeg on its own
+    if cfg!(target_os = "windows") && !is_ffmpeg_available() {
         return Err("FFmpeg introuvable dans le PATH système".to_string());
     }
 
@@ -2166,7 +2234,66 @@ pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
         }
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        let mut ok = false;
+        let cursor = cap_cfg.include_cursor;
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let tools: Vec<(&str, Vec<std::ffi::OsString>)> = {
+            let p = out_path.as_os_str().to_owned();
+            let mut v: Vec<(&str, Vec<std::ffi::OsString>)> = Vec::new();
+            if wayland {
+                let mut g: Vec<std::ffi::OsString> = Vec::new();
+                if cursor {
+                    g.push("-c".into());
+                }
+                g.push(p.clone());
+                v.push(("grim", g));
+            }
+            v.push(("spectacle", vec!["-b".into(), "-n".into(), "-f".into(), "-o".into(), p.clone()]));
+            v.push(("gnome-screenshot", {
+                let mut g: Vec<std::ffi::OsString> = Vec::new();
+                if cursor {
+                    g.push("-p".into());
+                }
+                g.push("-f".into());
+                g.push(p.clone());
+                g
+            }));
+            v
+        };
+        for (bin, args) in tools {
+            let status = Command::new(bin)
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            if matches!(status, Ok(s) if s.success()) && out_path.exists() {
+                ok = true;
+                break;
+            }
+        }
+        if !ok {
+            let mut args: Vec<String> = vec!["-y".into(), "-hide_banner".into(), "-loglevel".into(), "error".into()];
+            args.extend(video_input_args("1", draw_mouse));
+            args.extend(["-frames:v".into(), "1".into()]);
+            let status = Command::new("ffmpeg")
+                .args(&args)
+                .arg(&out_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|e| format!("Erreur FFmpeg screenshot: {e}"))?;
+            ok = status.success() && out_path.exists();
+        }
+        if !ok {
+            return Err("Échec de la capture d'écran".to_string());
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = draw_mouse;
         return Err("Capture d'écran non supportée sur cette plateforme".to_string());

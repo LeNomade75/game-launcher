@@ -46,6 +46,7 @@ use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 #[cfg(target_os = "windows")]
 use winreg::RegKey;
 
+#[cfg_attr(target_os = "linux", allow(unused_imports))]
 use crate::models::{BoostSettings, BoostStatus, CacheCleanResult, CpuTopologySummary};
 
 #[cfg(target_os = "windows")]
@@ -307,7 +308,7 @@ pub fn detect_cpu_topology() -> &'static CpuTopologyData {
     })
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn detect_cpu_topology() -> &'static CpuTopologyData {
     TOPOLOGY_CACHE.get_or_init(|| {
         let count = std::thread::available_parallelism()
@@ -1446,7 +1447,12 @@ pub fn clean_shader_and_temp_cache() -> CacheCleanResult {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::*;
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn get_boost_status() -> BoostStatus {
     let (ram_used_pct, ram_available_gb, ram_total_gb, cpu_usage_pct) = read_system_telemetry();
     let topology = detect_cpu_topology();
@@ -1479,12 +1485,12 @@ pub fn get_boost_status() -> BoostStatus {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn apply_windows_baseline_tweaks(_settings: &BoostSettings) -> BoostStatus {
     get_boost_status()
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn activate_boost_for_launch(
     _settings: &BoostSettings,
     _game_name: &str,
@@ -1493,7 +1499,7 @@ pub fn activate_boost_for_launch(
     get_boost_status()
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn maintain_boost_for_running_game(
     _settings: &BoostSettings,
     _game_name: &str,
@@ -1502,15 +1508,15 @@ pub fn maintain_boost_for_running_game(
 ) {
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn restore_after_game() -> BoostStatus {
     get_boost_status()
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn start_realtime_boost_daemon(_app: tauri::AppHandle) {}
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn clean_shader_and_temp_cache() -> CacheCleanResult {
     CacheCleanResult {
         files_removed: 0,

@@ -160,9 +160,82 @@ pub fn detect_active_external_game() -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 fn is_game_in_foreground(_games: &[Game], _custom_exes: &[String]) -> bool {
     true
+}
+
+/// X11/XWayland foreground check through xdotool/xprop. Matches the focused process (or its
+/// Wine/Proton cmdline) against known games and tracked install dirs; permissive when the
+/// session exposes no way to query the focused window (pure Wayland without XWayland focus).
+#[cfg(target_os = "linux")]
+fn is_game_in_foreground(games: &[Game], custom_exes: &[String]) -> bool {
+    fn query(bin: &str, args: &[&str]) -> Option<String> {
+        let out = std::process::Command::new(bin)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    let fg_pid: u32 = match query("xdotool", &["getactivewindow", "getwindowpid"])
+        .and_then(|s| s.parse().ok())
+        .or_else(|| {
+            let root = query("xprop", &["-root", "_NET_ACTIVE_WINDOW"])?;
+            let wid = root.split_whitespace().last()?.to_string();
+            let prop = query("xprop", &["-id", &wid, "_NET_WM_PID"])?;
+            prop.split('=').nth(1)?.trim().parse().ok()
+        }) {
+        Some(p) => p,
+        None => return true,
+    };
+
+    let comm = fs::read_to_string(format!("/proc/{fg_pid}/comm"))
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let cmdline = fs::read(format!("/proc/{fg_pid}/cmdline"))
+        .map(|b| String::from_utf8_lossy(&b).replace('\0', " ").replace('\\', "/").to_ascii_lowercase())
+        .unwrap_or_default();
+    let exe = fs::read_link(format!("/proc/{fg_pid}/exe"))
+        .map(|p| p.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let haystack = format!("{exe} {cmdline}");
+
+    if !comm.is_empty()
+        && KNOWN_EXTERNAL_GAMES
+            .iter()
+            .any(|(name, _)| name.starts_with(&comm) && comm.len() >= 8 || *name == comm)
+    {
+        return true;
+    }
+    if KNOWN_EXTERNAL_GAMES.iter().any(|(name, _)| haystack.contains(name)) {
+        return true;
+    }
+
+    for g in games {
+        if let Some(dir) = &g.install_dir {
+            let d = dir.replace('\\', "/").to_ascii_lowercase();
+            if !d.is_empty() && haystack.contains(d.trim_end_matches('/')) {
+                return true;
+            }
+        }
+        if let Some(gexe) = &g.exe_path {
+            let e = gexe.replace('\\', "/").to_ascii_lowercase();
+            if !e.is_empty() && haystack.contains(&e) {
+                return true;
+            }
+        }
+    }
+    for cexe in custom_exes {
+        let e = cexe.replace('\\', "/").to_ascii_lowercase();
+        if !e.is_empty() && haystack.contains(&e) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Checks via Win32 GetForegroundWindow whether any tracked/known game window

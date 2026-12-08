@@ -4,6 +4,8 @@ import { Gamepad2, Play, Plus, Search, Square, Star, X } from "lucide-react";
 import type { Game, GameSource, LibrarySortMode } from "../types";
 import { resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
+import { dlog } from "../lib/debug";
+import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { useI18n } from "../lib/i18n";
 
 type FilterKind = "all" | "favorites" | GameSource;
@@ -150,6 +152,10 @@ export function LibraryGrid({
   onOpenSettings,
   onClose,
 }: LibraryGridProps) {
+  useEffect(() => {
+    dlog("mount", "LibraryGrid mounted");
+    return () => dlog("mount", "LibraryGrid unmounted");
+  }, []);
   const { pick } = useI18n();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterKind>(initialFilter);
@@ -215,11 +221,11 @@ export function LibraryGrid({
 
   return (
     <motion.section
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
-      className={`fixed inset-0 z-20 flex flex-col bg-black/82 backdrop-blur-2xl pl-28 pt-[74px] pb-8 overflow-hidden ${
+      variants={OVERLAY_FADE}
+      initial="hidden"
+      animate="shown"
+      exit="leave"
+      className={`fixed inset-0 z-20 flex flex-col bg-black/82 pl-28 pt-[74px] pb-8 overflow-hidden ${
         hasFriendsDock ? "pr-28" : "pr-10"
       }`}
     >

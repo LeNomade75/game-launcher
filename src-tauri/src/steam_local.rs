@@ -72,6 +72,13 @@ pub fn get_library_folders(steam_path: &Path) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
 
     let mut push_unique = |p: PathBuf| {
+        // Resolve symlinks on Unix so ~/.steam/steam and ~/.local/share/Steam count once
+        #[cfg(not(target_os = "windows"))]
+        let key = fs::canonicalize(&p)
+            .unwrap_or_else(|_| p.clone())
+            .to_string_lossy()
+            .to_string();
+        #[cfg(target_os = "windows")]
         let key = p.to_string_lossy().to_ascii_lowercase();
         if seen.insert(key) && p.exists() {
             folders.push(p);
@@ -86,7 +93,11 @@ pub fn get_library_folders(steam_path: &Path) -> Vec<PathBuf> {
             if let Some(libs) = parsed.get_ci("libraryfolders").and_then(|v| v.as_map()) {
                 for entry in libs.values() {
                     if let Some(lib_path) = entry.get_str_ci("path") {
+                        // vdf paths are already native on Unix; Windows ones may mix separators
+                        #[cfg(target_os = "windows")]
                         let normalized = lib_path.replace('/', "\\");
+                        #[cfg(not(target_os = "windows"))]
+                        let normalized = lib_path.to_string();
                         push_unique(PathBuf::from(normalized));
                     }
                 }
@@ -341,7 +352,18 @@ pub fn detect_running_steam_appid() -> Option<String> {
 
 #[cfg(not(target_os = "windows"))]
 pub fn detect_running_steam_appid() -> Option<String> {
-    None
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let registry = [
+        home.join(".steam/registry.reg"),
+        home.join(".var/app/com.valvesoftware.Steam/.steam/registry.reg"),
+    ]
+    .into_iter()
+    .find_map(|p| fs::read_to_string(p).ok())?;
+    registry.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("\"RunningAppID\"=dword:")?;
+        let id = u32::from_str_radix(rest.trim(), 16).ok()?;
+        (id > 0).then(|| id.to_string())
+    })
 }
 
 const STEAM_ID64_BASE: u64 = 76561197960265728;
@@ -701,6 +723,26 @@ pub fn read_steam_playtime_analytics(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn test_library_folders_keep_unix_paths_and_dedupe() {
+        let root = std::env::temp_dir().join(format!("kuro_steam_test_{}", std::process::id()));
+        let steam = root.join("Steam");
+        let extra = root.join("mnt/SteamLibrary");
+        fs::create_dir_all(steam.join("steamapps")).unwrap();
+        fs::create_dir_all(extra.join("steamapps")).unwrap();
+        let vdf = format!(
+            "\"libraryfolders\"\n{{\n\"0\"\n{{\n\"path\"\t\"{}\"\n}}\n\"1\"\n{{\n\"path\"\t\"{}\"\n}}\n}}\n",
+            steam.display(),
+            extra.display()
+        );
+        fs::write(steam.join("steamapps/libraryfolders.vdf"), vdf).unwrap();
+        let libs = get_library_folders(&steam);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(libs.len(), 2);
+        assert!(libs.iter().any(|p| p.ends_with("mnt/SteamLibrary")));
+    }
+
     use super::*;
 
     #[test]

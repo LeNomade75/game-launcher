@@ -14,6 +14,7 @@ import type {
   GameSource,
   LauncherPreferences,
   OverlayToastPayload,
+  PlatformInfo,
   PlaytimeAnalytics,
   ProfileCustomization,
   ReplayStatus,
@@ -23,6 +24,7 @@ import type {
 import { getActiveLanguage, LOCALE_BY_LANG, pickText } from "./i18n";
 
 export const api = {
+  getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
   getSteamPath: () => invoke<string | null>("get_steam_path"),
   getEpicPath: () => invoke<string | null>("get_epic_path"),
   getGames: () => invoke<Game[]>("get_games"),

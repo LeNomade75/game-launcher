@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import { motion } from "framer-motion";
 import { Compass, LayoutGrid, RotateCw, SlidersHorizontal } from "lucide-react";
 import type { ViewMode } from "../types";
+import { usePlatformInfo } from "../lib/platformInfo";
 import { useI18n } from "../lib/i18n";
 import { BrandLogo, ClipIcon } from "./BrandLogo";
 
@@ -19,7 +20,8 @@ export function LeftDock({
   refreshing,
 }: LeftDockProps) {
   const { pick } = useI18n();
-  const navItems: {
+  const platform = usePlatformInfo();
+  const navItemsAll: {
     id: ViewMode;
     label: string;
     icon: ComponentType<{ className?: string; strokeWidth?: string | number }>;
@@ -56,6 +58,10 @@ export function LeftDock({
       icon: SlidersHorizontal,
     },
   ];
+  // Captures & Clips needs recording or screenshots on this machine
+  const navItems = navItemsAll.filter(
+    (n) => n.id !== "captures" || (platform && (platform.replay_capture || platform.screenshot))
+  );
 
   return (
     <div className="fixed left-5 top-4 bottom-5 z-40 w-[52px] flex flex-col items-center pointer-events-none">
