@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Gamepad2, Play, Plus, Search, Square, Star, X } from "lucide-react";
+import { Gamepad2, LayoutGrid, List, Play, Plus, Search, Square, Star, X } from "lucide-react";
 import type { Game, GameSource, LibrarySortMode } from "../types";
-import { resolveImageSrc } from "../lib/tauri";
+import { formatPlaytime, formatSize, resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { dlog } from "../lib/debug";
 import { fallbackArt } from "../lib/fallbackArt";
@@ -168,6 +168,22 @@ export function LibraryGrid({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterKind>(initialFilter);
   const [sort, setSort] = useState<LibrarySortMode>(defaultSort);
+  const [displayMode, setDisplayMode] = useState<"grid" | "list">(() => {
+    try {
+      return localStorage.getItem("kuro_library_view") === "list" ? "list" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+
+  const handleSetDisplayMode = (next: "grid" | "list") => {
+    setDisplayMode(next);
+    try {
+      localStorage.setItem("kuro_library_view", next);
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   useEffect(() => {
     setFilter(initialFilter);
@@ -311,6 +327,33 @@ export function LibraryGrid({
               })}
             </div>
 
+            <div className="inline-flex rounded-full bg-white/[0.06] p-0.5 gap-0.5">
+              <button
+                type="button"
+                onClick={() => handleSetDisplayMode("grid")}
+                title={pick("Vue grille", "Grid view", "Vista de cuadrícula", "Rasteransicht")}
+                className={`w-7 h-7 rounded-full flex items-center justify-center transition ${
+                  displayMode === "grid"
+                    ? "bg-white text-zinc-950"
+                    : "text-white/60 hover:text-white"
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetDisplayMode("list")}
+                title={pick("Vue liste", "List view", "Vista de lista", "Listenansicht")}
+                className={`w-7 h-7 rounded-full flex items-center justify-center transition ${
+                  displayMode === "list"
+                    ? "bg-white text-zinc-950"
+                    : "text-white/60 hover:text-white"
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
             <button
               onClick={onOpenSettings}
               title={pick("Ajouter un exécutable (.exe)", "Add executable (.exe)", "Añadir ejecutable (.exe)", "Programm hinzufügen (.exe)")}
@@ -330,7 +373,7 @@ export function LibraryGrid({
           </div>
         </div>
 
-        {/* Poster grid */}
+        {/* Poster grid or Steam-style List */}
         <div className="flex-1 overflow-y-auto no-scrollbar pt-6 pr-1">
           {filteredGames.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center">
@@ -338,7 +381,7 @@ export function LibraryGrid({
                 {pick("Aucun jeu trouvé", "No games found", "No se encontraron juegos", "Keine Spiele gefunden")}
               </p>
             </div>
-          ) : (
+          ) : displayMode === "grid" ? (
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-5 pb-4">
               {filteredGames.map((game) => (
                 <LibraryCard
@@ -354,6 +397,99 @@ export function LibraryGrid({
                   onToggleFavorite={() => onToggleFavorite(game)}
                 />
               ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1 pb-6">
+              {filteredGames.map((game) => {
+                const running = runningGameIds.has(game.id);
+                const iconSrc = resolveImageSrc(game.cover_url || game.icon_url || game.hero_url) || fallbackArt(game);
+                return (
+                  <div
+                    key={game.id}
+                    style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
+                    onClick={() => {
+                      onSelectGame(game);
+                      onClose();
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      if (running) onStopGame(game);
+                      else onPlayGame(game);
+                    }}
+                    className="group flex items-center gap-4 px-3 py-2 rounded-xl hover:px-4 hover:py-3 hover:bg-white/[0.08] cursor-pointer transition-all duration-150"
+                  >
+                    <div className="w-9 h-9 group-hover:w-14 group-hover:h-14 rounded-lg bg-zinc-900 overflow-hidden shrink-0 flex items-center justify-center transition-all duration-150">
+                      <img
+                        src={iconSrc}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+
+                    <div className="flex-1 min-w-0 flex items-center gap-3">
+                      <span className="text-sm font-medium text-white/85 group-hover:text-base group-hover:font-semibold group-hover:text-white truncate transition-all duration-150">
+                        {game.name}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-white/[0.07] text-[10px] font-semibold uppercase text-white/60 group-hover:text-white/85 shrink-0">
+                        {PLATFORM_LABELS[game.source]}
+                      </span>
+                    </div>
+
+                    <span className="hidden sm:inline text-xs font-mono text-white/45 group-hover:text-white/75 tabular-nums w-20 text-right shrink-0">
+                      {game.size_on_disk > 0 ? formatSize(game.size_on_disk) : "—"}
+                    </span>
+
+                    <span className="text-xs font-mono text-white/60 group-hover:text-white tabular-nums w-20 text-right shrink-0">
+                      {game.playtime_minutes > 0 ? formatPlaytime(game.playtime_minutes) : "—"}
+                    </span>
+
+                    <div className="flex items-center justify-end gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavorite(game);
+                        }}
+                        title={game.is_favorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+                        className={`w-8 h-8 rounded-full flex items-center justify-center transition ${
+                          game.is_favorite
+                            ? "text-amber-400"
+                            : "text-white/35 opacity-0 group-hover:opacity-100 hover:text-white"
+                        }`}
+                      >
+                        <Star className={`w-3.5 h-3.5 ${game.is_favorite ? "fill-amber-400" : ""}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (running) onStopGame(game);
+                          else onPlayGame(game);
+                        }}
+                        className={`h-8 px-3.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 transition-all duration-150 ${
+                          running
+                            ? "bg-white/20 text-white hover:bg-white/30"
+                            : "bg-white text-zinc-950 opacity-0 group-hover:opacity-100 hover:bg-zinc-100"
+                        }`}
+                      >
+                        {running ? (
+                          <>
+                            <Square className="w-2.5 h-2.5 fill-current" />
+                            <span>{pick("Stop", "Stop", "Detener", "Stop")}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-2.5 h-2.5 fill-current" />
+                            <span>{pick("Jouer", "Play", "Jugar", "Spielen")}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

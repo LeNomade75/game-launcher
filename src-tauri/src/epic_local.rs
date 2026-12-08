@@ -84,14 +84,19 @@ pub fn detect_epic_data_path() -> Option<PathBuf> {
         "SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher",
     ];
 
+    let mut fallback_dir: Option<PathBuf> = None;
+
     for subkey in subkeys {
         if let Ok(key) = hklm.open_subkey(subkey) {
             if let Ok(raw) = key.get_value::<String, _>("AppDataPath") {
                 let normalized = raw.replace('/', "\\").trim().to_string();
                 if !normalized.is_empty() {
                     let candidate = PathBuf::from(normalized);
-                    if candidate.join("Manifests").exists() || candidate.exists() {
+                    if candidate.join("Manifests").exists() {
                         return Some(candidate);
+                    }
+                    if fallback_dir.is_none() && candidate.exists() {
+                        fallback_dir = Some(candidate);
                     }
                 }
             }
@@ -103,16 +108,21 @@ pub fn detect_epic_data_path() -> Option<PathBuf> {
             .join("Epic")
             .join("EpicGamesLauncher")
             .join("Data");
-        if candidate.join("Manifests").exists() || candidate.exists() {
+        if candidate.join("Manifests").exists() {
             return Some(candidate);
+        }
+        if fallback_dir.is_none() && candidate.exists() {
+            fallback_dir = Some(candidate);
         }
     }
 
     let fallback = PathBuf::from("C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data");
-    if fallback.join("Manifests").exists() || fallback.exists() {
+    if fallback.join("Manifests").exists() {
+        Some(fallback)
+    } else if fallback.exists() {
         Some(fallback)
     } else {
-        None
+        fallback_dir
     }
 }
 
@@ -354,7 +364,8 @@ fn should_exclude_manifest(m: &EpicManifest) -> bool {
                 has_games = true;
             }
         }
-        if !has_games {
+        // Only exclude if it lacks both "games" category AND a launchable executable
+        if !has_games && m.launch_executable.trim().is_empty() {
             return true;
         }
     }
@@ -456,35 +467,132 @@ pub fn parse_epic_manifests(
     games
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct LauncherInstalledFile {
+    installation_list: Vec<LauncherInstalledEntry>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct LauncherInstalledEntry {
+    install_location: String,
+    namespace_id: String,
+    item_id: String,
+    artifact_id: String,
+    app_name: String,
+}
+
+fn load_launcher_installed_fallback(
+    games: &mut Vec<Game>,
+    catalog: &HashMap<String, EpicCatalogEntry>,
+) {
+    let mut seen: HashSet<String> = games.iter().map(|g| g.id.to_ascii_lowercase()).collect();
+    let program_data = std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
+    let dat_paths = [
+        PathBuf::from(&program_data)
+            .join("Epic")
+            .join("UnrealEngineLauncher")
+            .join("LauncherInstalled.dat"),
+        PathBuf::from(r"C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat"),
+    ];
+
+    for dat_path in dat_paths {
+        let Ok(raw) = fs::read(&dat_path) else {
+            continue;
+        };
+        let Ok(parsed) = serde_json::from_slice::<LauncherInstalledFile>(&raw) else {
+            continue;
+        };
+        for entry in parsed.installation_list {
+            let app_name = entry.app_name.trim().to_string();
+            let ns = entry.namespace_id.trim();
+            let install_loc = entry.install_location.trim().replace('/', "\\");
+            if app_name.is_empty()
+                || ns.eq_ignore_ascii_case("ue")
+                || install_loc.is_empty()
+                || !Path::new(&install_loc).exists()
+            {
+                continue;
+            }
+            let id = format!("epic_{app_name}");
+            if !seen.insert(id.to_ascii_lowercase()) {
+                continue;
+            }
+            let item_id = entry.item_id.trim();
+            let app_key = app_name.to_ascii_lowercase();
+            let cat_entry = catalog
+                .get(item_id)
+                .or_else(|| catalog.get(&item_id.to_ascii_lowercase()))
+                .or_else(|| catalog.get(&format!("app:{app_name}")))
+                .or_else(|| catalog.get(&format!("app:{app_key}")));
+            let display_name = Path::new(&install_loc)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| {
+                    if !entry.artifact_id.trim().is_empty() {
+                        entry.artifact_id.trim().to_string()
+                    } else {
+                        app_name.clone()
+                    }
+                });
+
+            games.push(Game {
+                id,
+                appid: Some(format!("{ns}:{item_id}:{app_name}")),
+                name: display_name,
+                source: "epic".to_string(),
+                size_on_disk: 0,
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path: None,
+                install_dir: Some(install_loc),
+                hero_url: cat_entry.map(|c| c.hero_url.clone()).unwrap_or_default(),
+                logo_url: cat_entry.map(|c| c.logo_url.clone()).unwrap_or_default(),
+                cover_url: cat_entry.map(|c| c.cover_url.clone()).unwrap_or_default(),
+                icon_url: cat_entry.map(|c| c.icon_url.clone()).unwrap_or_default(),
+                is_favorite: false,
+                tag: "Epic".to_string(),
+            });
+        }
+    }
+}
+
 pub fn scan_epic_games() -> Vec<Game> {
     #[cfg(target_os = "linux")]
     if detect_epic_data_path().is_none() {
         return crate::heroic_local::scan_heroic_epic_games();
     }
-    let Some(data_path) = detect_epic_data_path() else {
-        return Vec::new();
-    };
-    let manifests_dir = data_path.join("Manifests");
-    let Ok(entries) = fs::read_dir(&manifests_dir) else {
-        return Vec::new();
-    };
+    let mut games = Vec::new();
+    let mut catalog = HashMap::new();
 
-    let mut manifests = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("item") {
-            continue;
-        }
-        let Ok(raw) = fs::read(&path) else {
-            continue;
-        };
-        if let Ok(manifest) = serde_json::from_slice::<EpicManifest>(&raw) {
-            manifests.push(manifest);
+    if let Some(data_path) = detect_epic_data_path() {
+        catalog = load_epic_catalog(&data_path);
+        let manifests_dir = data_path.join("Manifests");
+        if let Ok(entries) = fs::read_dir(&manifests_dir) {
+            let mut manifests = Vec::new();
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("item") {
+                    continue;
+                }
+                let Ok(raw) = fs::read(&path) else {
+                    continue;
+                };
+                if let Ok(manifest) = serde_json::from_slice::<EpicManifest>(&raw) {
+                    manifests.push(manifest);
+                }
+            }
+            games = parse_epic_manifests(&manifests, &catalog, true);
         }
     }
 
-    let catalog = load_epic_catalog(&data_path);
-    parse_epic_manifests(&manifests, &catalog, true)
+    #[cfg(target_os = "windows")]
+    load_launcher_installed_fallback(&mut games, &catalog);
+
+    games
 }
 
 #[cfg_attr(target_os = "linux", allow(dead_code))]

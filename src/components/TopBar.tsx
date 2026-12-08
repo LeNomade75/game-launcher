@@ -9,8 +9,10 @@ import {
   Image as ImageIcon,
   LayoutGrid,
   Minus,
+  Play,
   RefreshCw,
   RotateCcw,
+  Search,
   User,
   X,
 } from "lucide-react";
@@ -22,11 +24,13 @@ import type {
   SteamProfile,
 } from "../types";
 import { personaStateLabel, resolveImageSrc } from "../lib/tauri";
+import { PLATFORM_LABELS } from "../lib/platforms";
 import { fallbackArt } from "../lib/fallbackArt";
 import { getActiveLanguage, pickText, useI18n } from "../lib/i18n";
 
 interface TopBarProps {
   quickGames: Game[];
+  allGames: Game[];
   selectedGameId: string | null;
   profile: SteamProfile | null;
   profileCustom?: ProfileCustomization;
@@ -34,7 +38,9 @@ interface TopBarProps {
   showGameAndProfile?: boolean;
   showFavorites?: boolean;
   showProfile?: boolean;
+  heroScrolled?: boolean;
   onSelectGame: (game: Game) => void;
+  onPlayGame: (game: Game) => void;
   onOpenLibrary: () => void;
   onRefreshSocial: () => void;
   onUpdateProfileCustom: (next: ProfileCustomization) => Promise<void>;
@@ -213,6 +219,7 @@ function GameDockIcon({
 
 export function TopBar({
   quickGames,
+  allGames,
   selectedGameId,
   profile,
   profileCustom,
@@ -220,7 +227,9 @@ export function TopBar({
   showGameAndProfile = true,
   showFavorites = true,
   showProfile = true,
+  heroScrolled = false,
   onSelectGame,
+  onPlayGame,
   onOpenLibrary,
   onRefreshSocial,
   onUpdateProfileCustom,
@@ -228,10 +237,14 @@ export function TopBar({
   const { pick } = useI18n();
   const [profileOpen, setProfileOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [draft, setDraft] = useState<ProfileCustomization>(
     profileCustom ?? DEFAULT_PROFILE_CUSTOM
   );
   const profileContainerRef = useRef<HTMLDivElement>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const activeCustom = profileCustom ?? DEFAULT_PROFILE_CUSTOM;
 
@@ -272,8 +285,48 @@ export function TopBar({
   useEffect(() => {
     if (!showGameAndProfile) {
       setProfileOpen(false);
+      setSearchOpen(false);
     }
   }, [showGameAndProfile]);
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, []);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node)
+      ) {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [searchOpen]);
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return allGames.slice(0, 8);
+    return allGames
+      .filter(
+        (g) =>
+          g.name.toLowerCase().includes(q) ||
+          PLATFORM_LABELS[g.source].toLowerCase().includes(q)
+      )
+      .slice(0, 10);
+  }, [allGames, searchQuery]);
 
   const effectiveAvatar = resolveImageSrc(
     activeCustom.avatar_path || profile?.avatar_url
@@ -343,8 +396,127 @@ export function TopBar({
         className="fixed top-0 inset-x-0 h-14 z-30 select-none"
       />
 
-      {/* Aligned Top-Right Pills + Discreet Window Controls */}
+      {/* Aligned Top-Right Pills + Home Search + Discreet Window Controls */}
       <header className="fixed top-4 right-5 z-40 flex items-center gap-2.5 pointer-events-none">
+        {showGameAndProfile && (
+          <div ref={searchContainerRef} className="pointer-events-auto relative">
+            <div
+              className={`h-11 flex items-center gap-2 px-3.5 rounded-full bg-black border border-white/10 focus-within:border-white/30 shadow-[0_10px_30px_rgba(0,0,0,0.65)] transition-all duration-200 ${
+                heroScrolled || searchOpen || searchQuery ? "w-64" : "w-48"
+              }`}
+            >
+              <Search className="w-3.5 h-3.5 text-white/45 shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setSearchOpen(false);
+                    searchInputRef.current?.blur();
+                  } else if (e.key === "Enter" && searchResults.length > 0) {
+                    onSelectGame(searchResults[0]);
+                    setSearchOpen(false);
+                  }
+                }}
+                placeholder={pick(
+                  `Rechercher (${allGames.length})...`,
+                  `Search (${allGames.length})...`,
+                  `Buscar (${allGames.length})...`,
+                  `Suchen (${allGames.length})...`
+                )}
+                className="w-full bg-transparent text-xs text-white placeholder:text-white/40 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="text-white/45 hover:text-white shrink-0"
+                  aria-label="Clear"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {searchOpen && (
+              <div className="absolute right-0 top-[52px] w-80 max-h-96 overflow-y-auto rounded-2xl bg-black border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.88)] p-1.5 z-50">
+                <div className="px-2.5 py-1.5 flex items-center justify-between text-[10px] uppercase tracking-wider text-white/40">
+                  <span>
+                    {searchQuery.trim()
+                      ? pick(`${searchResults.length} résultat(s)`, `${searchResults.length} match(es)`)
+                      : pick("Tous tes jeux", "All your games")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      onOpenLibrary();
+                    }}
+                    className="text-white/65 hover:text-white underline"
+                  >
+                    {pick("Bibliothèque →", "Library →")}
+                  </button>
+                </div>
+                {searchResults.length === 0 ? (
+                  <div className="px-3 py-5 text-center text-xs text-white/45">
+                    {pick("Aucun jeu trouvé", "No games found")}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-0.5">
+                    {searchResults.map((game) => {
+                      const thumb =
+                        resolveImageSrc(game.icon_url || game.cover_url || game.hero_url) ||
+                        fallbackArt(game);
+                      return (
+                        <div
+                          key={game.id}
+                          className="group flex items-center gap-2.5 px-2 py-1.5 rounded-xl hover:bg-white/[0.08] transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectGame(game);
+                              setSearchOpen(false);
+                            }}
+                            className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
+                          >
+                            <div className="w-7 h-7 rounded-lg bg-zinc-900 overflow-hidden shrink-0">
+                              <img src={thumb} alt="" className="w-full h-full object-cover" />
+                            </div>
+                            <span className="text-xs font-medium text-white truncate flex-1">
+                              {game.name}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-semibold uppercase text-white/70 shrink-0">
+                              {PLATFORM_LABELS[game.source]}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onPlayGame(game);
+                              setSearchOpen(false);
+                            }}
+                            title={pick("Lancer", "Play")}
+                            className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full bg-white text-zinc-950 flex items-center justify-center hover:bg-zinc-200 transition shrink-0"
+                          >
+                            <Play className="w-3 h-3 fill-current ml-0.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {showGameAndProfile && showFavorites && quickGames.length > 0 && (
           <div className="pointer-events-auto h-11 flex items-center gap-2 px-2.5 rounded-full bg-black border-0 shadow-[0_10px_30px_rgba(0,0,0,0.65)]">
             <div className="flex items-center gap-1.5">

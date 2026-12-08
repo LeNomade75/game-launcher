@@ -127,6 +127,8 @@ pub fn run() {
             list_captures,
             delete_capture,
             open_captures_folder,
+            check_for_update,
+            download_and_install_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
