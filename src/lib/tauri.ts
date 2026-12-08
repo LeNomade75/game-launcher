@@ -126,7 +126,7 @@ export const api = {
 
 export function resolveImageSrc(url: string | null | undefined): string {
   if (!url) return "";
-  if (url.startsWith("http://") || url.startsWith("https://")) {
+  if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("data:")) {
     return url;
   }
   return convertFileSrc(url);

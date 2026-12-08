@@ -22,6 +22,7 @@ import type {
   SteamProfile,
 } from "../types";
 import { personaStateLabel, resolveImageSrc } from "../lib/tauri";
+import { fallbackArt } from "../lib/fallbackArt";
 import { getActiveLanguage, pickText, useI18n } from "../lib/i18n";
 
 interface TopBarProps {
@@ -167,8 +168,9 @@ function GameDockIcon({
         `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${game.appid}/library_600x900.jpg`
       );
     }
+    raw.push(fallbackArt(game));
     return Array.from(new Set(raw.filter(Boolean)));
-  }, [game.id, game.icon_url, game.cover_url, game.hero_url, game.source, game.appid]);
+  }, [game.id, game.name, game.icon_url, game.cover_url, game.hero_url, game.source, game.appid]);
 
   useEffect(() => {
     setImgIdx(0);

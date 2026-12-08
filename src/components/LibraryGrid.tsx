@@ -5,6 +5,7 @@ import type { Game, GameSource, LibrarySortMode } from "../types";
 import { resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { dlog } from "../lib/debug";
+import { fallbackArt } from "../lib/fallbackArt";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { useI18n } from "../lib/i18n";
 
@@ -56,8 +57,9 @@ function LibraryCard({
         `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${game.appid}/header.jpg`
       );
     }
+    raw.push(fallbackArt(game));
     return Array.from(new Set(raw.filter(Boolean)));
-  }, [game.id, game.cover_url, game.icon_url, game.hero_url, game.source, game.appid]);
+  }, [game.id, game.name, game.cover_url, game.icon_url, game.hero_url, game.source, game.appid]);
 
   useEffect(() => {
     setImgIdx(0);

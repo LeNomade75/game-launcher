@@ -42,7 +42,24 @@ fn dir_size(dir: &Path, depth: u8) -> u64 {
         .sum()
 }
 
-fn build_game(prefix: &str, source: &str, tag: &str, app_name: &str, title: &str, install: &str, exe: Option<String>) -> Option<Game> {
+#[derive(Default, Clone)]
+struct LibEntry {
+    title: String,
+    cover: String,
+    square: String,
+}
+
+fn build_game(
+    prefix: &str,
+    source: &str,
+    tag: &str,
+    app_name: &str,
+    lib: &LibEntry,
+    fallback_title: &str,
+    install: &str,
+    exe: Option<String>,
+) -> Option<Game> {
+    let title = if lib.title.is_empty() { fallback_title } else { lib.title.as_str() };
     if install.is_empty() || !Path::new(install).exists() {
         return None;
     }
@@ -57,27 +74,34 @@ fn build_game(prefix: &str, source: &str, tag: &str, app_name: &str, title: &str
         playtime_2weeks_minutes: 0,
         exe_path: exe,
         install_dir: Some(install.to_string()),
-        hero_url: String::new(),
+        hero_url: lib.cover.clone(),
         logo_url: String::new(),
-        cover_url: String::new(),
-        icon_url: String::new(),
+        cover_url: if lib.cover.is_empty() { lib.square.clone() } else { lib.cover.clone() },
+        icon_url: if lib.square.is_empty() { lib.cover.clone() } else { lib.square.clone() },
         is_favorite: false,
         tag: tag.to_string(),
     })
 }
 
-/// Library titles from Heroic's cached store metadata, keyed by app name.
-fn library_titles(path: &Path) -> HashMap<String, String> {
+/// Title and artwork URLs from Heroic's cached store metadata, keyed by app name.
+fn library_entries(path: &Path) -> HashMap<String, LibEntry> {
     let mut out = HashMap::new();
     if let Some(v) = read_json(path) {
         if let Some(arr) = v.get("library").or_else(|| v.get("games")).and_then(|x| x.as_array()) {
             for g in arr {
-                if let (Some(a), Some(t)) = (
-                    g.get("app_name").and_then(|x| x.as_str()),
-                    g.get("title").and_then(|x| x.as_str()),
-                ) {
-                    out.insert(a.to_string(), t.to_string());
+                let text = |k: &str| g.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let app = text("app_name");
+                if app.is_empty() {
+                    continue;
                 }
+                out.insert(
+                    app,
+                    LibEntry {
+                        title: text("title"),
+                        cover: text("art_cover"),
+                        square: text("art_square"),
+                    },
+                );
             }
         }
     }
@@ -87,7 +111,7 @@ fn library_titles(path: &Path) -> HashMap<String, String> {
 pub fn scan_heroic_epic_games() -> Vec<Game> {
     let mut out: Vec<Game> = Vec::new();
     for root in config_roots() {
-        let titles = library_titles(&root.join("store_cache/legendary_library.json"));
+        let lib = library_entries(&root.join("store_cache/legendary_library.json"));
         let paths = [
             root.join("legendaryConfig/legendary/installed.json"),
             home_legendary(),
@@ -101,12 +125,8 @@ pub fn scan_heroic_epic_games() -> Vec<Game> {
                     continue;
                 }
                 let install = g.get("install_path").and_then(|x| x.as_str()).unwrap_or("");
-                let title = g
-                    .get("title")
-                    .and_then(|x| x.as_str())
-                    .map(str::to_string)
-                    .or_else(|| titles.get(&app_name).cloned())
-                    .unwrap_or_default();
+                let entry = lib.get(&app_name).cloned().unwrap_or_default();
+                let own_title = g.get("title").and_then(|x| x.as_str()).unwrap_or("");
                 let exe = g
                     .get("executable")
                     .and_then(|x| x.as_str())
@@ -115,7 +135,7 @@ pub fn scan_heroic_epic_games() -> Vec<Game> {
                 if out.iter().any(|x| x.appid.as_deref() == Some(app_name.as_str())) {
                     continue;
                 }
-                if let Some(game) = build_game("epic", "epic", "Epic", &app_name, &title, install, exe) {
+                if let Some(game) = build_game("epic", "epic", "Epic", &app_name, &entry, own_title, install, exe) {
                     out.push(game);
                 }
             }
@@ -133,7 +153,7 @@ fn home_legendary() -> PathBuf {
 pub fn scan_heroic_gog_games() -> Vec<Game> {
     let mut out: Vec<Game> = Vec::new();
     for root in config_roots() {
-        let titles = library_titles(&root.join("store_cache/gog_library.json"));
+        let lib = library_entries(&root.join("store_cache/gog_library.json"));
         let Some(v) = read_json(&root.join("gog_store/installed.json")) else {
             continue;
         };
@@ -145,11 +165,11 @@ pub fn scan_heroic_gog_games() -> Vec<Game> {
                 continue;
             };
             let install = g.get("install_path").and_then(|x| x.as_str()).unwrap_or("");
-            let title = titles.get(app_name).cloned().unwrap_or_default();
+            let entry = lib.get(app_name).cloned().unwrap_or_default();
             if out.iter().any(|x| x.appid.as_deref() == Some(app_name)) {
                 continue;
             }
-            if let Some(game) = build_game("gog", "gog", "GOG", app_name, &title, install, None) {
+            if let Some(game) = build_game("gog", "gog", "GOG", app_name, &entry, "", install, None) {
                 out.push(game);
             }
         }

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { ChevronRight, Gamepad2 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { Game, GlassIntensity } from "../types";
 import { resolveImageSrc } from "../lib/tauri";
+import { fallbackArt } from "../lib/fallbackArt";
 import { PLATFORM_LABELS } from "../lib/platforms";
 import { useI18n } from "../lib/i18n";
 
@@ -56,16 +57,12 @@ function GameCardItem({
     >
       {/* Clean square thumbnail */}
       <div className="w-11 h-11 rounded-xl overflow-hidden bg-white/10 shrink-0 flex items-center justify-center">
-        {src && !imgFailed ? (
-          <img
-            src={src}
-            alt={game.name}
-            onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          />
-        ) : (
-          <Gamepad2 className="w-5 h-5 text-white/60" />
-        )}
+        <img
+          src={src && !imgFailed ? src : fallbackArt(game)}
+          alt={game.name}
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+        />
       </div>
 
       {/* Crisp title + discreet source tag when from non-Steam launcher */}
