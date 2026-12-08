@@ -54,7 +54,13 @@
 ### Prerequisites
 - **Node.js** 18+
 - **Rust** toolchain (`rustup`)
-- **Windows 10 / 11** (WebView2 + MSVC Build Tools)
+- **Windows 10 / 11** (WebView2 + MSVC Build Tools), **macOS**, or **Linux** (`webkit2gtk-4.1`, `gtk3`, `librsvg`, `libayatana-appindicator`)
+
+### Linux runtime tools (all optional, features degrade gracefully)
+- `ffmpeg` (X11 session / XWayland) — replay buffer & clips, `pactl` (PulseAudio/PipeWire) — system & mic audio
+- `grim` (Wayland) / `spectacle` / `gnome-screenshot` — screenshots; `wl-copy` or `xclip` — clipboard
+- `tesseract` — Auto-Clip OCR; `xdotool` or `xprop` — foreground game detection
+- `powerprofilesctl` — HyperBoost performance profile; Heroic Games Launcher — Epic & GOG libraries; `umu-run`/`wine` — custom `.exe` games
 
 ### Desktop App
 ```bash

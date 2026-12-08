@@ -4,6 +4,9 @@ import { Gamepad2, Play, Plus, Search, Square, Star, X } from "lucide-react";
 import type { Game, GameSource, LibrarySortMode } from "../types";
 import { resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
+import { dlog } from "../lib/debug";
+import { fallbackArt } from "../lib/fallbackArt";
+import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { useI18n } from "../lib/i18n";
 
 type FilterKind = "all" | "favorites" | GameSource;
@@ -54,8 +57,9 @@ function LibraryCard({
         `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${game.appid}/header.jpg`
       );
     }
+    raw.push(fallbackArt(game));
     return Array.from(new Set(raw.filter(Boolean)));
-  }, [game.id, game.cover_url, game.icon_url, game.hero_url, game.source, game.appid]);
+  }, [game.id, game.name, game.cover_url, game.icon_url, game.hero_url, game.source, game.appid]);
 
   useEffect(() => {
     setImgIdx(0);
@@ -64,7 +68,12 @@ function LibraryCard({
   const src = imgIdx < candidates.length ? candidates[imgIdx] : "";
 
   return (
-    <div onClick={onSelect} className="group cursor-pointer flex flex-col">
+    <div
+      onClick={onSelect}
+      className="group cursor-pointer flex flex-col"
+      // Offscreen cards skip layout and paint until scrolled near
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 300px" }}
+    >
       <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-white/[0.04] transition-transform duration-200 group-hover:scale-[1.03]">
         {src ? (
           <img
@@ -72,6 +81,7 @@ function LibraryCard({
             alt={game.name}
             onError={() => setImgIdx((prev) => prev + 1)}
             loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover"
           />
         ) : (
@@ -150,6 +160,10 @@ export function LibraryGrid({
   onOpenSettings,
   onClose,
 }: LibraryGridProps) {
+  useEffect(() => {
+    dlog("mount", "LibraryGrid mounted");
+    return () => dlog("mount", "LibraryGrid unmounted");
+  }, []);
   const { pick } = useI18n();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterKind>(initialFilter);
@@ -215,11 +229,11 @@ export function LibraryGrid({
 
   return (
     <motion.section
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
-      className={`fixed inset-0 z-20 flex flex-col bg-black/82 backdrop-blur-2xl pl-28 pt-[74px] pb-8 overflow-hidden ${
+      variants={OVERLAY_FADE}
+      initial="hidden"
+      animate="shown"
+      exit="leave"
+      className={`fixed inset-0 z-20 flex flex-col bg-black/82 pl-28 pt-[74px] pb-8 overflow-hidden ${
         hasFriendsDock ? "pr-28" : "pr-10"
       }`}
     >

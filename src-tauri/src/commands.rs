@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 use crate::capture;
 use crate::discord_rpc;
 use crate::epic_local::{
-    detect_epic_data_path, epic_known_process_names, epic_launch_uri, find_epic_direct_launch,
+    detect_epic_data_path, epic_known_process_names, find_epic_direct_launch,
     get_epic_game_details, is_ignored_epic_helper_process, scan_epic_games,
 };
 use crate::launchers_local::{
@@ -59,6 +59,37 @@ pub fn today_ymd() -> String {
 
 fn normalize_win_path(p: &str) -> String {
     p.replace('/', "\\").trim().to_ascii_lowercase()
+}
+
+fn debug_log_path(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_local_data_dir().ok()?;
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("debug.log"))
+}
+
+/// Appends one UI debug line to `debug.log` (truncated once it passes 1 MB).
+#[tauri::command]
+pub fn debug_log(app: AppHandle, line: String) {
+    use std::io::Write;
+    let Some(path) = debug_log_path(&app) else {
+        return;
+    };
+    if fs::metadata(&path).map(|m| m.len() > 1_048_576).unwrap_or(false) {
+        let _ = fs::remove_file(&path);
+    }
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+#[tauri::command]
+pub fn get_debug_log_path(app: AppHandle) -> Option<String> {
+    debug_log_path(&app).map(|p| p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn get_platform_info() -> crate::platform::PlatformInfo {
+    crate::platform::platform_info()
 }
 
 #[tauri::command]
@@ -167,6 +198,9 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
 
     for g in &mut games {
         g.is_favorite = fav_set.contains(&g.id);
+        // Library lists only need small art; swap in cached thumbnails (generated in the background)
+        g.cover_url = crate::thumbs::cached_or_queue(&app, &g.cover_url, crate::thumbs::COVER_WIDTH);
+        g.icon_url = crate::thumbs::cached_or_queue(&app, &g.icon_url, crate::thumbs::ICON_WIDTH);
 
         if g.source == "steam" {
             if let Some(pt) = playtime_map.get(&g.id) {
@@ -347,7 +381,10 @@ pub fn launch_game(
                 .find(|g| g.id == id)
                 .and_then(|g| g.appid)
                 .unwrap_or_else(|| id.strip_prefix("epic_").unwrap_or(&id).to_string());
-            let uri = epic_launch_uri(&launch_id);
+            #[cfg(target_os = "linux")]
+            let uri = crate::heroic_local::heroic_launch_uri("legendary", &launch_id);
+            #[cfg(not(target_os = "linux"))]
+            let uri = crate::epic_local::epic_launch_uri(&launch_id);
             crate::platform::open_uri(&uri)
                 .map_err(|e| format!("Impossible de lancer Epic Games ({uri}): {e}"))?;
         }
@@ -395,6 +432,27 @@ pub fn launch_game(
         .unwrap_or_else(|| id.clone());
     trigger_launch_boost_if_enabled(&settings, &id, custom_name, Some(path_str.clone()));
 
+    // Linux: Windows executables go through umu-run (Proton) or plain wine
+    #[cfg(target_os = "linux")]
+    let mut cmd = if path_str.to_ascii_lowercase().ends_with(".exe") {
+        let runner = if Command::new("umu-run")
+            .arg("--help")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok()
+        {
+            "umu-run"
+        } else {
+            "wine"
+        };
+        let mut c = Command::new(runner);
+        c.arg(path);
+        c
+    } else {
+        Command::new(path)
+    };
+    #[cfg(not(target_os = "linux"))]
     let mut cmd = Command::new(path);
     if let Some(parent) = path.parent() {
         cmd.current_dir(parent);
@@ -523,15 +581,31 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
         })
         .collect();
 
+    let steam_ids: HashSet<&str> = steam_games.iter().map(|g| g.id.as_str()).collect();
+    let mut proc_entries: Vec<(u32, PathBuf)> = Vec::new();
     for (pid, proc_info) in sys.processes() {
-        let Some(exe) = proc_info.exe() else {
-            continue;
-        };
+        let pid_u32 = pid.as_u32();
+        if let Some(exe) = proc_info.exe() {
+            proc_entries.push((pid_u32, exe.to_path_buf()));
+        }
+        // Linux: Proton/Wine games run under a wine preloader; recover the real .exe and Steam app id
+        if let Some(hint) = crate::platform::wine_exe_hint(pid_u32) {
+            proc_entries.push((pid_u32, hint));
+        }
+        if let Some(app_id) = crate::platform::steam_app_id_of(pid_u32) {
+            if !IGNORED_UTILITY_APPIDS.contains(&app_id.as_str()) && steam_ids.contains(app_id.as_str()) {
+                running_ids.insert(app_id);
+                matched_pids.insert(pid_u32);
+            }
+        }
+    }
+
+    for (pid_u32, exe) in &proc_entries {
+        let pid_u32 = *pid_u32;
         let proc_path = normalize_win_path(&exe.to_string_lossy());
         let proc_name = exe
             .file_name()
             .map(|n| n.to_string_lossy().to_ascii_lowercase());
-        let pid_u32 = pid.as_u32();
 
         for (id, dir_prefix) in &steam_dirs {
             if proc_path.starts_with(dir_prefix) {
