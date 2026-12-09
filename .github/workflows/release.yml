@@ -58,14 +58,50 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build and publish Tauri release
-        uses: tauri-apps/tauri-action@v0
+      - name: Build Tauri app
+        run: npm run tauri build -- ${{ matrix.args }}
+
+      - name: Prepare cleanly named release assets (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $exe = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($exe) { Copy-Item $exe.FullName "release-assets/Kuro-Windows-Setup.exe" }
+          $msi = Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) { Copy-Item $msi.FullName "release-assets/Kuro-Windows.msi" }
+          Get-ChildItem release-assets
+
+      - name: Prepare cleanly named release assets (macOS)
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          DMG=$(find src-tauri/target -path "*/release/bundle/dmg/*.dmg" | head -n 1)
+          if [ -n "$DMG" ]; then cp "$DMG" "release-assets/Kuro-macOS.dmg"; fi
+          ls -la release-assets
+
+      - name: Prepare cleanly named release assets (Linux)
+        if: matrix.platform == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          APPIMAGE=$(find src-tauri/target -path "*/release/bundle/appimage/*.AppImage" | head -n 1)
+          if [ -n "$APPIMAGE" ]; then cp "$APPIMAGE" "release-assets/Kuro-Linux.AppImage"; fi
+          DEB=$(find src-tauri/target -path "*/release/bundle/deb/*.deb" | head -n 1)
+          if [ -n "$DEB" ]; then cp "$DEB" "release-assets/Kuro-Linux.deb"; fi
+          RPM=$(find src-tauri/target -path "*/release/bundle/rpm/*.rpm" | head -n 1)
+          if [ -n "$RPM" ]; then cp "$RPM" "release-assets/Kuro-Linux.rpm"; fi
+          ls -la release-assets
+
+      - name: Publish release assets to GitHub
+        uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          releaseName: "Kuro ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
-          releaseBody: "Kuro Desktop Launcher — Windows, macOS & Linux builds."
-          releaseDraft: false
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          name: "Kuro ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
+          body: "Kuro Desktop Launcher — Windows, macOS & Linux builds."
+          draft: false
           prerelease: false
-          args: ${{ matrix.args }}
+          files: release-assets/*
