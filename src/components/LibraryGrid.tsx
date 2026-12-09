@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Gamepad2, LayoutGrid, List, Play, Plus, Search, Square, Star, X } from "lucide-react";
+import { Download, Gamepad2, LayoutGrid, List, Play, Plus, Search, Square, Star, X } from "lucide-react";
 import type { Game, GameSource, LibrarySortMode } from "../types";
 import { formatPlaytime, formatSize, resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
@@ -13,6 +13,10 @@ type FilterKind = "all" | "favorites" | GameSource;
 
 interface LibraryGridProps {
   games: Game[];
+  uninstalledGames?: Game[];
+  showUninstalled?: boolean;
+  loadingUninstalled?: boolean;
+  onToggleShowUninstalled?: () => void;
   runningGameIds: Set<string>;
   initialFilter?: FilterKind;
   defaultSort?: LibrarySortMode;
@@ -68,6 +72,8 @@ function LibraryCard({
 
   const src = imgIdx < candidates.length ? candidates[imgIdx] : "";
 
+  const isUninstalledSteam = game.source === "steam" && !game.install_dir;
+
   return (
     <div
       onClick={onSelect}
@@ -81,11 +87,11 @@ function LibraryCard({
       tabIndex={0}
       aria-label={game.name}
       data-pad-card
-      className="group cursor-pointer flex flex-col rounded-xl focus:outline-none"
+      className={`group cursor-pointer flex flex-col rounded-xl focus:outline-none ${isUninstalledSteam ? "opacity-75 hover:opacity-100" : ""}`}
       // Offscreen cards skip layout and paint until scrolled near
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 300px" }}
     >
-      <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-white/[0.04] transition-transform duration-200 group-hover:scale-[1.03]">
+      <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-white/[0.04]">
         {src ? (
           <img
             src={src}
@@ -93,7 +99,7 @@ function LibraryCard({
             onError={() => setImgIdx((prev) => prev + 1)}
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.04]"
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-zinc-900/80">
@@ -118,6 +124,13 @@ function LibraryCard({
 
         {/* Subtle hover vignette */}
         <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
+
+        {/* Uninstalled Steam badge */}
+        {isUninstalledSteam && (
+          <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-[10px] font-semibold text-amber-300">
+            {pick("Non installé", "Not installed", "No instalado", "Nicht installiert")}
+          </span>
+        )}
 
         {/* Favorite toggle */}
         <button
@@ -159,6 +172,24 @@ function LibraryCard({
           >
             <Square className="w-3 h-3 fill-current rounded-[2px]" strokeWidth={2} />
           </button>
+        ) : isUninstalledSteam ? (
+          <button
+            data-pad-skip
+            data-pad-action="play"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPlay();
+            }}
+            title={pick(
+              `Non téléchargé — cliquer pour installer ${game.name} sur Steam`,
+              `Not downloaded — click to install ${game.name} on Steam`
+            )}
+            className="absolute bottom-2.5 right-2.5 h-8 px-3 rounded-full bg-black/85 border border-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-lg hover:bg-white hover:text-zinc-950 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{pick("Installer", "Install", "Instalar", "Installieren")}</span>
+          </button>
         ) : (
           <button
             data-pad-skip
@@ -176,15 +207,24 @@ function LibraryCard({
         )}
       </div>
 
-      <span className="mt-2 text-xs font-medium text-white/80 group-hover:text-white truncate transition-colors">
+      <span className="mt-2 text-xs leading-normal font-medium text-white/85 group-hover:text-white truncate transition-colors">
         {game.name}
       </span>
+      {isUninstalledSteam && (
+        <span className="text-[10px] text-amber-300/80 truncate">
+          {pick("Non téléchargé", "Not downloaded", "No descargado", "Nicht heruntergeladen")}
+        </span>
+      )}
     </div>
   );
 }
 
 export function LibraryGrid({
   games,
+  uninstalledGames = [],
+  showUninstalled = false,
+  loadingUninstalled = false,
+  onToggleShowUninstalled,
   runningGameIds,
   initialFilter = "all",
   defaultSort = "recent",
@@ -229,9 +269,16 @@ export function LibraryGrid({
     setSort(defaultSort);
   }, [defaultSort]);
 
+  const combinedGames = useMemo(() => {
+    if (!showUninstalled || uninstalledGames.length === 0) return games;
+    const seen = new Set(games.map((g) => g.id));
+    const extras = uninstalledGames.filter((g) => !seen.has(g.id));
+    return [...games, ...extras];
+  }, [games, uninstalledGames, showUninstalled]);
+
   const filteredGames = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = games.filter((g) => {
+    const list = combinedGames.filter((g) => {
       if (filter === "favorites" && !g.is_favorite) return false;
       if (filter !== "all" && filter !== "favorites" && g.source !== filter) {
         return false;
@@ -251,7 +298,7 @@ export function LibraryGrid({
       return b.last_played - a.last_played || a.name.localeCompare(b.name);
     });
     return list;
-  }, [games, search, filter, sort]);
+  }, [combinedGames, search, filter, sort]);
 
   const filters = useMemo<{ id: FilterKind; label: string }[]>(() => {
     const present = new Set<GameSource>(games.map((g) => g.source));
@@ -286,7 +333,7 @@ export function LibraryGrid({
       initial="hidden"
       animate="shown"
       exit="leave"
-      className={`fixed inset-0 z-20 flex flex-col bg-black/82 pl-28 pt-[74px] pb-8 overflow-hidden ${
+      className={`fixed inset-0 z-20 flex flex-col bg-zinc-950/96 pl-28 pt-[74px] pb-8 overflow-hidden ${
         hasFriendsDock ? "pr-28" : "pr-10"
       }`}
     >
@@ -346,6 +393,31 @@ export function LibraryGrid({
               />
             </div>
 
+            {onToggleShowUninstalled && (
+              <button
+                type="button"
+                onClick={onToggleShowUninstalled}
+                title={pick(
+                  "Afficher les jeux Steam non installés",
+                  "Show uninstalled Steam games",
+                  "Mostrar juegos de Steam no instalados",
+                  "Nicht installierte Steam-Spiele anzeigen"
+                )}
+                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-xs font-medium transition ${
+                  showUninstalled
+                    ? "bg-white text-zinc-950 font-semibold"
+                    : "bg-white/[0.06] text-white/70 hover:text-white hover:bg-white/[0.12]"
+                }`}
+              >
+                <Download className={`w-3.5 h-3.5 ${loadingUninstalled ? "animate-bounce" : ""}`} />
+                <span>
+                  {loadingUninstalled
+                    ? pick("Chargement...", "Loading...")
+                    : pick("Non installés", "Uninstalled", "No instalados", "Nicht installiert")}
+                </span>
+              </button>
+            )}
+
             <div className="inline-flex rounded-full bg-white/[0.06] p-0.5 gap-0.5">
               {sorts.map((s) => {
                 const on = sort === s.id;
@@ -365,6 +437,31 @@ export function LibraryGrid({
                 );
               })}
             </div>
+
+            {onToggleShowUninstalled && (
+              <button
+                type="button"
+                onClick={onToggleShowUninstalled}
+                title={pick(
+                  "Afficher les jeux Steam non installés",
+                  "Show uninstalled Steam games",
+                  "Mostrar juegos de Steam no instalados",
+                  "Nicht installierte Steam-Spiele anzeigen"
+                )}
+                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-xs font-medium transition ${
+                  showUninstalled
+                    ? "bg-white text-zinc-950 font-semibold"
+                    : "bg-white/[0.06] text-white/70 hover:text-white hover:bg-white/[0.12]"
+                }`}
+              >
+                <Download className={`w-3.5 h-3.5 ${loadingUninstalled ? "animate-bounce" : ""}`} />
+                <span>
+                  {loadingUninstalled
+                    ? pick("Chargement...", "Loading...")
+                    : pick("Non installés", "Uninstalled", "No instalados", "Nicht installiert")}
+                </span>
+              </button>
+            )}
 
             <div className="inline-flex rounded-full bg-white/[0.06] p-0.5 gap-0.5">
               <button
@@ -441,11 +538,11 @@ export function LibraryGrid({
             <div className="flex flex-col gap-1 pb-6">
               {filteredGames.map((game) => {
                 const running = runningGameIds.has(game.id);
+                const isUninstalled = game.source === "steam" && !game.install_dir;
                 const iconSrc = resolveImageSrc(game.cover_url || game.icon_url || game.hero_url) || fallbackArt(game);
                 return (
                   <div
                     key={game.id}
-                    style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
                     onClick={() => {
                       onSelectGame(game);
                       onClose();
@@ -455,9 +552,11 @@ export function LibraryGrid({
                       if (running) onStopGame(game);
                       else onPlayGame(game);
                     }}
-                    className="group flex items-center gap-4 px-3 py-2 rounded-xl hover:px-4 hover:py-3 hover:bg-white/[0.08] cursor-pointer transition-all duration-150"
+                    className={`group flex items-center gap-4 px-3 py-2 rounded-xl hover:px-4 hover:py-3 hover:bg-white/[0.08] cursor-pointer transition-[padding,background-color] duration-150 ${
+                      isUninstalled ? "opacity-80 hover:opacity-100" : ""
+                    }`}
                   >
-                    <div className="w-9 h-9 group-hover:w-14 group-hover:h-14 rounded-lg bg-zinc-900 overflow-hidden shrink-0 flex items-center justify-center transition-all duration-150">
+                    <div className="w-9 h-9 group-hover:w-14 group-hover:h-14 rounded-lg bg-zinc-900 overflow-hidden shrink-0 flex items-center justify-center transition-[width,height] duration-150">
                       <img
                         src={iconSrc}
                         alt=""
@@ -467,13 +566,18 @@ export function LibraryGrid({
                       />
                     </div>
 
-                    <div className="flex-1 min-w-0 flex items-center gap-3">
-                      <span className="text-sm font-medium text-white/85 group-hover:text-base group-hover:font-semibold group-hover:text-white truncate transition-all duration-150">
+                    <div className="flex-1 min-w-0 flex items-center gap-2.5">
+                      <span className="text-sm leading-normal font-semibold text-white/90 group-hover:text-white truncate">
                         {game.name}
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-white/[0.07] text-[10px] font-semibold uppercase text-white/60 group-hover:text-white/85 shrink-0">
                         {PLATFORM_LABELS[game.source]}
                       </span>
+                      {isUninstalled && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/25 text-[10px] font-semibold text-amber-300 shrink-0">
+                          {pick("Non téléchargé", "Not downloaded", "No descargado", "Nicht heruntergeladen")}
+                        </span>
+                      )}
                     </div>
 
                     <span className="hidden sm:inline text-xs font-mono text-white/45 group-hover:text-white/75 tabular-nums w-20 text-right shrink-0">
@@ -507,16 +611,23 @@ export function LibraryGrid({
                           if (running) onStopGame(game);
                           else onPlayGame(game);
                         }}
-                        className={`h-8 px-3.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 transition-all duration-150 ${
+                        className={`h-8 px-3.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors duration-150 ${
                           running
                             ? "bg-white/20 text-white hover:bg-white/30"
-                            : "bg-white text-zinc-950 opacity-0 group-hover:opacity-100 hover:bg-zinc-100"
+                            : isUninstalled
+                              ? "bg-white/10 border border-white/15 text-white hover:bg-white hover:text-zinc-950"
+                              : "bg-white text-zinc-950 opacity-0 group-hover:opacity-100 hover:bg-zinc-100"
                         }`}
                       >
                         {running ? (
                           <>
                             <Square className="w-2.5 h-2.5 fill-current" />
                             <span>{pick("Stop", "Stop", "Detener", "Stop")}</span>
+                          </>
+                        ) : isUninstalled ? (
+                          <>
+                            <Download className="w-3 h-3" />
+                            <span>{pick("Installer", "Install", "Instalar", "Installieren")}</span>
                           </>
                         ) : (
                           <>

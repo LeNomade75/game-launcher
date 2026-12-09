@@ -474,7 +474,7 @@ export function SettingsView({
       initial="hidden"
       animate="shown"
       exit="leave"
-      className={`fixed inset-0 z-20 flex flex-col bg-black/82 pl-28 pt-[74px] pb-8 overflow-hidden ${
+      className={`fixed inset-0 z-20 flex flex-col bg-zinc-950/96 pl-28 pt-[74px] pb-8 overflow-hidden ${
         hasFriendsDock ? "pr-28" : "pr-10"
       }`}
     >

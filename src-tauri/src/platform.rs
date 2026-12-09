@@ -252,7 +252,7 @@ pub fn platform_info() -> PlatformInfo {
     {
         return PlatformInfo {
             os: "windows",
-            launchers: vec!["steam", "epic", "riot", "battlenet", "ubisoft", "ea", "gog", "xbox", "local"],
+            launchers: vec!["steam", "epic", "riot", "battlenet", "ubisoft", "ea", "gog", "xbox", "roblox", "local"],
             hyperboost: true,
             timer_resolution: true,
             directx: true,
@@ -276,7 +276,7 @@ pub fn platform_info() -> PlatformInfo {
         let wayland_only = std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DISPLAY").is_none();
         return PlatformInfo {
             os: "linux",
-            launchers: vec!["steam", "epic", "gog", "local"],
+            launchers: vec!["steam", "epic", "gog", "roblox", "local"],
             hyperboost: true,
             timer_resolution: false,
             directx: false,
@@ -299,7 +299,7 @@ pub fn platform_info() -> PlatformInfo {
     {
         PlatformInfo {
             os: "macos",
-            launchers: vec!["steam", "epic", "local"],
+            launchers: vec!["steam", "epic", "roblox", "local"],
             hyperboost: false,
             timer_resolution: false,
             directx: false,

@@ -911,7 +911,10 @@ pub fn stop_game(
             .as_ref()
             .map(|dir| format!("{}\\", normalize_win_path(dir).trim_end_matches('\\')));
         let known_names = known_external_process_names(&target_game.id, &target_game.name);
-        let exe_norm = if target_game.source == "riot" || target_game.source == "battlenet" {
+        let exe_norm = if target_game.source == "riot"
+            || target_game.source == "battlenet"
+            || target_game.source == "roblox"
+        {
             None
         } else {
             exe_path
@@ -920,13 +923,18 @@ pub fn stop_game(
         };
 
         for (pid, proc_info) in sys.processes() {
-            let Some(exe) = proc_info.exe() else {
-                continue;
-            };
-            let proc_path = normalize_win_path(&exe.to_string_lossy());
-            let proc_name = exe
-                .file_name()
-                .map(|n| n.to_string_lossy().to_ascii_lowercase());
+            let proc_path = proc_info
+                .exe()
+                .map(|e| normalize_win_path(&e.to_string_lossy()))
+                .unwrap_or_default();
+            let proc_name = proc_info
+                .exe()
+                .and_then(|e| e.file_name())
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .or_else(|| {
+                    let n = proc_info.name().to_string_lossy().to_ascii_lowercase();
+                    if n.is_empty() { None } else { Some(n) }
+                });
             if proc_name
                 .as_deref()
                 .map(is_ignored_launcher_helper)
@@ -934,14 +942,16 @@ pub fn stop_game(
             {
                 continue;
             }
-            let by_dir = dir_prefix
-                .as_ref()
-                .map(|p| proc_path.starts_with(p))
-                .unwrap_or(false);
-            let by_exe = exe_norm
-                .as_ref()
-                .map(|p| proc_path == *p)
-                .unwrap_or(false);
+            let by_dir = !proc_path.is_empty()
+                && dir_prefix
+                    .as_ref()
+                    .map(|p| proc_path.starts_with(p))
+                    .unwrap_or(false);
+            let by_exe = !proc_path.is_empty()
+                && exe_norm
+                    .as_ref()
+                    .map(|p| proc_path == *p)
+                    .unwrap_or(false);
             let by_known = proc_name
                 .as_deref()
                 .map(|pn| known_names.contains(&pn))
@@ -1988,4 +1998,55 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
     }
 
     Ok(target_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn get_uninstalled_steam_games(app: AppHandle) -> Vec<Game> {
+    let settings = load_settings(&app);
+    let fav_set: HashSet<String> = settings.favorites.iter().cloned().collect();
+    let installed_ids: HashSet<String> = scan_steam_games()
+        .into_iter()
+        .map(|g| g.id)
+        .collect();
+
+    // 1. Instant 100%-offline local scan from Steam's appcache/appinfo.vdf (includes 0h never-downloaded games)
+    let mut owned = crate::steam_local::scan_uninstalled_steam_games_local(&installed_ids);
+
+    // 2. Supplement from Steam Web API / public XML if API key is set or local appinfo was empty
+    if owned.is_empty() || !settings.steam_api_key.trim().is_empty() {
+        let mut seen: HashSet<String> = owned.iter().map(|g| g.id.clone()).collect();
+        let remote = crate::steam_api::fetch_owned_steam_games(
+            &settings.steam_api_key,
+            &settings.steam_id,
+            &installed_ids,
+        )
+        .await;
+        for g in remote {
+            if !installed_ids.contains(&g.id) && seen.insert(g.id.clone()) {
+                owned.push(g);
+            }
+        }
+    }
+
+    for g in &mut owned {
+        g.is_favorite = fav_set.contains(&g.id);
+    }
+    owned.sort_by(|a, b| {
+        b.last_played
+            .cmp(&a.last_played)
+            .then_with(|| b.playtime_minutes.cmp(&a.playtime_minutes))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    owned
+}
+
+#[tauri::command]
+pub fn install_steam_game(appid: String) -> Result<(), String> {
+    let clean = appid.trim();
+    if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_digit()) {
+        return Err("AppID Steam invalide.".to_string());
+    }
+    let uri = format!("steam://install/{clean}");
+    crate::platform::open_uri(&uri)
+        .map_err(|e| format!("Impossible d'ouvrir l'installation Steam ({uri}): {e}"))
 }

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
   Clock3,
+  Download,
   FolderPlus,
   HardDrive,
   Play,
@@ -107,7 +108,7 @@ export function HeroDetails({
               className="max-h-36 max-w-[380px] w-auto object-contain object-left drop-shadow-[0_10px_24px_rgba(0,0,0,0.65)]"
             />
           ) : (
-            <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-white drop-shadow-[0_6px_20px_rgba(0,0,0,0.75)] leading-[1.06]">
+            <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-white [text-shadow:0_4px_18px_rgba(0,0,0,0.75)] leading-tight py-1">
               {game.name}
             </h1>
           )}
@@ -135,6 +136,21 @@ export function HeroDetails({
           </span>
         </div>
 
+        {/* Uninstalled Steam notice */}
+        {game.source === "steam" && !game.install_dir && (
+          <div className="mb-4 px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-400/25 text-xs text-amber-200 flex items-center gap-2">
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {pick(
+                "Jeu non téléchargé — installe-le via Steam pour pouvoir le lancer.",
+                "Not downloaded — install this game on Steam before launching.",
+                "Juego no descargado — instálalo en Steam para poder jugarlo.",
+                "Nicht heruntergeladen — installiere das Spiel über Steam."
+              )}
+            </span>
+          </div>
+        )}
+
         {/* Sleek cohesive action pills (zero harsh red) */}
         <div className="flex items-center gap-3">
           {isRunning ? (
@@ -149,6 +165,18 @@ export function HeroDetails({
                 {stopping
                   ? pick("ARRÊT...", "STOPPING...", "DETENIENDO...", "STOPPT...")
                   : pick("ARRÊTER", "STOP", "DETENER", "STOPPEN")}
+              </span>
+            </button>
+          ) : game.source === "steam" && !game.install_dir ? (
+            <button
+              data-pad-default
+              onClick={() => onPlay(game)}
+              disabled={launching}
+              className="group inline-flex items-center gap-2.5 h-11 px-7 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white font-bold text-xs tracking-wider uppercase shadow-[0_10px_30px_rgba(0,0,0,0.45)] active:scale-[0.98] transition disabled:opacity-70"
+            >
+              <Download className="w-4 h-4" strokeWidth={2} />
+              <span>
+                {pick("INSTALLER SUR STEAM", "INSTALL ON STEAM", "INSTALAR EN STEAM", "AUF STEAM INSTALLIEREN")}
               </span>
             </button>
           ) : (

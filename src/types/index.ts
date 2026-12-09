@@ -12,6 +12,7 @@ export type GameSource =
   | "ea"
   | "gog"
   | "xbox"
+  | "roblox"
   | "prism"
   | "curseforge"
   | "modrinth"

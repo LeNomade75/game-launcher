@@ -1,6 +1,6 @@
 [package]
 name = "steam-launcher"
-version = "1.6.0"
+version = "1.7.0"
 description = "Kuro — Minimalist PC Game Launcher, Optimizer & GPU Replay Studio"
 authors = ["blasteur1916"]
 edition = "2021"

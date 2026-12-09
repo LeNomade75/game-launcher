@@ -142,6 +142,8 @@ export const api = {
   checkForUpdate: () => invoke<UpdateCheckResult>("check_for_update"),
   downloadAndInstallUpdate: (url: string, filename: string) =>
     invoke<string>("download_and_install_update", { url, filename }),
+  getUninstalledSteamGames: () => invoke<Game[]>("get_uninstalled_steam_games"),
+  installSteamGame: (appid: string) => invoke<void>("install_steam_game", { appid }),
 };
 
 export function resolveImageSrc(url: string | null | undefined): string {

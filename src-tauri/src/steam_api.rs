@@ -599,6 +599,332 @@ pub async fn fetch_game_achievements(
     None
 }
 
+#[derive(Debug, serde::Deserialize, Default)]
+struct OwnedGamesResponse {
+    response: OwnedGamesBody,
+}
+
+#[derive(Debug, serde::Deserialize, Default)]
+struct OwnedGamesBody {
+    #[serde(default)]
+    games: Vec<OwnedGameRaw>,
+}
+
+#[derive(Debug, serde::Deserialize, Default)]
+struct OwnedGameRaw {
+    appid: u64,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    playtime_forever: u64,
+    #[serde(default)]
+    playtime_2weeks: u64,
+    #[serde(default)]
+    rtime_last_played: u64,
+}
+
+pub fn parse_steam_owned_games_xml(xml: &str) -> Vec<crate::models::Game> {
+    let mut out = Vec::new();
+    for chunk in xml.split("<game>").skip(1) {
+        let block = chunk.split("</game>").next().unwrap_or("");
+        let Some(appid) = extract_xml_tag(block, "appID").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(name) = extract_xml_tag(block, "name").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let hours_str = extract_xml_tag(block, "hoursOnRecord").unwrap_or_default();
+        let hours_clean = hours_str.replace(',', "");
+        let playtime_minutes = hours_clean
+            .parse::<f64>()
+            .map(|h| (h * 60.0).round() as u64)
+            .unwrap_or(0);
+        let (hero_url, logo_url, cover_url, icon_url) = crate::steam_local::steam_cdn_urls(&appid);
+        out.push(crate::models::Game {
+            id: appid.clone(),
+            appid: Some(appid),
+            name,
+            source: "steam".to_string(),
+            size_on_disk: 0,
+            last_played: 0,
+            playtime_minutes,
+            playtime_2weeks_minutes: 0,
+            exe_path: None,
+            install_dir: None,
+            hero_url,
+            logo_url,
+            cover_url,
+            icon_url,
+            is_favorite: false,
+            tag: "Uninstalled".to_string(),
+        });
+    }
+    out
+}
+
+pub async fn fetch_owned_steam_games(
+    api_key: &str,
+    steam_id: &str,
+    installed_ids: &std::collections::HashSet<String>,
+) -> Vec<crate::models::Game> {
+    let active_acc = crate::steam_local::detect_active_steam_account();
+    let effective_id = {
+        let trimmed = steam_id.trim().to_string();
+        if !trimmed.is_empty() {
+            trimmed
+        } else if let Some(ref acc) = active_acc {
+            acc.steam_id.clone()
+        } else {
+            String::new()
+        }
+    };
+
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent("Kuro-Launcher/1.6")
+        .build()
+    else {
+        return Vec::new();
+    };
+
+    if !effective_id.is_empty() {
+        let clean_key = api_key.trim();
+        if !clean_key.is_empty() {
+            let url = format!(
+                "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key={clean_key}&steamid={effective_id}&include_appinfo=1&include_played_free_games=1"
+            );
+            if let Ok(resp) = client.get(&url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(parsed) = resp.json::<OwnedGamesResponse>().await {
+                        if !parsed.response.games.is_empty() {
+                            return parsed
+                                .response
+                                .games
+                                .into_iter()
+                                .filter(|g| !g.name.trim().is_empty())
+                                .map(|g| {
+                                    let appid = g.appid.to_string();
+                                    let (hero_url, logo_url, cover_url, icon_url) =
+                                        crate::steam_local::steam_cdn_urls(&appid);
+                                    crate::models::Game {
+                                        id: appid.clone(),
+                                        appid: Some(appid),
+                                        name: g.name,
+                                        source: "steam".to_string(),
+                                        size_on_disk: 0,
+                                        last_played: g.rtime_last_played,
+                                        playtime_minutes: g.playtime_forever,
+                                        playtime_2weeks_minutes: g.playtime_2weeks,
+                                        exe_path: None,
+                                        install_dir: None,
+                                        hero_url,
+                                        logo_url,
+                                        cover_url,
+                                        icon_url,
+                                        is_favorite: false,
+                                        tag: "Uninstalled".to_string(),
+                                    }
+                                })
+                                .collect();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback 1: public Steam Community XML games list
+        let xml_url = format!("https://steamcommunity.com/profiles/{effective_id}/games?tab=all&xml=1");
+        if let Ok(resp) = client.get(&xml_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(xml) = resp.text().await {
+                    let parsed = parse_steam_owned_games_xml(&xml);
+                    if !parsed.is_empty() {
+                        return parsed;
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback 2 (works even on 100% private Steam profiles with zero API key):
+    // Read all previously played/owned AppIDs from localconfig.vdf and resolve names via public Store API
+    let Some(steam_path) = crate::steam_local::detect_steam_path() else {
+        return Vec::new();
+    };
+
+    let mut local_map = active_acc
+        .as_ref()
+        .map(|acc| crate::steam_local::read_local_playtime(&steam_path, acc.account_id))
+        .unwrap_or_default();
+
+    if local_map.is_empty() {
+        if let Ok(entries) = std::fs::read_dir(steam_path.join("userdata")) {
+            for entry in entries.flatten() {
+                if let Ok(acc_id) = entry.file_name().to_string_lossy().parse::<u64>() {
+                    for (k, v) in crate::steam_local::read_local_playtime(&steam_path, acc_id) {
+                        local_map.entry(k).or_insert(v);
+                    }
+                }
+            }
+        }
+    }
+
+    // Also include never-downloaded owned games from Steam's appcache/librarycache
+    // (Steam caches artwork files/folders for every owned game in the user's library, even at 0h)
+    let librarycache_dir = steam_path.join("appcache").join("librarycache");
+    if let Ok(entries) = std::fs::read_dir(&librarycache_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            let digits: String = fname.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.len() >= 3 {
+                local_map.entry(digits).or_insert(crate::steam_local::LocalPlaytime {
+                    playtime_minutes: 0,
+                    playtime_2weeks_minutes: 0,
+                    last_played: 0,
+                });
+            }
+        }
+    }
+
+    const IGNORED_TOOLS: &[&str] = &[
+        "228980", "1070560", "1391110", "1493710", "1628350", "1826330", "2180100", "2348590",
+        "250820", "431960", "1007", "2430",
+    ];
+
+    let mut candidates: Vec<(String, crate::steam_local::LocalPlaytime)> = local_map
+        .into_iter()
+        .filter(|(appid, _)| {
+            !installed_ids.contains(appid)
+                && appid.chars().all(|c| c.is_ascii_digit())
+                && !IGNORED_TOOLS.contains(&appid.as_str())
+        })
+        .collect();
+
+    candidates.sort_by(|a, b| {
+        b.1.last_played
+            .cmp(&a.1.last_played)
+            .then_with(|| b.1.playtime_minutes.cmp(&a.1.playtime_minutes))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    candidates.truncate(120);
+
+    static STORE_NAME_CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
+    > = std::sync::OnceLock::new();
+    let cache = STORE_NAME_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+    let mut out = Vec::new();
+    for chunk in candidates.chunks(12) {
+        let mut handles = Vec::with_capacity(chunk.len());
+        for (appid, pt) in chunk {
+            let cached_name = cache.lock().ok().and_then(|m| m.get(appid).cloned());
+            if let Some(opt_name) = cached_name {
+                if let Some(name) = opt_name {
+                    let (cdn_hero, cdn_logo, cdn_cover, cdn_icon) =
+                        crate::steam_local::steam_cdn_urls(appid);
+                    let (loc_hero, loc_logo, loc_cover, loc_icon) =
+                        crate::steam_local::find_local_steam_art(&steam_path, appid);
+                    out.push(crate::models::Game {
+                        id: appid.clone(),
+                        appid: Some(appid.clone()),
+                        name,
+                        source: "steam".to_string(),
+                        size_on_disk: 0,
+                        last_played: pt.last_played,
+                        playtime_minutes: pt.playtime_minutes,
+                        playtime_2weeks_minutes: pt.playtime_2weeks_minutes,
+                        exe_path: None,
+                        install_dir: None,
+                        hero_url: loc_hero.unwrap_or(cdn_hero),
+                        logo_url: loc_logo.unwrap_or(cdn_logo),
+                        cover_url: loc_cover.unwrap_or(cdn_cover),
+                        icon_url: loc_icon.unwrap_or(cdn_icon),
+                        is_favorite: false,
+                        tag: "Uninstalled".to_string(),
+                    });
+                }
+                continue;
+            }
+
+            let client_c = client.clone();
+            let appid_c = appid.clone();
+            let pt_c = pt.clone();
+            let sp_c = steam_path.clone();
+            handles.push(tauri::async_runtime::spawn(async move {
+                let url = format!(
+                    "https://store.steampowered.com/api/appdetails?appids={appid_c}&filters=basic"
+                );
+                let resp = match client_c.get(&url).send().await {
+                    Ok(r) if r.status().is_success() => r,
+                    _ => return (appid_c, None, None),
+                };
+                let val: serde_json::Value = match resp.json().await {
+                    Ok(v) => v,
+                    Err(_) => return (appid_c, None, None),
+                };
+                let Some(entry) = val.get(&appid_c) else {
+                    return (appid_c, Some(None), None);
+                };
+                if !entry.get("success").and_then(|s| s.as_bool()).unwrap_or(false) {
+                    return (appid_c, Some(None), None);
+                }
+                let Some(data) = entry.get("data") else {
+                    return (appid_c, Some(None), None);
+                };
+                let kind = data.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                if kind != "game" {
+                    return (appid_c, Some(None), None);
+                }
+                let Some(name) = data
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                else {
+                    return (appid_c, Some(None), None);
+                };
+                let (cdn_hero, cdn_logo, cdn_cover, cdn_icon) =
+                    crate::steam_local::steam_cdn_urls(&appid_c);
+                let (loc_hero, loc_logo, loc_cover, loc_icon) =
+                    crate::steam_local::find_local_steam_art(&sp_c, &appid_c);
+                let game = crate::models::Game {
+                    id: appid_c.clone(),
+                    appid: Some(appid_c.clone()),
+                    name: name.clone(),
+                    source: "steam".to_string(),
+                    size_on_disk: 0,
+                    last_played: pt_c.last_played,
+                    playtime_minutes: pt_c.playtime_minutes,
+                    playtime_2weeks_minutes: pt_c.playtime_2weeks_minutes,
+                    exe_path: None,
+                    install_dir: None,
+                    hero_url: loc_hero.unwrap_or(cdn_hero),
+                    logo_url: loc_logo.unwrap_or(cdn_logo),
+                    cover_url: loc_cover.unwrap_or(cdn_cover),
+                    icon_url: loc_icon.unwrap_or(cdn_icon),
+                    is_favorite: false,
+                    tag: "Uninstalled".to_string(),
+                };
+                (appid_c, Some(Some(name)), Some(game))
+            }));
+        }
+        for h in handles {
+            if let Ok((appid_res, cache_val, game_opt)) = h.await {
+                if let Some(cv) = cache_val {
+                    if let Ok(mut m) = cache.lock() {
+                        m.insert(appid_res, cv);
+                    }
+                }
+                if let Some(game) = game_opt {
+                    out.push(game);
+                }
+            }
+        }
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

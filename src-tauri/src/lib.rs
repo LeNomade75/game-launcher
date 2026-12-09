@@ -26,8 +26,8 @@ use commands::{
     copy_capture_to_clipboard, delete_capture, download_and_install_update, get_boost_status, get_clip_waveform,
     get_discord_rpc_status, get_epic_path, get_game_achievements, get_game_details, get_games,
     get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_replay_status,
-    debug_log, get_debug_log_path, get_platform_info, get_gamepad_status, get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, install_cs2_gsi,
-    install_dota2_gsi, launch_game, list_audio_devices, list_captures, open_app_data_folder,
+    debug_log, get_debug_log_path, get_platform_info, get_gamepad_status, get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, get_uninstalled_steam_games, install_cs2_gsi,
+    install_dota2_gsi, install_steam_game, launch_game, list_audio_devices, list_captures, open_app_data_folder,
     open_captures_folder, open_game_folder, remove_custom_game, rename_capture,
     reset_custom_heroes, restore_boost, run_manual_boost, save_replay_clip, save_settings,
     send_capture_to_discord_webhook, set_custom_hero, set_plugin_enabled, update_gamepad_settings, set_game_boost_config, share_clip_link,
@@ -138,6 +138,8 @@ pub fn run() {
             open_captures_folder,
             check_for_update,
             download_and_install_update,
+            get_uninstalled_steam_games,
+            install_steam_game,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -155,6 +155,15 @@ export default function App() {
   const [heroScrolled, setHeroScrolled] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [showUninstalledSteam, setShowUninstalledSteam] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("kuro_show_uninstalled_steam") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [uninstalledSteamGames, setUninstalledSteamGames] = useState<Game[]>([]);
+  const [loadingUninstalled, setLoadingUninstalled] = useState(false);
   const heroScrollRef = useRef<HTMLDivElement>(null);
 
   const lang = normalizeLang(settings.language);
@@ -401,8 +410,12 @@ export default function App() {
   }, [sortedGames, settings.hide_unplayed_quick]);
 
   const selectedGame = useMemo(
-    () => sortedGames.find((g) => g.id === selectedGameId) ?? sortedGames[0] ?? null,
-    [sortedGames, selectedGameId]
+    () =>
+      sortedGames.find((g) => g.id === selectedGameId) ??
+      uninstalledSteamGames.find((g) => g.id === selectedGameId) ??
+      sortedGames[0] ??
+      null,
+    [sortedGames, uninstalledSteamGames, selectedGameId]
   );
 
   const quickDockGames = useMemo(() => {
@@ -424,7 +437,73 @@ export default function App() {
     (settings.show_friends ?? true) && (social?.friends?.length ?? 0) > 0
   );
 
+  const loadUninstalledSteam = useCallback(
+    async (notify = false) => {
+      setLoadingUninstalled(true);
+      try {
+        const list = await api.getUninstalledSteamGames();
+        setUninstalledSteamGames(list);
+        if (notify) {
+          showToast(
+            list.length > 0
+              ? pick(
+                  `${list.length} jeu(x) Steam non installé(s) trouvé(s)`,
+                  `Found ${list.length} uninstalled Steam game(s)`
+                )
+              : pick(
+                  "Aucun jeu Steam non installé détecté (profil privé ou tout est déjà installé)",
+                  "No uninstalled Steam games found (private profile or all installed)"
+                )
+          );
+        }
+      } catch {
+        // Ignore network/private profile errors silently
+      } finally {
+        setLoadingUninstalled(false);
+      }
+    },
+    [pick, showToast]
+  );
+
+  useEffect(() => {
+    if (showUninstalledSteam && uninstalledSteamGames.length === 0) {
+      void loadUninstalledSteam(false);
+    }
+  }, [showUninstalledSteam, uninstalledSteamGames.length, loadUninstalledSteam]);
+
+  const handleToggleShowUninstalled = () => {
+    setShowUninstalledSteam((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("kuro_show_uninstalled_steam", next ? "1" : "0");
+      } catch {
+        // Ignore
+      }
+      if (next) {
+        void loadUninstalledSteam(true);
+      }
+      return next;
+    });
+  };
+
   const handlePlay = async (game: Game) => {
+    if (game.source === "steam" && !game.install_dir && game.appid) {
+      try {
+        await api.installSteamGame(game.appid);
+        showToast(
+          pick(
+            `Installation Steam ouverte pour ${game.name}`,
+            `Opened Steam install for ${game.name}`,
+            `Instalación de Steam abierta para ${game.name}`,
+            `Steam-Installation für ${game.name} geöffnet`
+          )
+        );
+      } catch (err) {
+        showToast(`${pick("Erreur", "Error", "Error", "Fehler")}: ${String(err)}`);
+      }
+      return;
+    }
+
     setLaunching(true);
     try {
       await api.launchGame(game.id, game.source, game.exe_path);
@@ -1073,6 +1152,10 @@ export default function App() {
             <LibraryGrid
               key="library"
               games={sortedGames}
+              uninstalledGames={showUninstalledSteam ? uninstalledSteamGames : []}
+              showUninstalled={showUninstalledSteam}
+              loadingUninstalled={loadingUninstalled}
+              onToggleShowUninstalled={handleToggleShowUninstalled}
               runningGameIds={runningGameIds}
               initialFilter={libraryFilter}
               defaultSort={settings.default_sort ?? "recent"}

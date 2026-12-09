@@ -68,7 +68,7 @@ function GameCardItem({
       </div>
 
       {/* Crisp title + discreet source tag when from non-Steam launcher */}
-      <span className="text-[13px] font-semibold text-white drop-shadow-sm truncate flex-1 pr-1">
+      <span className="text-[13px] leading-normal font-semibold text-white truncate flex-1 pr-1">
         {game.name}
       </span>
       {game.source !== "steam" && (
