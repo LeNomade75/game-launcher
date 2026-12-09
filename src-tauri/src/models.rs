@@ -289,6 +289,12 @@ pub struct AppSettings {
     /// Optional plugins turned on by the user (see plugins.rs).
     #[serde(default)]
     pub enabled_plugins: Vec<String>,
+    /// Controller navigation in the launcher UI.
+    #[serde(default = "default_true")]
+    pub gamepad_enabled: bool,
+    /// Guide button (or View + Menu) brings Kuro to the front.
+    #[serde(default = "default_true")]
+    pub gamepad_home_shortcut: bool,
 }
 
 impl Default for AppSettings {
@@ -326,6 +332,8 @@ impl Default for AppSettings {
             game_boost_profiles: HashMap::new(),
             game_launch_args: HashMap::new(),
             enabled_plugins: Vec::new(),
+            gamepad_enabled: true,
+            gamepad_home_shortcut: true,
         }
     }
 }

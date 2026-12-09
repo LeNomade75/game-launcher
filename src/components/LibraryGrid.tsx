@@ -65,7 +65,20 @@ function LibraryCard({
   const src = imgIdx < candidates.length ? candidates[imgIdx] : "";
 
   return (
-    <div onClick={onSelect} className="group cursor-pointer flex flex-col">
+    <div
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      aria-label={game.name}
+      data-pad-card
+      className="group cursor-pointer flex flex-col rounded-xl focus:outline-none"
+    >
       <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-white/[0.04] transition-transform duration-200 group-hover:scale-[1.03]">
         {src ? (
           <img
@@ -89,6 +102,9 @@ function LibraryCard({
 
         {/* Favorite toggle */}
         <button
+          data-pad-skip
+          data-pad-action="favorite"
+          tabIndex={-1}
           onClick={(e) => {
             e.stopPropagation();
             onToggleFavorite();
@@ -101,7 +117,7 @@ function LibraryCard({
           className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-200 ${
             game.is_favorite
               ? "bg-black/60 text-amber-400 opacity-100"
-              : "bg-black/50 text-white/75 hover:text-white opacity-0 group-hover:opacity-100"
+              : "bg-black/50 text-white/75 hover:text-white opacity-0 group-hover:opacity-100 group-focus:opacity-100"
           }`}
         >
           <Star
@@ -112,6 +128,9 @@ function LibraryCard({
         {/* Minimal Play / Stop action */}
         {isRunning ? (
           <button
+            data-pad-skip
+            data-pad-action="play"
+            tabIndex={-1}
             onClick={(e) => {
               e.stopPropagation();
               onStop();
@@ -123,12 +142,15 @@ function LibraryCard({
           </button>
         ) : (
           <button
+            data-pad-skip
+            data-pad-action="play"
+            tabIndex={-1}
             onClick={(e) => {
               e.stopPropagation();
               onPlay();
             }}
             title={`${pick("Lancer", "Launch", "Iniciar", "Starten", "Uruchom")} ${game.name}`}
-            className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 hover:scale-105"
+            className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 group-focus:opacity-100 group-focus:translate-y-0 transition-all duration-200 hover:scale-105"
           >
             <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
           </button>
@@ -220,6 +242,7 @@ export function LibraryGrid({
 
   return (
     <motion.section
+      data-pad-scope
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -258,6 +281,8 @@ export function LibraryGrid({
                   <button
                     key={f.id}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
                     onClick={() => setFilter(f.id)}
                     className={`relative z-[1] h-7 px-3.5 rounded-full text-xs font-semibold transition-colors ${
                       active ? "text-zinc-950" : "text-white/60 hover:text-white"

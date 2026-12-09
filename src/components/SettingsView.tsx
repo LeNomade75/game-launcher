@@ -37,6 +37,7 @@ import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import { PluginsPanel } from "./PluginsPanel";
+import { GamepadSettingsCard } from "./GamepadSettingsCard";
 import {
   ActivityKpiGrid,
   ActivityPerformanceGauge,
@@ -225,6 +226,7 @@ interface SettingsViewProps {
   onUpdateCaptureSettings: (capture: CaptureSettings) => Promise<void>;
   onUpdateBoostSettings: (boost: BoostSettings) => Promise<void>;
   onApplyBoostPreset: (preset: BoostPreset) => Promise<void>;
+  onUpdateGamepadSettings: (enabled: boolean, homeShortcut: boolean) => Promise<void>;
   onUpdateDiscordSettings: (
     enabled: boolean,
     clientId: string,
@@ -257,6 +259,7 @@ export function SettingsView({
   onUpdateBoostSettings,
   onApplyBoostPreset,
   onUpdateDiscordSettings,
+  onUpdateGamepadSettings,
   onResetCustomHeroes,
   onRefreshBoostStatus,
   onAddCustomGame,
@@ -446,6 +449,7 @@ export function SettingsView({
 
   return (
     <motion.section
+      data-pad-scope
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -3050,6 +3054,12 @@ export function SettingsView({
                     </div>
                   </div>
                 </div>
+
+                <GamepadSettingsCard
+                  enabled={settings.gamepad_enabled ?? true}
+                  homeShortcut={settings.gamepad_home_shortcut ?? true}
+                  onChange={onUpdateGamepadSettings}
+                />
 
                 {/* Intégrations Discord */}
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">

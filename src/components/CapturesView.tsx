@@ -150,6 +150,7 @@ export function CapturesView({
 
   return (
     <motion.section
+      data-pad-scope
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -190,6 +191,8 @@ export function CapturesView({
                   <button
                     key={f.id}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
                     onClick={() => setFilter(f.id)}
                     className={`relative z-[1] h-7 px-3 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                       active ? "text-zinc-950" : "text-white/60 hover:text-white"

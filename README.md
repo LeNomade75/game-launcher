@@ -32,7 +32,8 @@
   - **Auto-Clip** triggers for Steam Achievements, **CS2** & **Dota 2** GSI, **League of Legends** Live Client API, and native **Windows OCR (WinRT)**
   - Dual-track game audio + denoised microphone, custom video player with timeline bookmarks & trimming, and 1-click **Discord Webhook** sharing
 - **Activity Analytics & Monthly Wrapped** — 52-week playtime heatmap, weekly activity gauge, per-game breakdown, hourly habit matrix, storage donut, and monthly recap card.
-- **Native Discord Rich Presence** — Built-in local Discord IPC showing your active game and session timer, with **Join the Discord** and **Website** buttons.
+- **Native Discord Rich Presence** — Built-in local Discord IPC showing your active game and session timer, with **Join the Discord** and **Website** buttons. On Linux it also finds Flatpak / Snap Discord and Vesktop.
+- **Controller Support** — Navigate the whole launcher with an Xbox, PlayStation, Switch Pro or generic pad (D-pad / stick to move, A select, B back, Y favorite, X play, LB/RB tabs, Menu settings). Guide, or View + Menu, brings Kuro to the front. Toggle in **Settings → System**.
 - **Multi-Language UI** — Instant switching between **Français**, **English**, **Español**, **Deutsch**, and **Polski** in **Settings → System**. Steam store text and achievements follow the selected language.
 
 ---

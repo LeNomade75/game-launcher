@@ -2,6 +2,7 @@ mod capture;
 mod commands;
 mod discord_rpc;
 mod epic_local;
+mod gamepad;
 mod launchers_local;
 mod models;
 mod ocr;
@@ -22,11 +23,11 @@ use commands::{
     copy_capture_to_clipboard, delete_capture, get_boost_status, get_clip_waveform,
     get_discord_rpc_status, get_epic_path, get_game_achievements, get_game_details, get_games,
     get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_replay_status,
-    get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, install_cs2_gsi,
+    get_gamepad_status, get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, install_cs2_gsi,
     install_dota2_gsi, launch_game, list_audio_devices, list_captures, open_app_data_folder,
     open_captures_folder, open_game_folder, remove_custom_game, rename_capture,
     reset_custom_heroes, restore_boost, run_manual_boost, save_replay_clip, save_settings,
-    send_capture_to_discord_webhook, set_custom_hero, set_plugin_enabled, set_game_boost_config, share_clip_link,
+    send_capture_to_discord_webhook, set_custom_hero, set_plugin_enabled, update_gamepad_settings, set_game_boost_config, share_clip_link,
     start_replay_buffer, stop_game, stop_replay_buffer, take_screenshot,
     test_overlay_notification, toggle_favorite, toggle_pin_capture, trim_clip, uninstall_app,
     update_boost_settings, update_capture_settings, update_discord_settings, update_preferences,
@@ -51,6 +52,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let settings = storage::load_settings(&handle);
             let _ = capture::sync_global_shortcuts(&handle, &settings.capture);
+            gamepad::apply_settings(settings.gamepad_enabled, settings.gamepad_home_shortcut);
+            gamepad::start_gamepad_thread(handle.clone());
             if settings.capture.auto_start_replay {
                 let bg = handle.clone();
                 std::thread::spawn(move || {
@@ -77,6 +80,8 @@ pub fn run() {
             save_settings,
             get_plugins,
             set_plugin_enabled,
+            get_gamepad_status,
+            update_gamepad_settings,
             update_preferences,
             update_profile_customization,
             update_discord_settings,

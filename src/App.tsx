@@ -18,6 +18,7 @@ import type {
 } from "./types";
 import { api, playCaptureChime } from "./lib/tauri";
 import { I18nProvider, normalizeLang, pickText } from "./lib/i18n";
+import { useGamepadNavigation } from "./lib/gamepadNav";
 import { installSmoothWheelScroll } from "./lib/smoothScroll";
 import { HeroBackdrop } from "./components/HeroBackdrop";
 import { HeroDetails } from "./components/HeroDetails";
@@ -551,6 +552,19 @@ export default function App() {
     );
   };
 
+  const handleUpdateGamepadSettings = async (enabled: boolean, homeShortcut: boolean) => {
+    try {
+      setSettings(await api.updateGamepadSettings(enabled, homeShortcut));
+    } catch (err) {
+      showToast(`${pick("Erreur", "Error", "Error", "Fehler", "Błąd")}: ${String(err)}`);
+    }
+  };
+
+  useGamepadNavigation(settings.gamepad_enabled ?? true, {
+    onMenu: () => setViewMode(viewMode === "settings" ? "hero" : "settings"),
+    onHome: () => setViewMode("hero"),
+  });
+
   const handleUpdateDiscordSettings = async (
     enabled: boolean,
     clientId: string,
@@ -1007,6 +1021,7 @@ export default function App() {
               onUpdateBoostSettings={handleUpdateBoostSettings}
               onApplyBoostPreset={handleApplyBoostPreset}
               onUpdateDiscordSettings={handleUpdateDiscordSettings}
+              onUpdateGamepadSettings={handleUpdateGamepadSettings}
               onResetCustomHeroes={handleResetCustomHeroes}
               onRefreshBoostStatus={() => void loadRunningGames()}
               onAddCustomGame={handleAddCustomGame}

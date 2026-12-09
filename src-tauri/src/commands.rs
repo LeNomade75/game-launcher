@@ -683,6 +683,25 @@ fn cmdline_game_pids(game: &Game, snapshot: &ProcSnapshot) -> Vec<u32> {
 }
 
 #[tauri::command]
+pub fn get_gamepad_status() -> bool {
+    crate::gamepad::is_connected()
+}
+
+#[tauri::command]
+pub fn update_gamepad_settings(
+    app: AppHandle,
+    enabled: bool,
+    home_shortcut: bool,
+) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    settings.gamepad_enabled = enabled;
+    settings.gamepad_home_shortcut = home_shortcut;
+    save_settings_to_disk(&app, &settings)?;
+    crate::gamepad::apply_settings(enabled, home_shortcut);
+    Ok(settings)
+}
+
+#[tauri::command]
 pub fn get_plugins(app: AppHandle) -> Vec<PluginInfo> {
     plugins::list_plugins(&load_settings(&app).enabled_plugins)
 }

@@ -154,6 +154,8 @@ export interface AppSettings {
   game_boost_profiles?: Record<string, string>;
   game_launch_args?: Record<string, string>;
   enabled_plugins?: string[];
+  gamepad_enabled?: boolean;
+  gamepad_home_shortcut?: boolean;
 }
 
 export interface SteamProfile {
