@@ -33,8 +33,11 @@ import type {
   VideoCodec,
 } from "../types";
 import { api } from "../lib/tauri";
+import { dlog } from "../lib/debug";
+import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
+import { usePlatformInfo } from "../lib/platformInfo";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import { PluginsPanel } from "./PluginsPanel";
 import { GamepadSettingsCard } from "./GamepadSettingsCard";
@@ -267,6 +270,10 @@ export function SettingsView({
   onRescanSteam,
   onClose,
 }: SettingsViewProps) {
+  useEffect(() => {
+    dlog("mount", "SettingsView mounted");
+    return () => dlog("mount", "SettingsView unmounted");
+  }, []);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const { pick, lang } = useI18n();
   const tabLabel = (id: SettingsTab): string => {
@@ -433,12 +440,25 @@ export function SettingsView({
     }
   };
 
-  const activeTabIndex = TABS.findIndex((t) => t.id === tab);
+  const platform = usePlatformInfo();
+  useEffect(() => {
+    dlog("settings", `tab = ${tab}`, { platformLoaded: !!platform, os: platform?.os });
+  }, [tab, platform]);
+  const tabs = TABS.filter((t) => {
+    if (t.id === "captures") return !!platform && (platform.replay_capture || platform.screenshot);
+    if (t.id === "boost") return !!platform?.hyperboost;
+    return true;
+  });
+  const activeTabIndex = Math.max(0, tabs.findIndex((t) => t.id === tab));
   const customHeroCount = Object.keys(settings.custom_heroes ?? {}).length;
   const steamGamesCount = games.filter((g) => g.source === "steam").length;
   const epicGamesCount = games.filter((g) => g.source === "epic").length;
   const otherPlatformsList = PLATFORM_ORDER.filter(
-    (src) => src !== "steam" && src !== "epic" && src !== "local"
+    (src) =>
+      src !== "steam" &&
+      src !== "epic" &&
+      src !== "local" &&
+      (platform?.launchers.includes(src) ?? false)
   )
     .map((src: GameSource) => ({
       id: src,
@@ -450,11 +470,11 @@ export function SettingsView({
   return (
     <motion.section
       data-pad-scope
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
-      className={`fixed inset-0 z-20 flex flex-col bg-black/82 backdrop-blur-2xl pl-28 pt-[74px] pb-8 overflow-hidden ${
+      variants={OVERLAY_FADE}
+      initial="hidden"
+      animate="shown"
+      exit="leave"
+      className={`fixed inset-0 z-20 flex flex-col bg-black/82 pl-28 pt-[74px] pb-8 overflow-hidden ${
         hasFriendsDock ? "pr-28" : "pr-10"
       }`}
     >
@@ -474,7 +494,7 @@ export function SettingsView({
             <span
               aria-hidden="true"
               className="pointer-events-none absolute inset-y-[3px] left-[3px]"
-              style={{ width: `calc((100% - 6px) / ${TABS.length})` }}
+              style={{ width: `calc((100% - 6px) / ${tabs.length})` }}
             >
               <motion.span
                 className="block h-full rounded-full bg-white shadow-sm"
@@ -483,7 +503,7 @@ export function SettingsView({
                 transition={{ duration: 0.45, ease: CALM }}
               />
             </span>
-            {TABS.map((t) => {
+            {tabs.map((t) => {
               const active = t.id === tab;
               return (
                 <button
@@ -1533,7 +1553,8 @@ export function SettingsView({
                     </div>
                   </div>
 
-                  <div className="border-t border-white/10 pt-4 flex flex-col gap-3">
+                  {platform?.ocr && (
+<div className="border-t border-white/10 pt-4 flex flex-col gap-3">
                     <div className="flex items-center justify-between gap-4">
                       <div>
                         <div className="text-sm font-semibold text-white">
@@ -1580,6 +1601,7 @@ export function SettingsView({
                       ))}
                     </div>
                   </div>
+)}
 
                   <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
                     <div>
@@ -1764,7 +1786,8 @@ export function SettingsView({
 
                   {/* Borderless 4-Column Telemetry Strip */}
                   {boostStatus && (
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 py-5 border-y border-white/[0.07]">
+                    <div className={`grid grid-cols-2 ${platform?.timer_resolution ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-6 py-5 border-y border-white/[0.07]`}>
+                      {platform?.timer_resolution && (
                       <div className="flex flex-col gap-1">
                         <span className="text-[11px] text-white/45">{pick("Horloge", "Clock", "Reloj", "Takt")}</span>
                         <div className="text-2xl font-semibold tracking-tight text-white tabular-nums">
@@ -1777,6 +1800,7 @@ export function SettingsView({
                             : pick("Standard Windows", "Windows default", "Estándar de Windows", "Windows-Standard", "Domyślny Windows")}
                         </span>
                       </div>
+                      )}
 
                       <div className="flex flex-col gap-1.5">
                         <span className="text-[11px] text-white/45">{pick("Mémoire libre", "Free memory", "Memoria libre", "Freier Speicher")}</span>
@@ -1809,22 +1833,25 @@ export function SettingsView({
                         </div>
                         <span className="text-[11px] text-white/40 truncate">
                           {boostStatus.boosted_pids_count} {pick("prioritaire(s)", "prioritized", "priorizado(s)", "priorisiert", "z priorytetem")} ·{" "}
-                          {boostStatus.eco_qos_apps_count} EcoQoS
+                          {boostStatus.eco_qos_apps_count} {platform?.os === "windows" ? "EcoQoS" : "idle I/O"}
                         </span>
                       </div>
 
                       <div className="flex flex-col gap-2">
                         <span className="text-[11px] text-white/45">
-                          Windows & DirectX
+                          {platform?.os === "windows" ? "Windows & DirectX" : pick("Système", "System", "Sistema", "System")}
                         </span>
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
                           {(
                             [
-                              [pick("Mode Jeu", "Game Mode", "Modo Juego", "Spielmodus", "Tryb gry"), boostStatus.game_mode_enabled],
-                              ["HAGS", boostStatus.hags_enabled],
-                              ["DirectFlip", boostStatus.direct_flip_enabled],
-                              ["Raw Mouse", boostStatus.mouse_accel_disabled],
-                            ] as [string, boolean][]
+                              platform?.windows_game_mode ? [pick("Mode Jeu", "Game Mode", "Modo Juego", "Spielmodus", "Tryb gry"), boostStatus.game_mode_enabled] : null,
+                              platform?.directx ? ["HAGS", boostStatus.hags_enabled] : null,
+                              platform?.directx ? ["DirectFlip", boostStatus.direct_flip_enabled] : null,
+                              platform?.power_profile && platform.os !== "windows"
+                                ? ["Performance", boostStatus.game_mode_enabled]
+                                : null,
+                              platform?.mouse_accel ? ["Raw Mouse", boostStatus.mouse_accel_disabled] : null,
+                            ].filter(Boolean) as [string, boolean][]
                           ).map(([label, enabled]) => (
                             <span
                               key={label}
@@ -1923,6 +1950,7 @@ export function SettingsView({
                         <span>{cleaningCache ? pick("Nettoyage...", "Cleaning...", "Limpiando...", "Bereinigen...") : pick("Caches GPU", "GPU caches", "Cachés GPU", "GPU-Caches")}</span>
                       </button>
 
+                      {(platform?.windows_game_mode || platform?.mouse_accel) && (
                       <button
                         type="button"
                         disabled={applyingBaseline}
@@ -1938,8 +1966,9 @@ export function SettingsView({
                         }}
                         className="inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-white/80 hover:text-white transition disabled:opacity-50"
                       >
-                        <span>{applyingBaseline ? "..." : pick("Tweaks Windows", "Windows tweaks", "Ajustes de Windows", "Windows-Tweaks")}</span>
+                        <span>{applyingBaseline ? "..." : platform?.os === "windows" ? pick("Tweaks Windows", "Windows tweaks", "Ajustes de Windows", "Windows-Tweaks") : pick("Appliquer les tweaks", "Apply tweaks", "Aplicar ajustes", "Tweaks anwenden")}</span>
                       </button>
+                      )}
                     </div>
                   </div>
 
@@ -2043,7 +2072,8 @@ export function SettingsView({
                     />
                   </div>
 
-                  <div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
+                  {platform?.eco_qos && (
+<div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick(
@@ -2070,6 +2100,7 @@ export function SettingsView({
                       }
                     />
                   </div>
+)}
 
                   <div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
                     <div>
@@ -2136,7 +2167,8 @@ export function SettingsView({
                     )}
                   </div>
 
-                  <div className="px-6 py-3.5 flex items-center justify-between gap-4">
+                  {platform?.timer_resolution && (
+<div className="px-6 py-3.5 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick(
@@ -2163,8 +2195,10 @@ export function SettingsView({
                       }
                     />
                   </div>
+)}
 
-                  <div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
+                  {platform?.directx && (
+<div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick(
@@ -2191,8 +2225,10 @@ export function SettingsView({
                       }
                     />
                   </div>
+)}
 
-                  <div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
+                  {platform?.power_profile && (
+<div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick(
@@ -2219,6 +2255,7 @@ export function SettingsView({
                       }
                     />
                   </div>
+)}
 
                   <div className="px-6 pt-5 pb-2 border-t border-white/[0.07] text-[11px] font-medium uppercase tracking-wider text-white/35">
                     {pick(
@@ -2229,7 +2266,8 @@ export function SettingsView({
                     )}
                   </div>
 
-                  <div className="px-6 py-3.5 flex items-center justify-between gap-4">
+                  {platform?.ram_trim && (
+<div className="px-6 py-3.5 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick("RAM Guard intelligent", "Smart RAM Guard", "RAM Guard inteligente", "Intelligenter RAM Guard")}
@@ -2251,6 +2289,7 @@ export function SettingsView({
                       }
                     />
                   </div>
+)}
 
                   <div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
                     <div>
@@ -2280,7 +2319,8 @@ export function SettingsView({
                     />
                   </div>
 
-                  <div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
+                  {platform?.windows_game_mode && (
+<div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick(
@@ -2307,8 +2347,10 @@ export function SettingsView({
                       }
                     />
                   </div>
+)}
 
-                  <div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
+                  {platform?.game_dvr && (
+<div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick(
@@ -2335,8 +2377,10 @@ export function SettingsView({
                       }
                     />
                   </div>
+)}
 
-                  <div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
+                  {platform?.mouse_accel && (
+<div className="px-6 py-3.5 border-t border-white/[0.06] flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick(
@@ -2363,6 +2407,7 @@ export function SettingsView({
                       }
                     />
                   </div>
+)}
                 </div>
               </div>
             )}

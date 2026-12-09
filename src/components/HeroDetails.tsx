@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import type { Game } from "../types";
 import { useI18n } from "../lib/i18n";
+import { usePlatformInfo } from "../lib/platformInfo";
+import { PLATFORM_LABELS } from "../lib/platforms";
 import {
   formatLastPlayed,
   formatPlaytime,
@@ -43,6 +45,11 @@ export function HeroDetails({
   onOpenSettings,
 }: HeroDetailsProps) {
   const { pick } = useI18n();
+  const platformInfo = usePlatformInfo();
+  const stores = (platformInfo?.launchers ?? ["steam"])
+    .filter((l) => l !== "local")
+    .map((l) => PLATFORM_LABELS[l])
+    .join(", ");
   const [logoError, setLogoError] = useState(false);
 
   useEffect(() => {
@@ -60,10 +67,10 @@ export function HeroDetails({
         </h1>
         <p className="text-sm text-white/70 leading-relaxed mb-7">
           {pick(
-            "Aucun jeu Steam, Epic, Riot ou Battle.net installé n'a été trouvé automatiquement. Vous pouvez ajouter manuellement vos exécutables Windows (.exe) depuis les paramètres.",
-            "No installed Steam, Epic, Riot, or Battle.net games were detected automatically. You can add your Windows executables (.exe) manually in settings.",
-            "No se encontraron juegos instalados de Steam, Epic, Riot o Battle.net automáticamente. Puedes añadir tus ejecutables (.exe) manualmente en ajustes.",
-            "Es wurden keine installierten Steam-, Epic-, Riot- oder Battle.net-Spiele gefunden. Du kannst Windows-Dateien (.exe) manuell in den Einstellungen hinzufügen."
+            `Aucun jeu installé (${stores}) n'a été trouvé automatiquement. Vous pouvez ajouter manuellement vos exécutables depuis les paramètres.`,
+            `No installed games from ${stores} were detected automatically. You can add your executables manually in settings.`,
+            `No se encontraron juegos instalados de ${stores} automáticamente. Puedes añadir tus ejecutables manualmente en ajustes.`,
+            `Es wurden keine installierten Spiele von ${stores} gefunden. Du kannst Programme manuell in den Einstellungen hinzufügen.`
           )}
         </p>
         <button

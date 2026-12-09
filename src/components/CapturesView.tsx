@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -19,6 +19,9 @@ import {
   X,
 } from "lucide-react";
 import type { CaptureItem, ReplayStatus } from "../types";
+import { dlog } from "../lib/debug";
+import { OVERLAY_FADE } from "../lib/overlayMotion";
+import { usePlatformInfo } from "../lib/platformInfo";
 import { formatSize, resolveImageSrc } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 import { ClipIcon } from "./BrandLogo";
@@ -59,6 +62,39 @@ function formatCaptureDate(unixSec: number, locale: string): string {
   });
 }
 
+// Thumbnails that already loaded once this session: skip the fade so reopening the view doesn't flash
+const loadedThumbs = new Set<string>();
+
+function Thumb({ src, kind, id }: { src: string; kind: "clip" | "screenshot"; id: string }) {
+  const [ready, setReady] = useState(() => loadedThumbs.has(src));
+  const startedAt = useRef(performance.now());
+  const done = () => {
+    if (!loadedThumbs.has(src)) {
+      dlog("captures", `thumb loaded ${kind} ${id}`, {
+        ms: Math.round(performance.now() - startedAt.current),
+      });
+    }
+    loadedThumbs.add(src);
+    setReady(true);
+  };
+  const cls = `w-full h-full object-cover transition-opacity duration-200 ${
+    ready ? "opacity-100" : "opacity-0"
+  }`;
+  return kind === "screenshot" ? (
+    <img src={src} alt={id} loading="lazy" decoding="async" onLoad={done} onError={() => dlog("captures", `thumb FAILED ${id}`, { src })} className={cls} />
+  ) : (
+    <video
+      // #t=0.1 makes the engine decode and paint a real frame instead of a black box
+      src={`${src}#t=0.1`}
+      preload="metadata"
+      muted
+      onLoadedData={done}
+      onError={() => dlog("captures", `thumb FAILED ${id}`, { src })}
+      className={cls}
+    />
+  );
+}
+
 export function CapturesView({
   captures,
   replayStatus,
@@ -79,7 +115,12 @@ export function CapturesView({
   onOpenCaptureSettings,
   onClose,
 }: CapturesViewProps) {
+  useEffect(() => {
+    dlog("mount", "CapturesView mounted");
+    return () => dlog("mount", "CapturesView unmounted");
+  }, []);
   const { pick, locale } = useI18n();
+  const platform = usePlatformInfo();
   const [filter, setFilter] = useState<CaptureFilter>("all");
   const [gameFilter, setGameFilter] = useState<string>("ALL");
   const [previewItem, setPreviewItem] = useState<CaptureItem | null>(null);
@@ -151,12 +192,12 @@ export function CapturesView({
   return (
     <motion.section
       data-pad-scope
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
-      className={`fixed inset-0 z-20 flex flex-col bg-black/82 backdrop-blur-2xl pl-28 pt-[74px] pb-8 overflow-hidden transition-opacity duration-150 ${
-        previewItem ? "opacity-0 pointer-events-none" : "opacity-100"
+      variants={OVERLAY_FADE}
+      initial="hidden"
+      animate={previewItem ? "preview" : "shown"}
+      exit="leave"
+      className={`fixed inset-0 z-20 flex flex-col bg-black/82 pl-28 pt-[74px] pb-8 overflow-hidden ${
+        previewItem ? "pointer-events-none" : ""
       } ${hasFriendsDock ? "pr-28" : "pr-10"}`}
     >
       <div className="max-w-7xl mx-auto w-full flex flex-col flex-1 min-h-0">
@@ -207,6 +248,7 @@ export function CapturesView({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Replay Switch */}
+            {platform?.replay_capture && (
             <div className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/[0.06]">
               <span className="text-xs font-medium text-white/85">
                 Replay {replayStatus.replay_duration}s
@@ -247,6 +289,7 @@ export function CapturesView({
                 />
               </button>
             </div>
+            )}
 
             {replayStatus.active && (
               <button
@@ -269,6 +312,7 @@ export function CapturesView({
               </button>
             )}
 
+            {platform?.replay_capture && (
             <button
               onClick={() => void onSaveClip()}
               disabled={!replayStatus.active || savingClip}
@@ -302,10 +346,12 @@ export function CapturesView({
                 </kbd>
               )}
             </button>
+            )}
 
+            {platform?.screenshot && (
             <button
               onClick={() => void onTakeScreenshot()}
-              disabled={takingScreen || !replayStatus.ffmpeg_available}
+              disabled={takingScreen}
               title={pick(
                 `Capture d'écran (${replayStatus.screenshot_hotkey || "sans raccourci"})`,
                 `Screenshot (${replayStatus.screenshot_hotkey || "no hotkey"})`,
@@ -327,6 +373,7 @@ export function CapturesView({
                 </kbd>
               )}
             </button>
+            )}
 
             <button
               onClick={onOpenCaptureSettings}
@@ -545,27 +592,13 @@ export function CapturesView({
                     className="group cursor-pointer flex flex-col"
                   >
                     <div className="relative aspect-video rounded-xl overflow-hidden bg-zinc-900 transition-transform duration-200 group-hover:scale-[1.02]">
-                      {item.kind === "screenshot" ? (
-                        <img
-                          src={src}
-                          alt={item.filename}
-                          loading="lazy"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <>
-                          <video
-                            src={src}
-                            preload="metadata"
-                            muted
-                            className="w-full h-full object-cover"
-                          />
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/35 transition">
-                            <span className="w-10 h-10 rounded-full bg-white/90 text-zinc-950 flex items-center justify-center shadow-lg">
-                              <Play className="w-4 h-4 fill-current ml-0.5" />
-                            </span>
-                          </div>
-                        </>
+                      <Thumb src={src} kind={item.kind === "screenshot" ? "screenshot" : "clip"} id={item.filename} />
+                      {item.kind !== "screenshot" && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/35 transition">
+                          <span className="w-10 h-10 rounded-full bg-white/90 text-zinc-950 flex items-center justify-center shadow-lg">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                        </div>
                       )}
 
                       {item.markers && item.markers.length > 0 && (

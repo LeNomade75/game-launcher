@@ -42,9 +42,26 @@ pub fn ocr_image_file(path: &Path) -> Option<String> {
     }
 }
 
+/// OCR through the `tesseract` CLI (install the matching language packs, e.g. tesseract-data-eng).
 #[cfg(not(target_os = "windows"))]
-pub fn ocr_image_file(_path: &Path) -> Option<String> {
-    None
+pub fn ocr_image_file(path: &Path) -> Option<String> {
+    let out = Command::new("tesseract")
+        .arg(path)
+        .arg("stdout")
+        .args(["--psm", "6"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
 }
 
 pub fn extract_hud_frames_from_segment(

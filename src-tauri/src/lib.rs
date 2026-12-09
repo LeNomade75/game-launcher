@@ -3,6 +3,8 @@ mod commands;
 mod discord_rpc;
 mod epic_local;
 mod gamepad;
+#[cfg(target_os = "linux")]
+mod heroic_local;
 mod launchers_local;
 mod models;
 mod ocr;
@@ -14,6 +16,7 @@ mod proc_scan;
 mod steam_api;
 mod steam_local;
 mod storage;
+mod thumbs;
 mod vdf;
 mod watcher;
 
@@ -23,7 +26,7 @@ use commands::{
     copy_capture_to_clipboard, delete_capture, get_boost_status, get_clip_waveform,
     get_discord_rpc_status, get_epic_path, get_game_achievements, get_game_details, get_games,
     get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_replay_status,
-    get_gamepad_status, get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, install_cs2_gsi,
+    debug_log, get_debug_log_path, get_platform_info, get_gamepad_status, get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, install_cs2_gsi,
     install_dota2_gsi, launch_game, list_audio_devices, list_captures, open_app_data_folder,
     open_captures_folder, open_game_folder, remove_custom_game, rename_capture,
     reset_custom_heroes, restore_boost, run_manual_boost, save_replay_clip, save_settings,
@@ -111,6 +114,9 @@ pub fn run() {
             install_cs2_gsi,
             install_dota2_gsi,
             list_audio_devices,
+            get_platform_info,
+            debug_log,
+            get_debug_log_path,
             get_replay_status,
             start_replay_buffer,
             stop_replay_buffer,

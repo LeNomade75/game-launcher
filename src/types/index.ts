@@ -350,3 +350,23 @@ export interface PluginInfo {
   instance_count: number;
   direct_launch: boolean;
 }
+
+export interface PlatformInfo {
+  os: "windows" | "macos" | "linux";
+  launchers: GameSource[];
+  hyperboost: boolean;
+  timer_resolution: boolean;
+  directx: boolean;
+  windows_game_mode: boolean;
+  game_dvr: boolean;
+  mouse_accel: boolean;
+  power_profile: boolean;
+  ram_trim: boolean;
+  eco_qos: boolean;
+  cpu_sets: boolean;
+  replay_capture: boolean;
+  ffmpeg: boolean;
+  ocr: boolean;
+  screenshot: boolean;
+  system_audio_capture: boolean;
+}

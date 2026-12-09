@@ -463,6 +463,10 @@ pub fn scan_epic_games() -> Vec<Game> {
 }
 
 fn scan_epic_launcher_games() -> Vec<Game> {
+    #[cfg(target_os = "linux")]
+    if detect_epic_data_path().is_none() {
+        return crate::heroic_local::scan_heroic_epic_games();
+    }
     let Some(data_path) = detect_epic_data_path() else {
         return Vec::new();
     };
@@ -489,6 +493,7 @@ fn scan_epic_launcher_games() -> Vec<Game> {
     parse_epic_manifests(&manifests, &catalog, true)
 }
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn epic_launch_uri(appid: &str) -> String {
     let encoded = appid.trim().replace(':', "%3A");
     format!("com.epicgames.launcher://apps/{encoded}?action=launch&silent=true")

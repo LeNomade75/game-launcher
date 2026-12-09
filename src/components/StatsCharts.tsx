@@ -3,6 +3,7 @@ import { motion, animate, useMotionValue, useTransform } from "framer-motion";
 import { Clock3, Flame, Gamepad2, Sparkles, Trophy } from "lucide-react";
 import type { AccentPalette, Game, GameSource, PlaySession, PlaytimeAnalytics } from "../types";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
+import { fallbackArt } from "../lib/fallbackArt";
 import {
   formatMinutesShort,
   formatPlaytime,
@@ -71,10 +72,12 @@ function GameThumb({
     <div
       className={`${className} overflow-hidden bg-white/10 shrink-0 flex items-center justify-center`}
     >
-      {src && !failed ? (
+      {game ? (
         <img
-          src={src}
-          alt={game?.name ?? ""}
+          src={src && !failed ? src : fallbackArt(game)}
+          alt={game.name}
+          loading="lazy"
+          decoding="async"
           onError={() => setFailed(true)}
           className="w-full h-full object-cover"
         />

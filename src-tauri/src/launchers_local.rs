@@ -876,7 +876,12 @@ fn scan_gog_games() -> Vec<Game> {
     out
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+fn scan_gog_games() -> Vec<Game> {
+    crate::heroic_local::scan_heroic_gog_games()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 fn scan_gog_games() -> Vec<Game> {
     Vec::new()
 }
@@ -1257,6 +1262,15 @@ pub fn launch_external_launcher_game(
         let uri = format!("uplay://launch/{uid}/0");
         crate::platform::open_uri(&uri)
             .map_err(|e| format!("Impossible de lancer Ubisoft ({uri}): {e}"))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "linux")]
+    if source == "gog" {
+        let app_name = id.strip_prefix("gog_").unwrap_or(id);
+        let uri = crate::heroic_local::heroic_launch_uri("gog", app_name);
+        crate::platform::open_uri(&uri)
+            .map_err(|e| format!("Impossible de lancer GOG via Heroic ({uri}): {e}"))?;
         return Ok(());
     }
 
