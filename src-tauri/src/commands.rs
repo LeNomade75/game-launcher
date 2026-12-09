@@ -1809,7 +1809,7 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
         .map_err(|e| format!("Client HTTP erreur: {e}"))?;
 
     let resp = client
-        .get("https://api.github.com/repos/blasteur1916/kuro-launcher/releases/latest")
+        .get("https://api.github.com/repos/LeNomade75/game-launcher/releases/latest")
         .header("User-Agent", format!("Kuro-Launcher/{current_version}"))
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -1852,7 +1852,7 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
         .map_err(|_| "URL de mise à jour invalide.".to_string())?;
     let allowed_initial_url = parsed_url.scheme() == "https"
         && parsed_url.host_str() == Some("github.com")
-        && parsed_url.path().starts_with("/blasteur1916/kuro-launcher/releases/download/");
+        && parsed_url.path().starts_with("/LeNomade75/game-launcher/releases/download/");
     if !allowed_initial_url {
         return Err("La mise à jour doit provenir des releases HTTPS officielles de Kuro.".to_string());
     }
