@@ -231,13 +231,24 @@ fn decode_html_entities(s: &str) -> String {
         .replace("&apos;", "'")
 }
 
+/// Maps a Kuro UI language code to the Steam Web API `l=` value.
+pub fn steam_lang_code(lang: &str) -> &'static str {
+    match lang.trim().to_ascii_lowercase().as_str() {
+        "fr" => "french",
+        "es" => "spanish",
+        "de" => "german",
+        "pl" => "polish",
+        _ => "english",
+    }
+}
+
 async fn fetch_store_appdetails_entry(
     client: &reqwest::Client,
     id: &str,
-    with_french: bool,
+    steam_lang: Option<&str>,
 ) -> Option<serde_json::Value> {
-    let url = if with_french {
-        format!("https://store.steampowered.com/api/appdetails?appids={id}&l=french")
+    let url = if let Some(l) = steam_lang {
+        format!("https://store.steampowered.com/api/appdetails?appids={id}&l={l}")
     } else {
         format!("https://store.steampowered.com/api/appdetails?appids={id}")
     };
@@ -253,7 +264,7 @@ async fn fetch_store_appdetails_entry(
     entry.get("data").cloned()
 }
 
-pub async fn fetch_game_details(appid: &str) -> Option<GameDetails> {
+pub async fn fetch_game_details(appid: &str, lang: &str) -> Option<GameDetails> {
     let id = appid.trim();
     if id.is_empty() {
         return None;
@@ -265,9 +276,9 @@ pub async fn fetch_game_details(appid: &str) -> Option<GameDetails> {
         .build()
         .ok()?;
 
-    let data = match fetch_store_appdetails_entry(&client, id, true).await {
+    let data = match fetch_store_appdetails_entry(&client, id, Some(steam_lang_code(lang))).await {
         Some(d) => d,
-        None => fetch_store_appdetails_entry(&client, id, false).await?,
+        None => fetch_store_appdetails_entry(&client, id, None).await?,
     };
 
     let short_description = data
@@ -431,12 +442,13 @@ async fn fetch_achievements_web_api(
     steam_id: &str,
     appid: &str,
     api_key: &str,
+    steam_lang: &str,
 ) -> Option<GameAchievementsSummary> {
     let player_url = format!(
-        "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key={api_key}&steamid={steam_id}&appid={appid}&l=french"
+        "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key={api_key}&steamid={steam_id}&appid={appid}&l={steam_lang}"
     );
     let schema_url = format!(
-        "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?key={api_key}&appid={appid}&l=french"
+        "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?key={api_key}&appid={appid}&l={steam_lang}"
     );
 
     let p_resp = client.get(&player_url).send().await;
@@ -540,7 +552,12 @@ async fn fetch_achievements_web_api(
     })
 }
 
-pub async fn fetch_game_achievements(appid: &str, api_key: &str) -> Option<GameAchievementsSummary> {
+pub async fn fetch_game_achievements(
+    appid: &str,
+    api_key: &str,
+    lang: &str,
+) -> Option<GameAchievementsSummary> {
+    let steam_lang = steam_lang_code(lang);
     let id = appid.trim();
     if id.is_empty() {
         return None;
@@ -555,7 +572,7 @@ pub async fn fetch_game_achievements(appid: &str, api_key: &str) -> Option<GameA
 
     for url in [
         format!(
-            "https://steamcommunity.com/profiles/{}/stats/appid/{id}/achievements/?xml=1&l=french",
+            "https://steamcommunity.com/profiles/{}/stats/appid/{id}/achievements/?xml=1&l={steam_lang}",
             account.steam_id
         ),
         format!(
@@ -576,7 +593,7 @@ pub async fn fetch_game_achievements(appid: &str, api_key: &str) -> Option<GameA
 
     let clean_key = api_key.trim();
     if !clean_key.is_empty() {
-        return fetch_achievements_web_api(&client, &account.steam_id, id, clean_key).await;
+        return fetch_achievements_web_api(&client, &account.steam_id, id, clean_key, steam_lang).await;
     }
 
     None

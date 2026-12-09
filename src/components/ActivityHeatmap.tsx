@@ -15,6 +15,7 @@ const WEEKDAYS_BY_LANG = {
   en: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
   es: ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"],
   de: ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"],
+  pl: ["Nd", "Pn", "Wt", "Śr", "Cz", "Pt", "So"],
 };
 
 const PALETTE_STEPS: Record<AccentPalette, [string, string, string, string]> = {
@@ -349,20 +350,23 @@ export function ActivityHeatmap({
                 `${formatMinutesShort(hovered.minutes)} jouées le ${dayFmt.format(hovered.t)}`,
                 `${formatMinutesShort(hovered.minutes)} played on ${dayFmt.format(hovered.t)}`,
                 `${formatMinutesShort(hovered.minutes)} jugadas el ${dayFmt.format(hovered.t)}`,
-                `${formatMinutesShort(hovered.minutes)} gespielt am ${dayFmt.format(hovered.t)}`
+                `${formatMinutesShort(hovered.minutes)} gespielt am ${dayFmt.format(hovered.t)}`,
+`${formatMinutesShort(hovered.minutes)} gry · ${dayFmt.format(hovered.t)}`
               )
             : hovered.hasEstimatedSession
               ? pick(
                   `Session Steam détectée le ${dayFmt.format(hovered.t)}`,
                   `Steam session detected on ${dayFmt.format(hovered.t)}`,
                   `Sesión de Steam detectada el ${dayFmt.format(hovered.t)}`,
-                  `Steam-Sitzung erkannt am ${dayFmt.format(hovered.t)}`
+                  `Steam-Sitzung erkannt am ${dayFmt.format(hovered.t)}`,
+`Wykryto sesję Steam · ${dayFmt.format(hovered.t)}`
                 )
               : pick(
                   `Aucune activité le ${dayFmt.format(hovered.t)}`,
                   `No activity on ${dayFmt.format(hovered.t)}`,
                   `Sin actividad el ${dayFmt.format(hovered.t)}`,
-                  `Keine Aktivität am ${dayFmt.format(hovered.t)}`
+                  `Keine Aktivität am ${dayFmt.format(hovered.t)}`,
+`Brak aktywności · ${dayFmt.format(hovered.t)}`
                 )
           : "\u00a0"}
       </p>

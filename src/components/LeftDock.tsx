@@ -76,7 +76,7 @@ export function LeftDock({
 
       {/* Center floating pill with navigation + integrated refresh button */}
       <nav
-        aria-label="Navigation principale"
+        aria-label={pick("Navigation principale", "Main navigation", "Navegación principal", "Hauptnavigation", "Nawigacja główna")}
         className="pointer-events-auto my-auto w-[52px] py-2 rounded-full bg-black border-0 shadow-[0_12px_36px_rgba(0,0,0,0.65)] flex flex-col items-center gap-1.5"
       >
         {navItems.map((item) => {

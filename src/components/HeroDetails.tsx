@@ -139,6 +139,7 @@ export function HeroDetails({
         <div className="flex items-center gap-3">
           {isRunning ? (
             <button
+              data-pad-default
               onClick={() => onStop(game)}
               disabled={stopping}
               className="group inline-flex items-center gap-2.5 h-11 px-6 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-2xl text-white font-semibold text-xs tracking-wider uppercase shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.98] transition disabled:opacity-70"
@@ -152,6 +153,7 @@ export function HeroDetails({
             </button>
           ) : (
             <button
+              data-pad-default
               onClick={() => onPlay(game)}
               disabled={launching}
               className="group inline-flex items-center gap-2.5 h-11 px-7 rounded-full bg-white text-zinc-950 font-bold text-xs tracking-wider uppercase shadow-[0_10px_30px_rgba(0,0,0,0.45)] hover:bg-zinc-100 active:scale-[0.98] transition disabled:opacity-70"

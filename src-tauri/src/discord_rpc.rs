@@ -105,21 +105,68 @@ fn try_connect_pipe(client_id: &str) -> Result<IpcStream, String> {
     Err("Discord non détecté en cours d'exécution".to_string())
 }
 
+/// Sandboxed Discord clients expose their IPC socket in a per-app folder of
+/// the runtime dir instead of its root.
 #[cfg(unix)]
-fn try_connect_pipe(client_id: &str) -> Result<IpcStream, String> {
-    let base_dirs: Vec<String> = [
+const DISCORD_IPC_SUBDIRS: &[&str] = &[
+    "",
+    "app/com.discordapp.Discord",
+    "app/com.discordapp.DiscordCanary",
+    "app/com.discordapp.DiscordPTB",
+    "app/dev.vencord.Vesktop",
+    "snap.discord",
+    "snap.discord-canary",
+];
+
+/// Every socket path to try, in order, for the given base directories.
+#[cfg(unix)]
+pub fn discord_ipc_candidates(base_dirs: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for dir in base_dirs {
+        let clean_dir = dir.trim_end_matches('/');
+        if clean_dir.is_empty() {
+            continue;
+        }
+        for sub in DISCORD_IPC_SUBDIRS {
+            let folder = if sub.is_empty() {
+                clean_dir.to_string()
+            } else {
+                format!("{clean_dir}/{sub}")
+            };
+            for idx in 0..=9 {
+                let path = format!("{folder}/discord-ipc-{idx}");
+                if !out.contains(&path) {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+fn discord_ipc_base_dirs() -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    // Without XDG_RUNTIME_DIR (e.g. started outside a login session) fall back
+    // to the systemd default /run/user/<uid>.
+    let run_user = std::fs::metadata("/proc/self")
+        .ok()
+        .map(|m| format!("/run/user/{}", m.uid()));
+    [
         std::env::var("XDG_RUNTIME_DIR").ok(),
+        run_user,
         std::env::var("TMPDIR").ok(),
         Some("/tmp".to_string()),
     ]
     .into_iter()
     .flatten()
-    .collect();
+    .collect()
+}
 
-    for dir in base_dirs {
-        let clean_dir = dir.trim_end_matches('/');
-        for idx in 0..=9 {
-            let sock_path = format!("{clean_dir}/discord-ipc-{idx}");
+#[cfg(unix)]
+fn try_connect_pipe(client_id: &str) -> Result<IpcStream, String> {
+    for sock_path in discord_ipc_candidates(&discord_ipc_base_dirs()) {
+        {
             let Ok(mut stream) = UnixStream::connect(&sock_path) else {
                 continue;
             };
@@ -353,6 +400,16 @@ pub fn disconnect_discord_rpc() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn test_discord_ipc_candidates_cover_flatpak_and_snap() {
+        let c = discord_ipc_candidates(&["/run/user/1000/".to_string(), "/tmp".to_string()]);
+        assert_eq!(c.first().map(String::as_str), Some("/run/user/1000/discord-ipc-0"));
+        assert!(c.contains(&"/run/user/1000/app/com.discordapp.Discord/discord-ipc-0".to_string()));
+        assert!(c.contains(&"/run/user/1000/snap.discord/discord-ipc-3".to_string()));
+        assert!(c.contains(&"/tmp/discord-ipc-9".to_string()));
+    }
 
     #[test]
     fn test_encode_ipc_frame_format() {

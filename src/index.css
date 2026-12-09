@@ -36,6 +36,21 @@ body,
   scrollbar-width: none;
 }
 
+/* Controller navigation: visible focus ring only while a gamepad is in use */
+html.pad-mode *:focus {
+  outline: 2px solid rgba(255, 255, 255, 0.95);
+  outline-offset: 3px;
+}
+
+html.pad-mode [data-pad-card]:focus {
+  outline-offset: 4px;
+  border-radius: 0.85rem;
+}
+
+html.pad-mode [data-pad-card]:focus > div:first-child {
+  transform: scale(1.03);
+}
+
 /* Low-End / Performance mode: strip all Framer/CSS animations, hover transitions, and glass blur */
 .perf-eco *,
 .perf-eco *::before,

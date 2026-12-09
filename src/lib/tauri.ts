@@ -16,6 +16,7 @@ import type {
   OverlayToastPayload,
   PlatformInfo,
   PlaytimeAnalytics,
+  PluginInfo,
   ProfileCustomization,
   ReplayStatus,
   ShareLinkResult,
@@ -46,6 +47,12 @@ export const api = {
   stopGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("stop_game", { id, source, exePath }),
   getSettings: () => invoke<AppSettings>("get_settings"),
+  getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
+  getGamepadStatus: () => invoke<boolean>("get_gamepad_status"),
+  updateGamepadSettings: (enabled: boolean, homeShortcut: boolean) =>
+    invoke<AppSettings>("update_gamepad_settings", { enabled, homeShortcut }),
+  setPluginEnabled: (id: string, enabled: boolean) =>
+    invoke<PluginInfo[]>("set_plugin_enabled", { id, enabled }),
   updatePreferences: (preferences: LauncherPreferences) =>
     invoke<AppSettings>("update_preferences", { preferences }),
   updateProfileCustomization: (profile: ProfileCustomization) =>
@@ -216,7 +223,8 @@ export function formatLastPlayed(unixSeconds: number): string {
       `Il y a ${days} jours`,
       `${days} days ago`,
       `Hace ${days} días`,
-      `Vor ${days} Tagen`
+      `Vor ${days} Tagen`,
+`${days} dni temu`
     );
   }
   const date = new Date(unixSeconds * 1000);

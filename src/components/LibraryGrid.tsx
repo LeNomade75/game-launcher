@@ -42,6 +42,7 @@ function LibraryCard({
   onStop: () => void;
   onToggleFavorite: () => void;
 }) {
+  const { pick } = useI18n();
   const [imgIdx, setImgIdx] = useState(0);
 
   const candidates = useMemo(() => {
@@ -70,7 +71,17 @@ function LibraryCard({
   return (
     <div
       onClick={onSelect}
-      className="group cursor-pointer flex flex-col"
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      aria-label={game.name}
+      data-pad-card
+      className="group cursor-pointer flex flex-col rounded-xl focus:outline-none"
       // Offscreen cards skip layout and paint until scrolled near
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 300px" }}
     >
@@ -93,20 +104,39 @@ function LibraryCard({
           </div>
         )}
 
+        {/* Minecraft instance icon (Prism / CurseForge / Modrinth) */}
+        {game.id.startsWith("mc_") && game.icon_url && game.icon_url !== game.cover_url && (
+          <img
+            src={resolveImageSrc(game.icon_url)}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={(e) => (e.currentTarget.style.display = "none")}
+            className="absolute top-[27%] left-1/2 -translate-x-1/2 w-[46%] aspect-square rounded-2xl object-cover ring-1 ring-white/25 shadow-xl bg-black/40"
+          />
+        )}
+
         {/* Subtle hover vignette */}
         <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
 
         {/* Favorite toggle */}
         <button
+          data-pad-skip
+          data-pad-action="favorite"
+          tabIndex={-1}
           onClick={(e) => {
             e.stopPropagation();
             onToggleFavorite();
           }}
-          title={game.is_favorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+          title={
+            game.is_favorite
+              ? pick("Retirer des favoris", "Remove from favorites", "Quitar de favoritos", "Aus Favoriten entfernen", "Usuń z ulubionych")
+              : pick("Ajouter aux favoris", "Add to favorites", "Añadir a favoritos", "Zu Favoriten hinzufügen", "Dodaj do ulubionych")
+          }
           className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-200 ${
             game.is_favorite
               ? "bg-black/60 text-amber-400 opacity-100"
-              : "bg-black/50 text-white/75 hover:text-white opacity-0 group-hover:opacity-100"
+              : "bg-black/50 text-white/75 hover:text-white opacity-0 group-hover:opacity-100 group-focus:opacity-100"
           }`}
         >
           <Star
@@ -117,23 +147,29 @@ function LibraryCard({
         {/* Minimal Play / Stop action */}
         {isRunning ? (
           <button
+            data-pad-skip
+            data-pad-action="play"
+            tabIndex={-1}
             onClick={(e) => {
               e.stopPropagation();
               onStop();
             }}
-            title={`Arrêter ${game.name}`}
+            title={`${pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")} ${game.name}`}
             className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg transition-all duration-200 hover:bg-zinc-100 hover:scale-105"
           >
             <Square className="w-3 h-3 fill-current rounded-[2px]" strokeWidth={2} />
           </button>
         ) : (
           <button
+            data-pad-skip
+            data-pad-action="play"
+            tabIndex={-1}
             onClick={(e) => {
               e.stopPropagation();
               onPlay();
             }}
-            title={`Lancer ${game.name}`}
-            className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 hover:scale-105"
+            title={`${pick("Lancer", "Launch", "Iniciar", "Starten", "Uruchom")} ${game.name}`}
+            className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 group-focus:opacity-100 group-focus:translate-y-0 transition-all duration-200 hover:scale-105"
           >
             <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
           </button>
@@ -245,6 +281,7 @@ export function LibraryGrid({
 
   return (
     <motion.section
+      data-pad-scope
       variants={OVERLAY_FADE}
       initial="hidden"
       animate="shown"
@@ -283,6 +320,8 @@ export function LibraryGrid({
                   <button
                     key={f.id}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
                     onClick={() => setFilter(f.id)}
                     className={`relative z-[1] h-7 px-3.5 rounded-full text-xs font-semibold transition-colors ${
                       active ? "text-zinc-950" : "text-white/60 hover:text-white"
