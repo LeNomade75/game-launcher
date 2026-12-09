@@ -1,4 +1,4 @@
-//! Linux implementation of Kuro HyperBoost: nice/ionice/affinity based process
+//! Linux implementation of Game Launcher Boost: nice/ionice/affinity based process
 //! containment, power-profile switching, flat mouse profile and shader cache cleanup.
 
 use std::collections::{BTreeSet, HashSet};
@@ -151,6 +151,7 @@ fn set_affinity(pid: u32, cpus: Option<&[u32]>) -> bool {
 fn is_protected_process(name: &str) -> bool {
     let n = name.trim().to_ascii_lowercase();
     n.starts_with("kworker")
+        || n.starts_with("game-launcher")
         || n.starts_with("kuro")
         || n.starts_with("steam-launcher")
         || matches!(

@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn test_generate_downscales_and_keeps_small_images() {
-        let root = std::env::temp_dir().join(format!("kuro_thumb_test_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("game_launcher_thumb_test_{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let big = root.join("big.png");
         image::RgbImage::from_pixel(600, 900, image::Rgb([200, 40, 40])).save(&big).unwrap();

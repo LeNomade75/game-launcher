@@ -1,12 +1,12 @@
 [package]
-name = "steam-launcher"
-version = "1.6.0"
-description = "Kuro — Minimalist PC Game Launcher, Optimizer & GPU Replay Studio"
+name = "game-launcher"
+version = "2.0.0"
+description = "Game Launcher — PC game library, optimizer & GPU replay studio"
 authors = ["blasteur1916"]
 edition = "2021"
 
 [[bin]]
-name = "Kuro"
+name = "game-launcher"
 path = "src/main.rs"
 
 [lib]

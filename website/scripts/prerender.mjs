@@ -28,7 +28,7 @@ function buildSeoHead(seo) {
     `    <meta name="description" content="${desc}" />`,
     `    <link rel="canonical" href="${canonical}" />`,
     `    <meta property="og:type" content="${ogType}" />`,
-    `    <meta property="og:site_name" content="Kuro" />`,
+    `    <meta property="og:site_name" content="Game Launcher" />`,
     `    <meta property="og:title" content="${title}" />`,
     `    <meta property="og:description" content="${desc}" />`,
     `    <meta property="og:url" content="${canonical}" />`,
@@ -91,8 +91,8 @@ ${urlNodes}
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
-    <title>404 — Page Not Found | Kuro</title>
-    <link rel="icon" type="image/png" href="/kuro-launcher/kuro-logo.png" />
+    <title>404 — Page Not Found | Game Launcher</title>
+    <link rel="icon" type="image/png" href="/game-launcher/game-launcher-logo.png" />
     <style>
       body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #1f1f1f; color: #f5f5f5; font-family: system-ui, -apple-system, sans-serif; padding: 24px; }
       .card { max-width: 520px; width: 100%; background: #2a2a2a; border-radius: 28px; padding: 40px 32px; text-align: center; }
@@ -109,10 +109,10 @@ ${urlNodes}
     <main class="card">
       <div class="code">404 · PAGE NOT FOUND</div>
       <h1>This page doesn't exist</h1>
-      <p>The link may be outdated or mistyped. Jump back to Kuro Desktop or browse our guides.</p>
+      <p>The link may be outdated or mistyped. Jump back to Game Launcher Desktop or browse our guides.</p>
       <div class="actions">
-        <a class="primary" href="/kuro-launcher/">Kuro Home</a>
-        <a class="secondary" href="/kuro-launcher/blog/">Read the Blog</a>
+        <a class="primary" href="/game-launcher/">Game Launcher Home</a>
+        <a class="secondary" href="/game-launcher/blog/">Read the Blog</a>
       </div>
     </main>
   </body>

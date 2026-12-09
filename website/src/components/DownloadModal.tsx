@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Cpu, Download, ShieldCheck, X } from "lucide-react";
-import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
+import { GAME_LAUNCHER_LINKS, type PaletteConfig } from "../data/gameLauncherData";
 import { AppleIcon, BrandLogo, DiscordIcon, GitHubIcon, WindowsIcon } from "./BrandIcons";
 
 interface DownloadModalProps {
@@ -27,7 +27,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="kuro-download-title"
+          aria-labelledby="game-launcher-download-title"
         >
           <motion.div
             initial={{ opacity: 0 }}
@@ -52,10 +52,10 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                 </span>
                 <div>
                   <h3
-                    id="kuro-download-title"
+                    id="game-launcher-download-title"
                     className="font-semibold text-xl tracking-tight text-[#f5f5f5]"
                   >
-                    Download Kuro
+                    Download Game Launcher
                   </h3>
                   <p className="text-xs text-[#b4b4b4]">
                     Windows x64 &amp; macOS Universal · Tauri v2 (Rust)
@@ -76,10 +76,10 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
             {/* Installers linking directly to GitHub v0.1.0 Release */}
             <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <a
-                href={KURO_LINKS.release}
+                href={GAME_LAUNCHER_LINKS.release}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="kuro-press block text-left rounded-[20px] p-4"
+                className="game-launcher-press block text-left rounded-[20px] p-4"
                 style={{
                   backgroundColor: palette.primaryHex,
                   color: palette.primaryTextHex,
@@ -93,7 +93,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                   <Download className="w-4 h-4" />
                 </div>
                 <p className="mt-2 font-semibold text-base">
-                  Kuro for Windows (.exe)
+                  Game Launcher for Windows (.exe)
                 </p>
                 <p className="mt-0.5 text-xs opacity-85 font-mono whitespace-nowrap">
                   GitHub Release · Windows 10/11 x64
@@ -101,10 +101,10 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
               </a>
 
               <a
-                href={KURO_LINKS.release}
+                href={GAME_LAUNCHER_LINKS.release}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="kuro-press block text-left rounded-[20px] p-4 bg-[#363636] hover:bg-[#424242] text-white"
+                className="game-launcher-press block text-left rounded-[20px] p-4 bg-[#363636] hover:bg-[#424242] text-white"
               >
                 <div className="flex items-center justify-between text-zinc-300">
                   <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase">
@@ -114,7 +114,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                   <Download className="w-4 h-4" />
                 </div>
                 <p className="mt-2 font-semibold text-base">
-                  Kuro for macOS (.dmg)
+                  Game Launcher for macOS (.dmg)
                 </p>
                 <p className="mt-0.5 text-xs text-[#b4b4b4] font-mono whitespace-nowrap">
                   GitHub Release · Apple Silicon &amp; Intel
@@ -138,7 +138,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                 <div>
                   <div className="flex justify-between text-[11px] font-mono mb-1">
                     <span className="text-white font-semibold">
-                      Kuro (Tauri v2 · Rust)
+                      Game Launcher (Tauri v2 · Rust)
                     </span>
                     <span style={{ color: palette.accentHex }}>44.8 MB RAM</span>
                   </div>
@@ -169,7 +169,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
               </span>
               <div className="flex items-center gap-3">
                 <a
-                  href={KURO_LINKS.github}
+                  href={GAME_LAUNCHER_LINKS.github}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white transition-colors"
@@ -178,7 +178,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                   <span>GitHub</span>
                 </a>
                 <a
-                  href={KURO_LINKS.discord}
+                  href={GAME_LAUNCHER_LINKS.discord}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white transition-colors"

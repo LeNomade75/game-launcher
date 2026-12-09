@@ -14,10 +14,10 @@ type IpcStream = UnixStream;
 
 use crate::models::DiscordRpcStatus;
 
-/// Application ID officielle du launcher Kuro sur le portail développeur Discord.
+/// Application ID Discord conservé pour l'intégration Game Launcher sur le portail développeur Discord.
 pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1579080376188411917";
 pub const DISCORD_INVITE_URL: &str = "https://discord.gg/mnvFkqQ7j";
-pub const KURO_WEBSITE_URL: &str = "https://blasteur1916.github.io/kuro-launcher/";
+pub const GAME_LAUNCHER_WEBSITE_URL: &str = "https://github.com/LeNomade75/game-launcher";
 
 struct DiscordRpcState {
     pipe: Option<IpcStream>,
@@ -159,7 +159,7 @@ pub fn build_activity_json(
         },
         {
             "label": "Website",
-            "url": KURO_WEBSITE_URL
+            "url": GAME_LAUNCHER_WEBSITE_URL
         }
     ]);
 
@@ -172,19 +172,19 @@ pub fn build_activity_json(
             },
             "assets": {
                 "large_image": "logo",
-                "large_text": "Kuro"
+                "large_text": "Game Launcher"
             },
             "buttons": buttons
         }),
         None => json!({
-            "details": "Dans Kuro",
+            "details": "Dans Game Launcher",
             "state": "Navigation dans la bibliothèque",
             "timestamps": {
                 "start": ts
             },
             "assets": {
                 "large_image": "logo",
-                "large_text": "Kuro"
+                "large_text": "Game Launcher"
             },
             "buttons": buttons
         }),
@@ -336,7 +336,7 @@ pub fn sync_discord_presence(enabled: bool, client_id: &str, active_game: Option
 
     guard.status = match &guard.last_game {
         Some(g) => format!("Connecté · {g}"),
-        None => "Connecté · Dans Kuro".to_string(),
+        None => "Connecté · Dans Game Launcher".to_string(),
     };
 }
 
@@ -378,20 +378,20 @@ mod tests {
     #[test]
     fn test_launcher_activity_payload_not_null() {
         let idle = build_activity_json(None, Some(1_700_000_000), false);
-        assert_eq!(idle["details"], "Dans Kuro");
+        assert_eq!(idle["details"], "Dans Game Launcher");
         assert_eq!(idle["state"], "Navigation dans la bibliothèque");
         assert_eq!(idle["assets"]["large_image"], "logo");
-        assert_eq!(idle["assets"]["large_text"], "Kuro");
+        assert_eq!(idle["assets"]["large_text"], "Game Launcher");
         assert_eq!(idle["timestamps"]["start"], 1_700_000_000);
         assert_eq!(idle["buttons"][0]["label"], "Join the Discord");
         assert_eq!(idle["buttons"][0]["url"], DISCORD_INVITE_URL);
         assert_eq!(idle["buttons"][1]["label"], "Website");
-        assert_eq!(idle["buttons"][1]["url"], KURO_WEBSITE_URL);
+        assert_eq!(idle["buttons"][1]["url"], GAME_LAUNCHER_WEBSITE_URL);
 
         let playing = build_activity_json(Some("Hades"), Some(1_700_000_123), false);
         assert_eq!(playing["details"], "Joue à Hades");
         assert_eq!(playing["state"], "Session en cours");
-        assert_eq!(playing["assets"]["large_text"], "Kuro");
+        assert_eq!(playing["assets"]["large_text"], "Game Launcher");
         assert_eq!(playing["buttons"][0]["label"], "Join the Discord");
         assert_eq!(playing["buttons"][1]["label"], "Website");
 

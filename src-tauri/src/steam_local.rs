@@ -726,7 +726,7 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_library_folders_keep_unix_paths_and_dedupe() {
-        let root = std::env::temp_dir().join(format!("kuro_steam_test_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("game_launcher_steam_test_{}", std::process::id()));
         let steam = root.join("Steam");
         let extra = root.join("mnt/SteamLibrary");
         fs::create_dir_all(steam.join("steamapps")).unwrap();

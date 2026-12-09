@@ -966,7 +966,9 @@ pub fn uninstall_app(app: AppHandle) -> Result<(), String> {
                 for key_name in root.enum_keys().flatten() {
                     if let Ok(entry) = root.open_subkey(&key_name) {
                         let display_name: String = entry.get_value("DisplayName").unwrap_or_default();
-                        if display_name.eq_ignore_ascii_case("Kuro")
+                        if display_name.eq_ignore_ascii_case("Game Launcher")
+                            || display_name.eq_ignore_ascii_case("game-launcher")
+                            || display_name.eq_ignore_ascii_case("Kuro")
                             || display_name.eq_ignore_ascii_case("steam-launcher")
                         {
                             let uninstall_cmd: String =
@@ -1000,7 +1002,7 @@ pub fn uninstall_app(app: AppHandle) -> Result<(), String> {
         if let Ok(exe_path) = std::env::current_exe() {
             #[cfg(target_os = "macos")]
             {
-                // Remove entire Kuro.app bundle if running from *.app/Contents/MacOS/*
+                // Remove legacy Kuro.app bundle if running from *.app/Contents/MacOS/*
                 if let Some(app_bundle) = exe_path
                     .parent()
                     .and_then(|p| p.parent())
@@ -1259,7 +1261,7 @@ pub fn update_boost_settings(
 #[tauri::command]
 pub fn run_manual_boost(app: AppHandle) -> BoostStatus {
     let settings = load_settings(&app);
-    let label = detect_active_game_name(&app).unwrap_or_else(|| "Kuro".to_string());
+    let label = detect_active_game_name(&app).unwrap_or_else(|| "Game Launcher".to_string());
     optimizer::activate_boost_for_launch(&settings.boost, &label, None)
 }
 
@@ -1810,7 +1812,7 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
 
     let resp = client
         .get("https://api.github.com/repos/LeNomade75/game-launcher/releases/latest")
-        .header("User-Agent", format!("Kuro-Launcher/{current_version}"))
+        .header("User-Agent", format!("Game-Launcher/{current_version}"))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -1854,7 +1856,7 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
         && parsed_url.host_str() == Some("github.com")
         && parsed_url.path().starts_with("/LeNomade75/game-launcher/releases/download/");
     if !allowed_initial_url {
-        return Err("La mise à jour doit provenir des releases HTTPS officielles de Kuro.".to_string());
+        return Err("La mise à jour doit provenir des releases HTTPS officielles de Game Launcher.".to_string());
     }
 
     let safe_name: String = filename
@@ -1868,12 +1870,12 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
         })
         .collect();
     let safe_name = if safe_name.trim_matches('.').is_empty() {
-        "Kuro-Update.exe".to_string()
+        "Game-Launcher-Update.exe".to_string()
     } else {
         safe_name
     };
 
-    let update_dir = std::env::temp_dir().join("kuro-updates");
+    let update_dir = std::env::temp_dir().join("game-launcher-updates");
     fs::create_dir_all(&update_dir).map_err(|e| format!("Dossier temp erreur: {e}"))?;
     let target_path = update_dir.join(&safe_name);
 
@@ -1899,7 +1901,7 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
 
     let resp = client
         .get(&url)
-        .header("User-Agent", "Kuro-Launcher-Updater")
+        .header("User-Agent", "Game-Launcher-Updater")
         .send()
         .await
         .map_err(|e| format!("Téléchargement échoué: {e}"))?;

@@ -1,8 +1,8 @@
-import { BLOG_ARTICLES, getArticleById, type ArticleId } from "./kuroBlog";
-import { KURO_LINKS } from "./kuroData";
+import { BLOG_ARTICLES, getArticleById, type ArticleId } from "./gameLauncherBlog";
+import { GAME_LAUNCHER_LINKS } from "./gameLauncherData";
 
-export const SITE_ORIGIN = "https://blasteur1916.github.io";
-export const BASE_PATH = "/kuro-launcher/";
+export const SITE_ORIGIN = "https://lenomade75.github.io";
+export const BASE_PATH = "/game-launcher/";
 
 export type RouteView =
   | { kind: "home" }
@@ -63,15 +63,15 @@ export interface PageSeo {
 const PUBLISHER_ORG = {
   "@type": "Organization",
   "@id": `${SITE_ORIGIN}${BASE_PATH}#organization`,
-  name: "Kuro",
+  name: "Game Launcher",
   url: `${SITE_ORIGIN}${BASE_PATH}`,
   logo: {
     "@type": "ImageObject",
-    url: `${SITE_ORIGIN}${BASE_PATH}kuro-logo.png`,
+    url: `${SITE_ORIGIN}${BASE_PATH}game-launcher-logo.png`,
     width: 1024,
     height: 1024,
   },
-  sameAs: [KURO_LINKS.github, KURO_LINKS.discord],
+  sameAs: [GAME_LAUNCHER_LINKS.github, GAME_LAUNCHER_LINKS.discord],
 };
 
 export function getPageSeo(route: RouteView): PageSeo {
@@ -79,12 +79,12 @@ export function getPageSeo(route: RouteView): PageSeo {
     const canonical = `${SITE_ORIGIN}${BASE_PATH}`;
     return {
       routePath: "/",
-      title: "Kuro — All-in-One Native PC Game Launcher (Tauri v2 & Rust)",
+      title: "Game Launcher — All-in-One Native PC Game Launcher (Tauri v2 & Rust)",
       description:
-        "Unify Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG & Xbox in one ~45 MB launcher with Kuro Boost, GPU Instant Replay, Wrapped stats & Discord RPC.",
+        "Unify Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG & Xbox in one ~45 MB launcher with Game Launcher Boost, GPU Instant Replay, Wrapped stats & Discord RPC.",
       canonical,
       ogType: "website",
-      ogImage: `${SITE_ORIGIN}${BASE_PATH}kuro-cover.png`,
+      ogImage: `${SITE_ORIGIN}${BASE_PATH}game-launcher-cover.png`,
       jsonLd: {
         "@context": "https://schema.org",
         "@graph": [
@@ -92,15 +92,15 @@ export function getPageSeo(route: RouteView): PageSeo {
           {
             "@type": "SoftwareApplication",
             "@id": `${canonical}#software`,
-            name: "Kuro Desktop",
+            name: "Game Launcher Desktop",
             applicationCategory: "GameApplication",
             operatingSystem: "Windows 10, Windows 11 (x64), macOS (Apple Silicon & Intel)",
             description:
-              "All-in-one, ultra-fast PC game launcher built with Tauri v2 (Rust) and React: multi-launcher library, Kuro Boost, GPU Instant Replay, monthly Wrapped stats, and native Discord Rich Presence.",
+              "All-in-one, ultra-fast PC game launcher built with Tauri v2 (Rust) and React: multi-launcher library, Game Launcher Boost, GPU Instant Replay, monthly Wrapped stats, and native Discord Rich Presence.",
             url: canonical,
-            downloadUrl: KURO_LINKS.release,
-            image: `${SITE_ORIGIN}${BASE_PATH}kuro-cover.png`,
-            screenshot: `${SITE_ORIGIN}${BASE_PATH}screenshots/kuro-hero.png`,
+            downloadUrl: GAME_LAUNCHER_LINKS.release,
+            image: `${SITE_ORIGIN}${BASE_PATH}game-launcher-cover.png`,
+            screenshot: `${SITE_ORIGIN}${BASE_PATH}screenshots/game-launcher-hero.png`,
             offers: {
               "@type": "Offer",
               price: "0",
@@ -117,22 +117,22 @@ export function getPageSeo(route: RouteView): PageSeo {
     const canonical = `${SITE_ORIGIN}${BASE_PATH}blog/`;
     return {
       routePath: "/blog/",
-      title: "Blog — Kuro PC Game Launcher Guides, Performance & Replay",
+      title: "Blog — Game Launcher PC Game Launcher Guides, Performance & Replay",
       description:
-        "Technical guides for Kuro Desktop: Tauri v2 Rust architecture, Kuro Boost RAM trimming, AV1 GPU Instant Replay, Wrapped stats, and 8 PC stores.",
+        "Technical guides for Game Launcher Desktop: Tauri v2 Rust architecture, Game Launcher Boost RAM trimming, AV1 GPU Instant Replay, Wrapped stats, and 8 PC stores.",
       canonical,
       ogType: "website",
-      ogImage: `${SITE_ORIGIN}${BASE_PATH}kuro-cover.png`,
+      ogImage: `${SITE_ORIGIN}${BASE_PATH}game-launcher-cover.png`,
       jsonLd: {
         "@context": "https://schema.org",
         "@graph": [
           PUBLISHER_ORG,
           {
             "@type": "CollectionPage",
-            name: "Kuro Blog",
+            name: "Game Launcher Blog",
             url: canonical,
             description:
-              "Guides and architecture notes for Kuro Desktop PC game launcher.",
+              "Guides and architecture notes for Game Launcher Desktop PC game launcher.",
             inLanguage: "en",
           },
           {
@@ -161,13 +161,13 @@ export function getPageSeo(route: RouteView): PageSeo {
   const canonical = `${SITE_ORIGIN}${BASE_PATH}blog/${article.id}/`;
   const rawImage = article.mediaType === "screenshot" && article.screenshotSrc
     ? article.screenshotSrc.replace(import.meta.env.BASE_URL || BASE_PATH, "")
-    : "kuro-cover.png";
+    : "game-launcher-cover.png";
   const cleanRelImg = rawImage.replace(/^\/+/, "");
   const ogImage = `${SITE_ORIGIN}${BASE_PATH}${cleanRelImg}`;
 
   return {
     routePath: `/blog/${article.id}/`,
-    title: `${article.title} — Kuro`,
+    title: `${article.title} — Game Launcher`,
     description:
       article.summary.length > 155
         ? `${article.summary.slice(0, 152)}...`
@@ -189,7 +189,7 @@ export function getPageSeo(route: RouteView): PageSeo {
           inLanguage: "en",
           author: {
             "@type": "Organization",
-            name: "Kuro",
+            name: "Game Launcher",
             url: `${SITE_ORIGIN}${BASE_PATH}`,
           },
           publisher: { "@id": `${SITE_ORIGIN}${BASE_PATH}#organization` },

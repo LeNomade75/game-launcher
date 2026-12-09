@@ -1,5 +1,5 @@
-import { KURO_LINKS, PALETTES, type PaletteConfig, type PaletteId } from "../data/kuroData";
-import type { ArticleId } from "../data/kuroBlog";
+import { GAME_LAUNCHER_LINKS, PALETTES, type PaletteConfig, type PaletteId } from "../data/gameLauncherData";
+import type { ArticleId } from "../data/gameLauncherBlog";
 import { getArticleHref, getBlogHref, getHomeHref } from "../data/seo";
 import { DiscordIcon, GitHubIcon, WindowsIcon } from "./BrandIcons";
 
@@ -45,7 +45,7 @@ export function PillarsAndCta({
               className="inline-flex items-center rounded-full bg-[#2a2a2a] px-3 py-1.5 text-[12px] font-semibold mb-7"
               style={{ color: palette.accentHex }}
             >
-              Kuro Desktop
+              Game Launcher Desktop
             </span>
             <h2
               className="font-semibold text-[38px] sm:text-[50px] lg:text-[62px] leading-[1.02] tracking-[-0.058em] text-[#f5f5f5]"
@@ -100,7 +100,7 @@ export function PillarsAndCta({
                 className="max-w-[900px] font-semibold text-[40px] sm:text-[58px] lg:text-[72px] leading-[0.98] tracking-[-0.06em] text-[#f5f5f5]"
                 style={{ textWrap: "balance" }}
               >
-                Ready to use Kuro?
+                Ready to use Game Launcher?
               </h2>
             </div>
 
@@ -108,7 +108,7 @@ export function PillarsAndCta({
               <button
                 type="button"
                 onClick={onOpenDownload}
-                className="kuro-press inline-flex items-center justify-center gap-2 min-h-[52px] px-6 rounded-full text-[14px] font-semibold"
+                className="game-launcher-press inline-flex items-center justify-center gap-2 min-h-[52px] px-6 rounded-full text-[14px] font-semibold"
                 style={{
                   backgroundColor: palette.primaryHex,
                   color: palette.primaryTextHex,
@@ -120,7 +120,7 @@ export function PillarsAndCta({
 
               <a
                 href="#library"
-                className="kuro-press inline-flex items-center justify-center min-h-[52px] px-6 rounded-full text-[14px] font-semibold bg-[#424242] hover:bg-[#505050] text-[#f5f5f5]"
+                className="game-launcher-press inline-flex items-center justify-center min-h-[52px] px-6 rounded-full text-[14px] font-semibold bg-[#424242] hover:bg-[#505050] text-[#f5f5f5]"
               >
                 Explore features
               </a>
@@ -145,22 +145,22 @@ export function PillarsAndCta({
                 className="inline-flex items-center gap-2.5 text-[20px] font-semibold tracking-[-0.035em] text-[#f5f5f5] hover:opacity-75 transition-opacity"
               >
                 <img
-                  src={`${import.meta.env.BASE_URL}kuro-logo.png`}
-                  alt="Kuro logo"
+                  src={`${import.meta.env.BASE_URL}game-launcher-logo.png`}
+                  alt="Game Launcher logo"
                   width={36}
                   height={36}
                   className="w-9 h-9 rounded-full object-cover"
                 />
-                <span>kuro</span>
+                <span>Game Launcher</span>
               </a>
 
               <div>
                 <p className="text-[12px] text-[#9e9e9e] mb-2">
-                  Kuro accent palette
+                  Game Launcher accent palette
                 </p>
                 <div
                   role="radiogroup"
-                  aria-label="Kuro accent color palette"
+                  aria-label="Game Launcher accent color palette"
                   className="inline-flex items-center gap-1 rounded-full bg-[#2a2a2a] p-1"
                 >
                   {(Object.keys(PALETTES) as PaletteId[]).map((id) => {
@@ -198,7 +198,7 @@ export function PillarsAndCta({
               </p>
               <nav aria-label="Product links" className="grid grid-cols-1 gap-3.5 text-[15px] text-[#d4d4d4]">
                 <a href={getHomeHref()} className="w-fit hover:opacity-55 transition-opacity">
-                  Kuro Desktop
+                  Game Launcher Desktop
                 </a>
                 <a
                   href={getHomeHref("#library")}
@@ -207,7 +207,7 @@ export function PillarsAndCta({
                   Unified Library
                 </a>
                 <a href={getHomeHref("#boost")} className="w-fit hover:opacity-55 transition-opacity">
-                  Kuro Boost
+                  Game Launcher Boost
                 </a>
                 <button
                   type="button"
@@ -267,7 +267,7 @@ export function PillarsAndCta({
                   }}
                   className="w-fit text-left hover:opacity-55 transition-opacity"
                 >
-                  Kuro Boost
+                  Game Launcher Boost
                 </a>
               </nav>
             </div>
@@ -279,7 +279,7 @@ export function PillarsAndCta({
               </p>
               <nav aria-label="Community links" className="grid grid-cols-1 gap-3.5 text-[15px] text-[#d4d4d4]">
                 <a
-                  href={KURO_LINKS.discord}
+                  href={GAME_LAUNCHER_LINKS.discord}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-fit inline-flex items-center gap-2.5 hover:opacity-55 transition-opacity"
@@ -288,7 +288,7 @@ export function PillarsAndCta({
                   <span>Join Discord</span>
                 </a>
                 <a
-                  href={KURO_LINKS.github}
+                  href={GAME_LAUNCHER_LINKS.github}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-fit inline-flex items-center gap-2.5 hover:opacity-55 transition-opacity"
@@ -297,7 +297,7 @@ export function PillarsAndCta({
                   <span>GitHub Repository</span>
                 </a>
                 <a
-                  href={KURO_LINKS.release}
+                  href={GAME_LAUNCHER_LINKS.release}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-fit hover:opacity-55 transition-opacity"
@@ -320,7 +320,7 @@ export function PillarsAndCta({
           </div>
 
           <div className="mt-16 sm:mt-24 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[13px] text-[#8e8e8e]">
-            <span>© 2026 Kuro · All rights reserved.</span>
+            <span>© 2026 Game Launcher · All rights reserved.</span>
             <span>Tauri v2 (Rust) · React · TypeScript · Tailwind · Framer Motion</span>
           </div>
         </div>

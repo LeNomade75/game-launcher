@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { BLOG_ARTICLES, getArticleById, type ArticleId } from "../data/kuroBlog";
-import type { PaletteConfig } from "../data/kuroData";
+import { BLOG_ARTICLES, getArticleById, type ArticleId } from "../data/gameLauncherBlog";
+import type { PaletteConfig } from "../data/gameLauncherData";
 import { getArticleHref, getBlogHref, getHomeHref } from "../data/seo";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { ArticleCover } from "./ArticleCover";
@@ -43,7 +43,7 @@ export function ArticlePage({
             e.preventDefault();
             onBack();
           }}
-          className="kuro-press inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#2c2c2c] hover:bg-[#383838] text-sm font-medium text-[#f5f5f5]"
+          className="game-launcher-press inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#2c2c2c] hover:bg-[#383838] text-sm font-medium text-[#f5f5f5]"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{from === "blog" ? "Back to blog" : "Back"}</span>
@@ -111,7 +111,7 @@ export function ArticlePage({
               e.preventDefault();
               onBack();
             }}
-            className="kuro-press inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-[#2c2c2c] hover:bg-[#383838] text-sm font-semibold text-[#f5f5f5]"
+            className="game-launcher-press inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-[#2c2c2c] hover:bg-[#383838] text-sm font-semibold text-[#f5f5f5]"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>{from === "blog" ? "Back to blog" : "Back to home"}</span>
@@ -125,7 +125,7 @@ export function ArticlePage({
                 e.preventDefault();
                 onSelectArticle(nextArticle.id);
               }}
-              className="kuro-press inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-[#262626] hover:bg-[#323232] text-sm font-medium text-[#e4e4e4]"
+              className="game-launcher-press inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-[#262626] hover:bg-[#323232] text-sm font-medium text-[#e4e4e4]"
             >
               <span className="truncate max-w-[260px]">
                 Next: {nextArticle.title}

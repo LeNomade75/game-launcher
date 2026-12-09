@@ -83,10 +83,10 @@ export const PALETTES: Record<PaletteId, PaletteConfig> = {
   },
 };
 
-export const KURO_LINKS = {
+export const GAME_LAUNCHER_LINKS = {
   discord: "https://discord.gg/mnvFkqQ7j",
-  github: "https://github.com/blasteur1916/kuro-launcher",
-  release: "https://github.com/blasteur1916/kuro-launcher/releases/latest",
+  github: "https://github.com/LeNomade75/game-launcher",
+  release: "https://github.com/LeNomade75/game-launcher/releases/latest",
 } as const;
 
 export const ECOSYSTEM_CARDS = [

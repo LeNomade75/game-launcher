@@ -1,4 +1,4 @@
-name: Release Kuro (Windows, macOS & Linux)
+name: Release Game Launcher (Windows, macOS & Linux)
 
 on:
   push:
@@ -64,8 +64,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          releaseName: "Kuro ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
-          releaseBody: "Kuro Desktop Launcher — Windows, macOS & Linux builds."
+          releaseName: "Game Launcher ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
+          releaseBody: "Game Launcher Desktop — Windows, macOS & Linux builds."
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

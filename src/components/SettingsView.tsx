@@ -549,14 +549,12 @@ export function SettingsView({
                     onClick={async () => {
                       try {
                         const path = await save({
-                          defaultPath: "kuro-playtime-history.csv",
+                          defaultPath: "game-launcher-playtime-history.csv",
                           filters: [{ name: "CSV", extensions: ["csv"] }],
                         });
-                        if (typeof path === "string" && path) {
-                          await api.exportPlaytimeCsv(path);
-                        }
+                        if (path) await api.exportPlaytimeCsv(path);
                       } catch (error) {
-                        dlog("Playtime CSV export failed", String(error));
+                        dlog("Playtime CSV export failed", error);
                       }
                     }}
                     className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition"
@@ -1747,7 +1745,7 @@ export function SettingsView({
                       <div>
                         <div className="flex items-center gap-2.5">
                           <h3 className="text-base font-semibold tracking-tight text-white">
-                            Kuro HyperBoost
+                            Game Launcher Boost
                           </h3>
                           <span className="inline-flex items-center gap-1.5 text-xs text-white/60">
                             <span
@@ -2036,10 +2034,10 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick(
-                          "Activer Kuro Boost au lancement d'un jeu",
-                          "Enable Kuro Boost on game launch",
-                          "Activar Kuro Boost al iniciar un juego",
-                          "Kuro Boost beim Spielstart aktivieren"
+                          "Activer Game Launcher Boost au lancement d'un jeu",
+                          "Enable Game Launcher Boost on game launch",
+                          "Activar Game Launcher Boost al iniciar un juego",
+                          "Game Launcher Boost beim Spielstart aktivieren"
                         )}
                       </div>
                       <div className="text-xs text-white/45 mt-0.5">
@@ -2053,7 +2051,7 @@ export function SettingsView({
                     </div>
                     <CorbelSwitch
                       on={boostCfg.auto_boost_on_launch}
-                      label={pick("Activer Kuro Boost", "Enable Kuro Boost", "Activar Kuro Boost", "Kuro Boost aktivieren")}
+                      label={pick("Activer Game Launcher Boost", "Enable Game Launcher Boost", "Activar Game Launcher Boost", "Game Launcher Boost aktivieren")}
                       onChange={(next) =>
                         void applyBoostPatch({ auto_boost_on_launch: next })
                       }
@@ -2378,10 +2376,10 @@ export function SettingsView({
                       </div>
                       <div className="text-xs text-white/45 mt-0.5">
                         {pick(
-                          "Coupe la capture cachée Windows Game Bar si vous utilisez Kuro Replay",
-                          "Disables hidden Windows Game Bar capture when using Kuro Replay",
-                          "Desactiva la captura oculta de Windows Game Bar si usas Kuro Replay",
-                          "Deaktiviert versteckte Windows Game Bar-Aufnahme bei Nutzung von Kuro Replay"
+                          "Coupe la capture cachée Windows Game Bar si vous utilisez Game Launcher Replay",
+                          "Disables hidden Windows Game Bar capture when using Game Launcher Replay",
+                          "Desactiva la captura oculta de Windows Game Bar si usas Game Launcher Replay",
+                          "Deaktiviert versteckte Windows Game Bar-Aufnahme bei Nutzung von Game Launcher Replay"
                         )}
                       </div>
                     </div>
@@ -2932,10 +2930,10 @@ export function SettingsView({
                     </div>
                     <div className="text-xs text-white/50 mt-1">
                       {pick(
-                        "Langue de l'interface de Kuro",
-                        "Kuro interface language",
-                        "Idioma de la interfaz de Kuro",
-                        "Sprache der Kuro-Oberfläche"
+                        "Langue de l'interface de Game Launcher",
+                        "Game Launcher interface language",
+                        "Idioma de la interfaz de Game Launcher",
+                        "Sprache der Game Launcher-Oberfläche"
                       )}
                     </div>
                   </div>
@@ -3150,10 +3148,10 @@ export function SettingsView({
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
                         {pick(
-                          "Partage votre jeu et votre activité Kuro sur Discord uniquement si activé.",
-                          "Shares your game and Kuro activity on Discord only when enabled.",
-                          "Comparte tu juego y actividad de Kuro en Discord solo si está activado.",
-                          "Teilt dein Spiel und deine Kuro-Aktivität auf Discord nur, wenn aktiviert."
+                          "Partage votre jeu et votre activité Game Launcher sur Discord uniquement si activé.",
+                          "Shares your game and Game Launcher activity on Discord only when enabled.",
+                          "Comparte tu juego y actividad de Game Launcher en Discord solo si está activado.",
+                          "Teilt dein Spiel und deine Game Launcher-Aktivität auf Discord nur, wenn aktiviert."
                         )}
                       </div>
                     </div>
@@ -3387,10 +3385,10 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
-                          "Désinstaller Kuro",
-                          "Uninstall Kuro",
-                          "Desinstalar Kuro",
-                          "Kuro deinstallieren"
+                          "Désinstaller Game Launcher",
+                          "Uninstall Game Launcher",
+                          "Desinstalar Game Launcher",
+                          "Game Launcher deinstallieren"
                         )}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">

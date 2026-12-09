@@ -567,10 +567,10 @@ export default function App() {
     setSettings(updated);
     showToast(
       pick(
-        "Paramètres Kuro Boost mis à jour",
-        "Kuro Boost settings updated",
-        "Ajustes de Kuro Boost actualizados",
-        "Kuro Boost-Einstellungen aktualisiert"
+        "Paramètres Game Launcher Boost mis à jour",
+        "Game Launcher Boost settings updated",
+        "Ajustes de Game Launcher Boost actualizados",
+        "Game Launcher Boost-Einstellungen aktualisiert"
       )
     );
   };
@@ -877,7 +877,7 @@ export default function App() {
         .then((res) => {
           if (!res.update_available) return;
           try {
-            if (localStorage.getItem("kuro_dismissed_update") === res.latest_version) {
+            if ((localStorage.getItem("game_launcher_dismissed_update") ?? localStorage.getItem("kuro_dismissed_update")) === res.latest_version) {
               return;
             }
           } catch {
@@ -902,8 +902,8 @@ export default function App() {
     try {
       showToast(
         pick(
-          `Téléchargement de Kuro v${availableUpdate.latest_version}...`,
-          `Downloading Kuro v${availableUpdate.latest_version}...`
+          `Téléchargement de Game Launcher v${availableUpdate.latest_version}...`,
+          `Downloading Game Launcher v${availableUpdate.latest_version}...`
         )
       );
       await api.downloadAndInstallUpdate(
@@ -931,7 +931,7 @@ export default function App() {
   const handleDismissUpdate = () => {
     if (availableUpdate) {
       try {
-        localStorage.setItem("kuro_dismissed_update", availableUpdate.latest_version);
+        localStorage.setItem("game_launcher_dismissed_update", availableUpdate.latest_version);
       } catch {
         // Ignore
       }

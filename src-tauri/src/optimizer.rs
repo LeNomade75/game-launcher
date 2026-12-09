@@ -588,6 +588,7 @@ fn is_protected_process(proc_name: &str) -> bool {
             | "vgtray.exe"
             | "easyanticheat_eos.exe"
             | "beservice.exe"
+            | "game-launcher.exe"
             | "kuro.exe"
             | "steam-launcher.exe"
     )
@@ -1469,7 +1470,7 @@ pub fn get_boost_status() -> BoostStatus {
         throttled_apps_count: 0,
         game_mode_enabled: false,
         hags_enabled: false,
-        last_boost_summary: "Kuro HyperBoost (Windows uniquement)".to_string(),
+        last_boost_summary: "Game Launcher Boost (Windows uniquement)".to_string(),
         optimization_score: 0,
         timer_resolution_ms: 1.0,
         timer_boost_active: false,
