@@ -552,7 +552,9 @@ export function SettingsView({
                           defaultPath: "kuro-playtime-history.csv",
                           filters: [{ name: "CSV", extensions: ["csv"] }],
                         });
-                        if (path) await api.exportPlaytimeCsv(path);
+                        if (typeof path === "string" && path) {
+                          await api.exportPlaytimeCsv(path);
+                        }
                       } catch (error) {
                         dlog("Playtime CSV export failed", error);
                       }
