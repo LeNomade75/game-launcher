@@ -499,6 +499,47 @@ fn prism_instance_id(game: &Game) -> Option<String> {
         .map(|n| n.to_string_lossy().to_string())
 }
 
+/// Prism shipped as an AppImage: taken from its .desktop entry, else searched in common folders.
+#[cfg(target_os = "linux")]
+fn find_prism_appimage() -> Option<PathBuf> {
+    let home = crate::platform::home_dir()?;
+    if let Some(apps) = crate::platform::xdg_data_home().map(|d| d.join("applications")) {
+        if let Ok(entries) = fs::read_dir(&apps) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if !name.contains("prism") || !name.ends_with(".desktop") {
+                    continue;
+                }
+                let Ok(raw) = fs::read_to_string(e.path()) else { continue };
+                let exec = raw.lines().find_map(|l| l.strip_prefix("Exec="));
+                if let Some(path) = exec
+                    .map(|x| x.trim().trim_matches('"').split(" %").next().unwrap_or("").trim_matches('"'))
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_file())
+                {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    for dir in [
+        home.join("AppImages"),
+        home.join("Applications"),
+        home.join("Downloads"),
+        home.join(".local/bin"),
+        home.join("bin"),
+    ] {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.contains("prism") && name.ends_with(".appimage") && e.path().is_file() {
+                return Some(e.path());
+            }
+        }
+    }
+    None
+}
+
 fn launch_prism(game: &Game) -> Result<(), String> {
     let instance = prism_instance_id(game).ok_or("Prism instance folder not found")?;
 
@@ -528,7 +569,8 @@ fn launch_prism(game: &Game) -> Result<(), String> {
             .unwrap_or(false);
         let native = ["prismlauncher", "PrismLauncher"]
             .iter()
-            .find_map(|b| crate::platform::which(b));
+            .find_map(|b| crate::platform::which(b))
+            .or_else(find_prism_appimage);
         let mut cmd = match (in_flatpak, native) {
             (false, Some(bin)) => Command::new(bin),
             _ if crate::platform::which("flatpak").is_some() => {

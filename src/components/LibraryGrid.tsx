@@ -104,6 +104,18 @@ function LibraryCard({
           </div>
         )}
 
+        {/* Minecraft instance icon (Prism / CurseForge / Modrinth) */}
+        {game.id.startsWith("mc_") && game.icon_url && game.icon_url !== game.cover_url && (
+          <img
+            src={resolveImageSrc(game.icon_url)}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={(e) => (e.currentTarget.style.display = "none")}
+            className="absolute top-[27%] left-1/2 -translate-x-1/2 w-[46%] aspect-square rounded-2xl object-cover ring-1 ring-white/25 shadow-xl bg-black/40"
+          />
+        )}
+
         {/* Subtle hover vignette */}
         <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
 
