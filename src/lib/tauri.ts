@@ -40,6 +40,8 @@ export const api = {
   getGames: () => invoke<Game[]>("get_games"),
   getPlaytimeAnalytics: () =>
     invoke<PlaytimeAnalytics>("get_playtime_analytics"),
+  exportPlaytimeCsv: (outputPath: string) =>
+    invoke<string>("export_playtime_csv", { outputPath }),
   launchGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("launch_game", { id, source, exePath }),
   getRunningGames: () => invoke<string[]>("get_running_games"),

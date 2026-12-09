@@ -231,8 +231,20 @@ fn send_activity_payload(
     Ok(())
 }
 
-pub fn sync_discord_presence(_enabled: bool, _client_id: &str, active_game: Option<&str>) {
-    let clean_id = DEFAULT_DISCORD_CLIENT_ID.trim();
+pub fn sync_discord_presence(enabled: bool, client_id: &str, active_game: Option<&str>) {
+    if !enabled {
+        disconnect_discord_rpc();
+        let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        guard.status = "Désactivé".to_string();
+        return;
+    }
+
+    let supplied_id = client_id.trim();
+    let clean_id = if supplied_id.is_empty() {
+        DEFAULT_DISCORD_CLIENT_ID.trim()
+    } else {
+        supplied_id
+    };
     let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
 
     if clean_id.len() < 15 || !clean_id.chars().all(|c| c.is_ascii_digit()) {

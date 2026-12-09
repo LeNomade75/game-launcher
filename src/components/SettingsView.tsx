@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   Check,
   FolderOpen,
@@ -290,6 +290,9 @@ export function SettingsView({
   const [webhookUrl, setWebhookUrl] = useState<string>(
     settings.discord_webhook_url ?? ""
   );
+  const [discordEnabled, setDiscordEnabled] = useState<boolean>(
+    settings.discord_rpc_enabled ?? false
+  );
   const [rpcStatus, setRpcStatus] = useState<DiscordRpcStatus | null>(null);
   const [savingDiscord, setSavingDiscord] = useState(false);
   const [boostStatus, setBoostStatus] = useState<BoostStatus | null>(null);
@@ -301,7 +304,8 @@ export function SettingsView({
 
   useEffect(() => {
     setWebhookUrl(settings.discord_webhook_url ?? "");
-  }, [settings.discord_webhook_url]);
+    setDiscordEnabled(settings.discord_rpc_enabled ?? false);
+  }, [settings.discord_webhook_url, settings.discord_rpc_enabled]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -531,6 +535,34 @@ export function SettingsView({
           >
             {tab === "activity" && (
               <div className="flex flex-col gap-5 pb-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white/[0.05] border border-white/[0.08] p-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Sauvegarde de l'historique", "Playtime history backup", "Copia del historial", "Spielzeit-Verlauf sichern")}
+                    </div>
+                    <div className="text-xs text-white/50 mt-1">
+                      {pick("Historique local conservé et exportable en CSV.", "History stays on this device and can be exported to CSV.", "El historial se conserva localmente y se puede exportar a CSV.", "Verlauf bleibt lokal und kann als CSV exportiert werden.")}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const path = await save({
+                          defaultPath: "kuro-playtime-history.csv",
+                          filters: [{ name: "CSV", extensions: ["csv"] }],
+                        });
+                        if (path) await api.exportPlaytimeCsv(path);
+                      } catch (error) {
+                        dlog("Playtime CSV export failed", error);
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {pick("Exporter CSV", "Export CSV", "Exportar CSV", "CSV exportieren")}
+                  </button>
+                </div>
                 {/* 4 Editorial Mini-Chart KPI Cards (Frosted Glass + Interactive) */}
                 <ActivityKpiGrid
                   games={games}
@@ -3116,16 +3148,24 @@ export function SettingsView({
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
                         {pick(
-                          "Toujours actif automatiquement sur votre profil Discord (Dans Kuro + jeu en cours)",
-                          "Always active automatically on your Discord profile (In Kuro + current game)",
-                          "Siempre activo automáticamente en tu perfil de Discord (En Kuro + juego actual)",
-                          "Automatisch immer auf deinem Discord-Profil aktiv (In Kuro + aktuelles Spiel)"
+                          "Partage votre jeu et votre activité Kuro sur Discord uniquement si activé.",
+                          "Shares your game and Kuro activity on Discord only when enabled.",
+                          "Comparte tu juego y actividad de Kuro en Discord solo si está activado.",
+                          "Teilt dein Spiel und deine Kuro-Aktivität auf Discord nur, wenn aktiviert."
                         )}
                       </div>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 shrink-0">
-                      {pick("Toujours actif", "Always active", "Siempre activo", "Immer aktiv")}
-                    </span>
+                    <label className="inline-flex items-center gap-2 text-xs text-white/75 shrink-0 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={discordEnabled}
+                        onChange={(e) => setDiscordEnabled(e.target.checked)}
+                        className="accent-white"
+                      />
+                      {discordEnabled
+                        ? pick("Activé", "Enabled", "Activado", "Aktiviert")
+                        : pick("Désactivé", "Disabled", "Desactivado", "Deaktiviert")}
+                    </label>
                   </div>
 
                   <div className="flex flex-col gap-1.5">
@@ -3153,7 +3193,7 @@ export function SettingsView({
                       onClick={async () => {
                         setSavingDiscord(true);
                         try {
-                          await onUpdateDiscordSettings(true, "", webhookUrl);
+                          await onUpdateDiscordSettings(discordEnabled, settings.discord_client_id ?? "", webhookUrl);
                           const st = await api.getDiscordRpcStatus();
                           setRpcStatus(st);
                         } finally {
@@ -3172,10 +3212,10 @@ export function SettingsView({
                               "Speichern..."
                             )
                           : pick(
-                              "Enregistrer Webhook",
-                              "Save Webhook",
-                              "Guardar Webhook",
-                              "Webhook speichern"
+                              "Enregistrer Discord",
+                              "Save Discord settings",
+                              "Guardar Discord",
+                              "Discord speichern"
                             )}
                       </span>
                     </button>

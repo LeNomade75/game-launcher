@@ -1192,30 +1192,48 @@ pub async fn get_game_achievements(
 #[tauri::command]
 pub fn update_discord_settings(
     app: AppHandle,
-    _enabled: bool,
-    _client_id: String,
+    enabled: bool,
+    client_id: String,
     webhook_url: String,
 ) -> Result<AppSettings, String> {
     let clean_webhook = webhook_url.trim().to_string();
-    if !clean_webhook.is_empty()
-        && !(clean_webhook.starts_with("https://discord.com/api/webhooks/")
-            || clean_webhook.starts_with("https://discordapp.com/api/webhooks/"))
-    {
-        return Err(
-            "L'URL Webhook doit commencer par https://discord.com/api/webhooks/".to_string(),
+    if !clean_webhook.is_empty() {
+        let parsed = reqwest::Url::parse(&clean_webhook)
+            .map_err(|_| "URL Webhook invalide.".to_string())?;
+        let valid_host = matches!(
+            parsed.host_str(),
+            Some("discord.com") | Some("discordapp.com")
         );
+        if parsed.scheme() != "https"
+            || !valid_host
+            || !parsed.path().starts_with("/api/webhooks/")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(
+                "L'URL Webhook doit être une URL HTTPS Discord valide.".to_string(),
+            );
+        }
+    }
+
+    let clean_client_id = client_id.trim().to_string();
+    if !clean_client_id.is_empty()
+        && (!clean_client_id.chars().all(|c| c.is_ascii_digit())
+            || clean_client_id.len() < 15)
+    {
+        return Err("Application ID Discord invalide.".to_string());
     }
 
     let mut settings = load_settings(&app);
-    settings.discord_rpc_enabled = true;
-    settings.discord_client_id = String::new();
+    settings.discord_rpc_enabled = enabled;
+    settings.discord_client_id = clean_client_id;
     settings.discord_webhook_url = clean_webhook;
     save_settings_to_disk(&app, &settings)?;
 
     let active_game = detect_active_game_name(&app);
     discord_rpc::sync_discord_presence(
-        true,
-        discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
+        settings.discord_rpc_enabled,
+        &settings.discord_client_id,
         active_game.as_deref(),
     );
 
@@ -1577,6 +1595,71 @@ fn parse_session_slot_weekday(date: &str, start_time: &str) -> Option<(usize, us
     Some((slot, weekday))
 }
 
+fn csv_escape(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+#[tauri::command]
+pub fn export_playtime_csv(app: AppHandle, output_path: String) -> Result<String, String> {
+    let output = PathBuf::from(output_path);
+    if output.file_name().is_none() {
+        return Err("Chemin d'export invalide.".to_string());
+    }
+
+    let settings = load_settings(&app);
+    let games = get_games(app.clone());
+    let names: HashMap<String, String> = games
+        .into_iter()
+        .map(|game| (game.id, game.name))
+        .collect();
+
+    let mut csv = String::from(
+        "type,game_id,game_name,date,start_time,duration_minutes,started_at_unix\r\n",
+    );
+
+    for (game_id, days) in &settings.game_daily_playtime {
+        let game_name = names.get(game_id).map(String::as_str).unwrap_or("");
+        for (date, minutes) in days {
+            csv.push_str(&format!(
+                "daily,{},{},{},,{},\r\n",
+                csv_escape(game_id),
+                csv_escape(game_name),
+                csv_escape(date),
+                minutes
+            ));
+        }
+    }
+
+    let mut sessions = settings.tracked_sessions;
+    sessions.sort_by_key(|session| session.started_at);
+    for session in sessions {
+        if session.duration_mins == 0 {
+            continue;
+        }
+        let game_name = names
+            .get(&session.game_id)
+            .map(String::as_str)
+            .unwrap_or(&session.game_name);
+        csv.push_str(&format!(
+            "session,{},{},{},{},{},{}\r\n",
+            csv_escape(&session.game_id),
+            csv_escape(game_name),
+            csv_escape(&session.date),
+            csv_escape(&session.start_time),
+            session.duration_mins,
+            session.started_at
+        ));
+    }
+
+    if let Some(parent) = output.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Impossible de créer le dossier d'export: {e}"))?;
+    }
+    fs::write(&output, csv)
+        .map_err(|e| format!("Écriture CSV impossible: {e}"))?;
+    Ok(output.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
     let settings = load_settings(&app);
@@ -1765,11 +1848,13 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
 
 #[tauri::command]
 pub async fn download_and_install_update(url: String, filename: String) -> Result<String, String> {
-    let allowed = url.starts_with("https://github.com/blasteur1916/kuro-launcher/")
-        || url.starts_with("https://objects.githubusercontent.com/")
-        || url.starts_with("https://release-assets.githubusercontent.com/");
-    if !allowed {
-        return Err("URL de mise à jour non autorisée.".to_string());
+    let parsed_url = reqwest::Url::parse(&url)
+        .map_err(|_| "URL de mise à jour invalide.".to_string())?;
+    let allowed_initial_url = parsed_url.scheme() == "https"
+        && parsed_url.host_str() == Some("github.com")
+        && parsed_url.path().starts_with("/blasteur1916/kuro-launcher/releases/download/");
+    if !allowed_initial_url {
+        return Err("La mise à jour doit provenir des releases HTTPS officielles de Kuro.".to_string());
     }
 
     let safe_name: String = filename
@@ -1794,6 +1879,21 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let next = attempt.url();
+            let host_ok = matches!(
+                next.host_str(),
+                Some("github.com")
+                    | Some("objects.githubusercontent.com")
+                    | Some("release-assets.githubusercontent.com")
+                    | Some("github-releases.githubusercontent.com")
+            );
+            if next.scheme() == "https" && host_ok && attempt.previous().len() < 5 {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()
         .map_err(|e| format!("Client HTTP erreur: {e}"))?;
 
@@ -1807,11 +1907,18 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
     if !resp.status().is_success() {
         return Err(format!("Téléchargement HTTP {}", resp.status()));
     }
+    const MAX_UPDATE_BYTES: u64 = 1024 * 1024 * 1024;
+    if resp.content_length().is_some_and(|len| len > MAX_UPDATE_BYTES) {
+        return Err("Fichier de mise à jour trop volumineux.".to_string());
+    }
 
     let bytes = resp
         .bytes()
         .await
         .map_err(|e| format!("Lecture téléchargement échouée: {e}"))?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_UPDATE_BYTES {
+        return Err("Fichier de mise à jour vide ou trop volumineux.".to_string());
+    }
     fs::write(&target_path, &bytes).map_err(|e| format!("Écriture fichier échouée: {e}"))?;
 
     #[cfg(target_os = "windows")]

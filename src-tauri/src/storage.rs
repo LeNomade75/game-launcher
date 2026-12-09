@@ -30,5 +30,37 @@ pub fn save_settings_to_disk(app: &AppHandle, settings: &AppSettings) -> Result<
     }
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("Erreur sérialisation JSON: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("Erreur écriture config: {e}"))
+    // Keep up to five local recovery snapshots, at most one every six hours.
+    if path.exists() {
+        let first_backup = path.with_extension("json.bak.1");
+        let should_snapshot = fs::metadata(&first_backup)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .map(|age| age.as_secs() >= 6 * 60 * 60)
+            .unwrap_or(true);
+        if should_snapshot {
+            for index in (1..=4).rev() {
+                let from = path.with_extension(format!("json.bak.{index}"));
+                let to = path.with_extension(format!("json.bak.{}", index + 1));
+                if from.exists() {
+                    let _ = fs::copy(from, to);
+                }
+            }
+            let backup = path.with_extension("json.bak.1");
+            fs::copy(&path, &backup)
+                .map_err(|e| format!("Impossible de sauvegarder la config: {e}"))?;
+        }
+    }
+
+    fs::write(&path, json).map_err(|e| format!("Erreur écriture config: {e}"))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("Impossible de protéger le fichier config: {e}"))?;
+    }
+
+    Ok(())
 }

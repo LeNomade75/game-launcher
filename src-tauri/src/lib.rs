@@ -22,7 +22,7 @@ use commands::{
     capture_clip_frame, check_for_update, clean_shader_and_temp_cache, compress_for_discord,
     copy_capture_to_clipboard, delete_capture, download_and_install_update, get_boost_status, get_clip_waveform,
     get_discord_rpc_status, get_epic_path, get_game_achievements, get_game_details, get_games,
-    get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_replay_status,
+    get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, export_playtime_csv, get_replay_status,
     get_running_games, get_settings, get_steam_path, get_steam_social, install_cs2_gsi,
     debug_log, get_debug_log_path, get_platform_info, install_dota2_gsi, launch_game, list_audio_devices, list_captures, open_app_data_folder,
     open_captures_folder, open_game_folder, remove_custom_game, rename_capture,
@@ -58,9 +58,17 @@ pub fn run() {
                     let _ = capture::start_replay_buffer(&bg);
                 });
             }
-            std::thread::spawn(|| {
-                discord_rpc::sync_discord_presence(true, discord_rpc::DEFAULT_DISCORD_CLIENT_ID, None);
-            });
+            if settings.discord_rpc_enabled {
+                let discord_enabled = settings.discord_rpc_enabled;
+                let discord_client_id = settings.discord_client_id.clone();
+                std::thread::spawn(move || {
+                    discord_rpc::sync_discord_presence(
+                        discord_enabled,
+                        &discord_client_id,
+                        None,
+                    );
+                });
+            }
             let rt_app = handle.clone();
             optimizer::start_realtime_boost_daemon(rt_app);
             watcher::start_background_watcher(handle);
@@ -71,6 +79,7 @@ pub fn run() {
             get_epic_path,
             get_games,
             get_playtime_analytics,
+            export_playtime_csv,
             launch_game,
             get_running_games,
             stop_game,

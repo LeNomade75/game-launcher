@@ -13,6 +13,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_false() -> bool {
+    false
+}
+
 fn default_right_list_count() -> u32 {
     6
 }
@@ -242,7 +246,7 @@ pub struct AppSettings {
     pub tracked_sessions: Vec<PlaySession>,
     #[serde(default)]
     pub profile_custom: ProfileCustomization,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub discord_rpc_enabled: bool,
     #[serde(default)]
     pub discord_client_id: String,
@@ -300,7 +304,7 @@ impl Default for AppSettings {
             game_last_played: HashMap::new(),
             tracked_sessions: Vec::new(),
             profile_custom: ProfileCustomization::default(),
-            discord_rpc_enabled: true,
+            discord_rpc_enabled: false,
             discord_client_id: String::new(),
             discord_webhook_url: String::new(),
             accent_palette: default_palette(),

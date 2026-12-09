@@ -855,8 +855,8 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
                 set_active_game_telemetry(None);
                 crate::discord_rpc::sync_discord_presence(
-                    true,
-                    crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
+                    settings.discord_rpc_enabled,
+                    &settings.discord_client_id,
                     None,
                 );
                 active_secs.clear();
@@ -892,8 +892,8 @@ pub fn start_background_watcher(app: AppHandle) {
 
             set_active_game_telemetry(active_game_name.clone());
             crate::discord_rpc::sync_discord_presence(
-                true,
-                crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
+                settings.discord_rpc_enabled,
+                &settings.discord_client_id,
                 active_game_name.as_deref(),
             );
             if let Some(effective_boost) =
@@ -972,10 +972,7 @@ pub fn start_background_watcher(app: AppHandle) {
                                     duration_mins: 1,
                                     started_at: *started_at,
                                 });
-                                if settings.tracked_sessions.len() > 300 {
-                                    let drain = settings.tracked_sessions.len() - 300;
-                                    settings.tracked_sessions.drain(0..drain);
-                                }
+                                // Preserve the complete local session history for yearly summaries and CSV export.
                             }
                         }
                     }
