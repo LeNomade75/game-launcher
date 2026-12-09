@@ -252,7 +252,8 @@ export function CapturesView({
                   `Poser un marqueur sur le replay (${replayStatus.bookmark_hotkey || "F10"})`,
                   `Place bookmark on replay (${replayStatus.bookmark_hotkey || "F10"})`,
                   `Colocar marcador en la repetición (${replayStatus.bookmark_hotkey || "F10"})`,
-                  `Markierung im Replay setzen (${replayStatus.bookmark_hotkey || "F10"})`
+                  `Markierung im Replay setzen (${replayStatus.bookmark_hotkey || "F10"})`,
+`Dodaj znacznik w powtórce (${replayStatus.bookmark_hotkey || "F10"})`
                 )}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-xs font-medium text-white transition"
               >
@@ -274,7 +275,8 @@ export function CapturesView({
                       `Sauvegarder les ${replayStatus.replay_duration} dernières secondes (${replayStatus.clip_hotkey || "sans raccourci"})`,
                       `Save the last ${replayStatus.replay_duration} seconds (${replayStatus.clip_hotkey || "no hotkey"})`,
                       `Guardar los últimos ${replayStatus.replay_duration} segundos (${replayStatus.clip_hotkey || "sin atajo"})`,
-                      `Die letzten ${replayStatus.replay_duration} Sekunden speichern (${replayStatus.clip_hotkey || "kein Kürzel"})`
+                      `Die letzten ${replayStatus.replay_duration} Sekunden speichern (${replayStatus.clip_hotkey || "kein Kürzel"})`,
+`Zapisz ostatnie ${replayStatus.replay_duration} s (${replayStatus.clip_hotkey || "brak skrótu"})`
                     )
                   : pick(
                       "Activez d'abord le Replay",
@@ -305,7 +307,8 @@ export function CapturesView({
                 `Capture d'écran (${replayStatus.screenshot_hotkey || "sans raccourci"})`,
                 `Screenshot (${replayStatus.screenshot_hotkey || "no hotkey"})`,
                 `Captura de pantalla (${replayStatus.screenshot_hotkey || "sin atajo"})`,
-                `Screenshot (${replayStatus.screenshot_hotkey || "kein Kürzel"})`
+                `Screenshot (${replayStatus.screenshot_hotkey || "kein Kürzel"})`,
+`Zrzut ekranu (${replayStatus.screenshot_hotkey || "brak skrótu"})`
               )}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/[0.1] hover:bg-white/[0.18] text-xs font-semibold text-white transition disabled:opacity-40"
             >
@@ -509,7 +512,8 @@ export function CapturesView({
                   `pour un clip ${replayStatus.replay_duration}s, ou`,
                   `for a ${replayStatus.replay_duration}s clip, or`,
                   `para un clip de ${replayStatus.replay_duration}s, o`,
-                  `für einen ${replayStatus.replay_duration}s-Clip, oder`
+                  `für einen ${replayStatus.replay_duration}s-Clip, oder`,
+`aby zapisać klip ${replayStatus.replay_duration} s, lub`
                 )}{" "}
                 <kbd className="px-1.5 py-0.5 rounded bg-white/10 font-mono text-white/80">
                   {replayStatus.bookmark_hotkey || "F10"}

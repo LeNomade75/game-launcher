@@ -171,10 +171,116 @@ pub fn curated_external_artwork(id_or_appid: &str, name: &str) -> Option<(String
     Some((asset.hero_url.to_string(), asset.cover_url.to_string()))
 }
 
-pub fn get_external_game_details(appid: &str) -> Option<GameDetails> {
+/// Translations of curated descriptions, keyed by the French source text.
+/// Order: (en, es, de, pl).
+const CURATED_DESCRIPTION_I18N: &[(&str, [&str; 4])] = &[
+    ("Jeu de tir tactique 5v5 basé sur les compétences d'agents, mêlant précision balistique et capacités uniques.", [
+        "Tactical 5v5 shooter built around agent abilities, blending precise gunplay with unique skills.",
+        "Shooter táctico 5v5 basado en las habilidades de los agentes, que combina precisión balística y poderes únicos.",
+        "Taktischer 5v5-Shooter rund um Agentenfähigkeiten, der präzises Gunplay mit einzigartigen Skills verbindet.",
+        "Taktyczna strzelanka 5v5 oparta na umiejętnościach agentów, łącząca precyzyjne strzelanie z unikalnymi zdolnościami.",
+    ]),
+    ("MOBA stratégique en 5 contre 5 avec plus de 160 champions aux mécaniques uniques dans la Faille de l'invocateur.", [
+        "Strategic 5v5 MOBA with over 160 champions and unique mechanics on Summoner's Rift.",
+        "MOBA estratégico 5 contra 5 con más de 160 campeones de mecánicas únicas en la Grieta del Invocador.",
+        "Strategisches 5v5-MOBA mit über 160 Champions und einzigartigen Mechaniken auf der Kluft der Beschwörer.",
+        "Strategiczna MOBA 5 na 5 z ponad 160 bohaterami o unikalnych mechanikach na Summoner's Rift.",
+    ]),
+    ("Jeu bac à sable emblématique d'exploration, construction et survie dans un monde infini en blocs.", [
+        "Iconic sandbox game of exploration, building and survival in an infinite world of blocks.",
+        "Icónico juego sandbox de exploración, construcción y supervivencia en un mundo infinito de bloques.",
+        "Ikonisches Sandbox-Spiel über Erkundung, Bauen und Überleben in einer unendlichen Welt aus Blöcken.",
+        "Kultowa gra sandboksowa o eksploracji, budowaniu i przetrwaniu w nieskończonym świecie z bloków.",
+    ]),
+    ("Jeu de cartes stratégique dans l'univers de Runeterra mettant en scène champions, régions et synergies dynamiques.", [
+        "Strategic card game set in Runeterra featuring champions, regions and dynamic synergies.",
+        "Juego de cartas estratégico en el universo de Runaterra con campeones, regiones y sinergias dinámicas.",
+        "Strategisches Kartenspiel in Runeterra mit Champions, Regionen und dynamischen Synergien.",
+        "Strategiczna gra karciana w świecie Runeterry z bohaterami, regionami i dynamicznymi synergiami.",
+    ]),
+    ("Jeu de combat en tag-team 2v2 avec les champions emblématiques de League of Legends.", [
+        "2v2 tag-team fighting game starring iconic League of Legends champions.",
+        "Juego de lucha por equipos 2v2 con los campeones icónicos de League of Legends.",
+        "2v2-Tag-Team-Kampfspiel mit den ikonischen Champions aus League of Legends.",
+        "Bijatyka drużynowa 2v2 z kultowymi bohaterami League of Legends.",
+    ]),
+    ("Hero shooter en équipe 5v5 se déroulant dans un futur optimiste avec plus de 40 héros dotés de capacités uniques.", [
+        "Team-based 5v5 hero shooter set in an optimistic future with over 40 heroes and unique abilities.",
+        "Hero shooter por equipos 5v5 ambientado en un futuro optimista con más de 40 héroes de habilidades únicas.",
+        "Team-basierter 5v5-Hero-Shooter in einer optimistischen Zukunft mit über 40 Helden und einzigartigen Fähigkeiten.",
+        "Drużynowa strzelanka 5v5 z bohaterami, osadzona w optymistycznej przyszłości, z ponad 40 postaciami o unikalnych zdolnościach.",
+    ]),
+    ("Expérience Call of Duty unifiée réunissant campagne, multijoueur compétitif, Zombies et Warzone.", [
+        "Unified Call of Duty experience bringing together campaign, competitive multiplayer, Zombies and Warzone.",
+        "Experiencia unificada de Call of Duty que reúne campaña, multijugador competitivo, Zombis y Warzone.",
+        "Vereintes Call-of-Duty-Erlebnis mit Kampagne, kompetitivem Multiplayer, Zombies und Warzone.",
+        "Zunifikowane Call of Duty łączące kampanię, rywalizacyjny tryb wieloosobowy, Zombie i Warzone.",
+    ]),
+    ("Action-RPG sombre en monde ouvert à Sanctuaire face au retour de Lilith, Fille de la Haine.", [
+        "Dark open-world action RPG set in Sanctuary as Lilith, Daughter of Hatred, returns.",
+        "RPG de acción oscuro de mundo abierto en Santuario ante el regreso de Lilith, Hija del Odio.",
+        "Düsteres Open-World-Action-RPG in Sanktuario, in dem Lilith, die Tochter des Hasses, zurückkehrt.",
+        "Mroczne RPG akcji z otwartym światem w Sanktuarium, do którego powraca Lilith, Córka Nienawiści.",
+    ]),
+    ("Jeu de cartes stratégique effréné et accessible dans l'univers légendaire de Warcraft.", [
+        "Fast-paced, accessible strategy card game set in the legendary Warcraft universe.",
+        "Juego de cartas estratégico, frenético y accesible en el legendario universo de Warcraft.",
+        "Rasantes, zugängliches Strategie-Kartenspiel im legendären Warcraft-Universum.",
+        "Dynamiczna i przystępna strategiczna gra karciana w legendarnym uniwersum Warcrafta.",
+    ]),
+    ("MMORPG emblématique d'Azeroth à travers donjons, raids, exploration et affrontements PvP.", [
+        "Iconic MMORPG set in Azeroth with dungeons, raids, exploration and PvP battles.",
+        "MMORPG icónico de Azeroth con mazmorras, bandas, exploración y combates JcJ.",
+        "Ikonisches MMORPG in Azeroth mit Dungeons, Schlachtzügen, Erkundung und PvP-Kämpfen.",
+        "Kultowe MMORPG w Azeroth z lochami, rajdami, eksploracją i walkami PvP.",
+    ]),
+    ("Jeu de stratégie en temps réel culte opposant Terrans, Zergs et Protoss dans le secteur de Koprulu.", [
+        "Cult real-time strategy game pitting Terrans, Zerg and Protoss against each other in the Koprulu Sector.",
+        "Juego de estrategia en tiempo real de culto que enfrenta a terran, zerg y protoss en el sector Koprulu.",
+        "Kult-Echtzeitstrategiespiel, in dem Terraner, Zerg und Protoss im Koprulu-Sektor aufeinandertreffen.",
+        "Kultowa strategia czasu rzeczywistego, w której Terranie, Zergowie i Protossi walczą w sektorze Koprulu.",
+    ]),
+];
+
+/// Genre labels written in French in the curated table. Order: (en, es, de, pl).
+const CURATED_GENRE_I18N: &[(&str, [&str; 4])] = &[
+    ("FPS tactique", ["Tactical FPS", "FPS táctico", "Taktischer FPS", "Taktyczny FPS"]),
+    ("Compétitif", ["Competitive", "Competitivo", "Kompetitiv", "Rywalizacja"]),
+    ("Stratégie", ["Strategy", "Estrategia", "Strategie", "Strategia"]),
+    ("Survie", ["Survival", "Supervivencia", "Survival", "Survival"]),
+    ("Aventure", ["Adventure", "Aventura", "Abenteuer", "Przygodowa"]),
+    ("Jeu de cartes", ["Card game", "Juego de cartas", "Kartenspiel", "Gra karciana"]),
+    ("Combat", ["Fighting", "Lucha", "Kampfspiel", "Bijatyka"]),
+    ("Multijoueur", ["Multiplayer", "Multijugador", "Mehrspieler", "Wieloosobowa"]),
+    ("STR", ["RTS", "ETR", "Echtzeitstrategie", "RTS"]),
+];
+
+fn lang_slot(lang: &str) -> Option<usize> {
+    match lang.trim().to_ascii_lowercase().as_str() {
+        "en" => Some(0),
+        "es" => Some(1),
+        "de" => Some(2),
+        "pl" => Some(3),
+        _ => None, // French is the source language
+    }
+}
+
+fn localize_curated(text: &str, table: &[(&str, [&str; 4])], lang: &str) -> String {
+    let Some(slot) = lang_slot(lang) else {
+        return text.to_string();
+    };
+    table
+        .iter()
+        .find(|(fr, _)| *fr == text)
+        .map(|(_, tr)| tr[slot].to_string())
+        .unwrap_or_else(|| text.to_string())
+}
+
+pub fn get_external_game_details(appid: &str, lang: &str) -> Option<GameDetails> {
     let asset = curated_asset_for_key(appid)?;
     let appid_lower = appid.trim().to_ascii_lowercase();
     let display_name = match appid_lower.as_str() {
+        id if id.starts_with("minecraft") => "Minecraft",
         "valorant" => "VALORANT",
         "league_of_legends" => "League of Legends",
         "bacon" => "Legends of Runeterra",
@@ -193,11 +299,18 @@ pub fn get_external_game_details(appid: &str) -> Option<GameDetails> {
     }
     Some(GameDetails {
         appid: appid.to_string(),
-        short_description: format!("{display_name} — {}", asset.description),
+        short_description: format!(
+            "{display_name} — {}",
+            localize_curated(asset.description, CURATED_DESCRIPTION_I18N, lang)
+        ),
         developers: vec![asset.developer.to_string()],
         publishers: vec![asset.publisher.to_string()],
         release_date: String::new(),
-        genres: asset.genres.iter().map(|s| s.to_string()).collect(),
+        genres: asset
+            .genres
+            .iter()
+            .map(|g| localize_curated(g, CURATED_GENRE_I18N, lang))
+            .collect(),
         metacritic_score: None,
         screenshots: shots,
         header_image: asset.hero_url.to_string(),
@@ -1016,7 +1129,8 @@ pub fn is_external_launcher_source(source: &str) -> bool {
 }
 
 pub fn is_external_launcher_id(id: &str) -> bool {
-    id.starts_with("riot_")
+    crate::plugins::is_plugin_id(id)
+        || id.starts_with("riot_")
         || id.starts_with("bnet_")
         || id.starts_with("ubisoft_")
         || id.starts_with("gog_")

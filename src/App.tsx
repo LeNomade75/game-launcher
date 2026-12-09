@@ -110,7 +110,7 @@ export default function App() {
   const [justLaunched, setJustLaunched] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
-  const [bootMessage, setBootMessage] = useState("Détection des jeux...");
+  const [bootMessage, setBootMessage] = useState("");
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
   const [replayStatus, setReplayStatus] = useState<ReplayStatus>({
     active: false,
@@ -136,8 +136,8 @@ export default function App() {
   const heroScrollRef = useRef<HTMLDivElement>(null);
 
   const lang = normalizeLang(settings.language);
-  const pick = (fr: string, en: string, es?: string, de?: string) =>
-    pickText(lang, fr, en, es, de);
+  const pick = (fr: string, en: string, es?: string, de?: string, pl?: string) =>
+    pickText(lang, fr, en, es, de, pl);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -172,7 +172,9 @@ export default function App() {
         return fetchedGames[0]?.id ?? null;
       });
     } catch (err) {
-      showToast(`Erreur de scan: ${String(err)}`);
+      showToast(
+        `${pick("Erreur de scan", "Scan error", "Error de escaneo", "Scan-Fehler", "Błąd skanowania")}: ${String(err)}`
+      );
     } finally {
       setRefreshingLibrary(false);
     }
@@ -397,7 +399,8 @@ export default function App() {
           `Lancement de ${game.name}`,
           `Launching ${game.name}`,
           `Iniciando ${game.name}`,
-          `Starte ${game.name}`
+          `Starte ${game.name}`,
+`Uruchamianie: ${game.name}`
         )
       );
       setTimeout(() => setJustLaunched(false), 2500);
@@ -425,7 +428,8 @@ export default function App() {
           `${game.name} arrêté`,
           `${game.name} stopped`,
           `${game.name} detenido`,
-          `${game.name} beendet`
+          `${game.name} beendet`,
+`Zatrzymano: ${game.name}`
         )
       );
       await loadRunningGames();
@@ -541,7 +545,8 @@ export default function App() {
         `Profil ${preset} activé`,
         `${preset} profile activated`,
         `Perfil ${preset} activado`,
-        `Profil ${preset} aktiviert`
+        `Profil ${preset} aktiviert`,
+`Aktywowano profil ${preset}`
       )
     );
   };
@@ -613,7 +618,8 @@ export default function App() {
               `Replay ${status.replay_duration}s activé (${status.encoder})`,
               `Replay ${status.replay_duration}s enabled (${status.encoder})`,
               `Repetición ${status.replay_duration}s activada (${status.encoder})`,
-              `Replay ${status.replay_duration}s aktiv (${status.encoder})`
+              `Replay ${status.replay_duration}s aktiv (${status.encoder})`,
+`Replay ${status.replay_duration} s włączony (${status.encoder})`
             )
           : pick(
               "Replay désactivé",
@@ -810,7 +816,8 @@ export default function App() {
         `${created.name} ajouté à la bibliothèque`,
         `${created.name} added to library`,
         `${created.name} añadido a la biblioteca`,
-        `${created.name} zur Bibliothek hinzugefügt`
+        `${created.name} zur Bibliothek hinzugefügt`,
+`Dodano do biblioteki: ${created.name}`
       )
     );
   };

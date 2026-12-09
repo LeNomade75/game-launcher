@@ -36,6 +36,7 @@ import { api } from "../lib/tauri";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { ActivityHeatmap } from "./ActivityHeatmap";
+import { PluginsPanel } from "./PluginsPanel";
 import {
   ActivityKpiGrid,
   ActivityPerformanceGauge,
@@ -51,6 +52,7 @@ export type SettingsTab =
   | "captures"
   | "boost"
   | "local"
+  | "plugins"
   | "appearance"
   | "system";
 
@@ -59,6 +61,7 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "captures", label: "Captures" },
   { id: "boost", label: "Performance" },
   { id: "local", label: "Jeux locaux" },
+  { id: "plugins", label: "Plugins" },
   { id: "appearance", label: "Apparence" },
   { id: "system", label: "Système" },
 ];
@@ -90,7 +93,7 @@ const PALETTES: { id: AccentPalette; label: string; sw: string[] }[] = [
 
 const CALM: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
-function CorbelSwitch({
+export function CorbelSwitch({
   on,
   onChange,
   label,
@@ -151,6 +154,7 @@ function HotkeyRecorder({
   value: string;
   onChange: (next: string) => void;
 }) {
+  const { pick } = useI18n();
   const [listening, setListening] = useState(false);
 
   useEffect(() => {
@@ -197,7 +201,7 @@ function HotkeyRecorder({
           <button
             type="button"
             onClick={() => onChange("")}
-            aria-label="Clear hotkey"
+            aria-label={pick("Effacer le raccourci", "Clear hotkey", "Borrar atajo", "Tastenkürzel löschen", "Wyczyść skrót")}
             className="w-8 h-8 rounded-full flex items-center justify-center text-white/45 hover:text-white hover:bg-white/10 transition"
           >
             <X className="w-3.5 h-3.5" />
@@ -272,6 +276,8 @@ export function SettingsView({
         return pick("Performance", "Performance", "Rendimiento", "Leistung");
       case "local":
         return pick("Jeux locaux", "Local games", "Juegos locales", "Lokale Spiele");
+      case "plugins":
+        return pick("Plugins", "Plugins", "Plugins", "Plugins", "Pluginy");
       case "appearance":
         return pick("Apparence", "Appearance", "Apariencia", "Darstellung");
       default:
@@ -350,7 +356,7 @@ export function SettingsView({
     const selected = await open({
       directory: true,
       multiple: false,
-      title: "Choisir le dossier d'enregistrement des captures",
+      title: pick("Choisir le dossier d'enregistrement des captures", "Choose the captures save folder", "Elegir la carpeta de capturas", "Speicherordner für Aufnahmen wählen", "Wybierz folder zapisu nagrań"),
     });
     if (typeof selected === "string" && selected) {
       await applyCapturePatch({ custom_captures_dir: selected });
@@ -367,8 +373,13 @@ export function SettingsView({
   const handleBrowseExe = async () => {
     const selected = await open({
       multiple: false,
-      title: "Sélectionner l'exécutable (.exe)",
-      filters: [{ name: "Exécutable Windows", extensions: ["exe"] }],
+      title: pick("Sélectionner l'exécutable (.exe)", "Select the executable (.exe)", "Seleccionar el ejecutable (.exe)", "Ausführbare Datei (.exe) wählen", "Wybierz plik wykonywalny (.exe)"),
+      filters: [
+        {
+          name: pick("Exécutable Windows", "Windows executable", "Ejecutable de Windows", "Windows-Programm", "Plik wykonywalny Windows"),
+          extensions: ["exe"],
+        },
+      ],
     });
     if (typeof selected === "string" && selected) {
       setExePath(selected);
@@ -382,7 +393,7 @@ export function SettingsView({
   const handleBrowseImage = async (target: "hero" | "cover") => {
     const selected = await open({
       multiple: false,
-      title: "Sélectionner une image",
+      title: pick("Sélectionner une image", "Select an image", "Seleccionar una imagen", "Bild auswählen", "Wybierz obraz"),
       filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
     });
     if (typeof selected === "string" && selected) {
@@ -453,7 +464,7 @@ export function SettingsView({
 
           <div
             role="tablist"
-            aria-label="Sections des paramètres"
+            aria-label={pick("Sections des paramètres", "Settings sections", "Secciones de ajustes", "Einstellungsbereiche", "Sekcje ustawień")}
             className="relative inline-grid auto-cols-fr grid-flow-col rounded-full bg-white/[0.06] p-[3px]"
           >
             <span
@@ -492,7 +503,7 @@ export function SettingsView({
 
         <button
           onClick={onClose}
-          title="Fermer (Échap)"
+          title={pick("Fermer (Échap)", "Close (Esc)", "Cerrar (Esc)", "Schließen (Esc)", "Zamknij (Esc)")}
           className="w-8 h-8 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition"
         >
           <X className="w-4 h-4" />
@@ -1309,7 +1320,8 @@ export function SettingsView({
                           `Joue un discret signal sonore quand ${settings.capture.screenshot_hotkey || "F8"}/${settings.capture.clip_hotkey || "F9"} capture en jeu`,
                           `Plays a subtle chime when ${settings.capture.screenshot_hotkey || "F8"}/${settings.capture.clip_hotkey || "F9"} captures in-game`,
                           `Reproduce un aviso sutil cuando ${settings.capture.screenshot_hotkey || "F8"}/${settings.capture.clip_hotkey || "F9"} captura en juego`,
-                          `Spielt einen dezenten Ton, wenn ${settings.capture.screenshot_hotkey || "F8"}/${settings.capture.clip_hotkey || "F9"} im Spiel aufnimmt`
+                          `Spielt einen dezenten Ton, wenn ${settings.capture.screenshot_hotkey || "F8"}/${settings.capture.clip_hotkey || "F9"} im Spiel aufnimmt`,
+`Odtwarza delikatny dźwięk, gdy ${settings.capture.screenshot_hotkey || "F8"}/${settings.capture.clip_hotkey || "F9"} zapisuje nagranie w grze`
                         )}
                       </div>
                     </div>
@@ -1714,7 +1726,7 @@ export function SettingsView({
                         <p className="text-xs text-white/45 mt-1">
                           {boostStatus
                             ? `${boostStatus.cpu_topology.label} · ${boostStatus.power_plan_name}`
-                            : "Optimisation système Win32 · 100% compatible anti-cheats"}
+                            : pick("Optimisation système Win32 · 100% compatible anti-cheats", "Win32 system optimization · 100% anti-cheat safe", "Optimización del sistema Win32 · 100% compatible con anti-cheats", "Win32-Systemoptimierung · 100% Anti-Cheat-sicher", "Optymalizacja systemu Win32 · w 100% bezpieczna dla anti-cheatów")}
                         </p>
                       </div>
                     </div>
@@ -1757,8 +1769,8 @@ export function SettingsView({
                         </div>
                         <span className="text-[11px] text-white/40">
                           {boostStatus.timer_resolution_ms <= 1.2
-                            ? "Haute précision"
-                            : "Standard Windows"}
+                            ? pick("Haute précision", "High precision", "Alta precisión", "Hohe Präzision", "Wysoka precyzja")
+                            : pick("Standard Windows", "Windows default", "Estándar de Windows", "Windows-Standard", "Domyślny Windows")}
                         </span>
                       </div>
 
@@ -1792,7 +1804,7 @@ export function SettingsView({
                           <span className="text-xs font-normal text-white/45">%</span>
                         </div>
                         <span className="text-[11px] text-white/40 truncate">
-                          {boostStatus.boosted_pids_count} prioritaire ·{" "}
+                          {boostStatus.boosted_pids_count} {pick("prioritaire(s)", "prioritized", "priorizado(s)", "priorisiert", "z priorytetem")} ·{" "}
                           {boostStatus.eco_qos_apps_count} EcoQoS
                         </span>
                       </div>
@@ -1804,7 +1816,7 @@ export function SettingsView({
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
                           {(
                             [
-                              ["Mode Jeu", boostStatus.game_mode_enabled],
+                              [pick("Mode Jeu", "Game Mode", "Modo Juego", "Spielmodus", "Tryb gry"), boostStatus.game_mode_enabled],
                               ["HAGS", boostStatus.hags_enabled],
                               ["DirectFlip", boostStatus.direct_flip_enabled],
                               ["Raw Mouse", boostStatus.mouse_accel_disabled],
@@ -1834,14 +1846,14 @@ export function SettingsView({
                     <div className="flex items-center gap-3.5">
                       <CorbelSwitch
                         on={boostCfg.realtime_boost ?? true}
-                        label="Mode Boost Temps Réel"
+                        label={pick("Mode Boost Temps Réel", "Real-time Boost mode", "Modo Boost en tiempo real", "Echtzeit-Boost-Modus", "Tryb Boost w czasie rzeczywistym")}
                         onChange={(next) =>
                           void applyBoostPatch({ realtime_boost: next })
                         }
                       />
                       <div>
                         <div className="text-sm font-medium text-white">
-                          Boost temps réel continu
+                          {pick("Boost temps réel continu", "Continuous real-time Boost", "Boost continuo en tiempo real", "Kontinuierlicher Echtzeit-Boost", "Ciągły Boost w czasie rzeczywistym")}
                         </div>
                         <div className="text-xs text-white/45">
                           {pick(
@@ -1934,7 +1946,8 @@ export function SettingsView({
                         `Caches nettoyés · ${cleanResult.files_removed} fichier(s) · ${cleanResult.freed_mb} Mo récupérés`,
                         `Caches cleaned · ${cleanResult.files_removed} file(s) · ${cleanResult.freed_mb} MB freed`,
                         `Cachés limpiadas · ${cleanResult.files_removed} archivo(s) · ${cleanResult.freed_mb} MB liberados`,
-                        `Caches bereinigt · ${cleanResult.files_removed} Datei(en) · ${cleanResult.freed_mb} MB frei`
+                        `Caches bereinigt · ${cleanResult.files_removed} Datei(en) · ${cleanResult.freed_mb} MB frei`,
+`Wyczyszczono pamięć podręczną · plików: ${cleanResult.files_removed} · zwolniono ${cleanResult.freed_mb} MB`
                       )}
                       {cleanResult.sources_cleaned.length > 0
                         ? ` (${cleanResult.sources_cleaned.join(", ")})`
@@ -2340,7 +2353,7 @@ export function SettingsView({
                     </div>
                     <CorbelSwitch
                       on={boostCfg.disable_mouse_accel ?? false}
-                      label="Désactiver accélération souris"
+                      label={pick("Désactiver accélération souris", "Disable mouse acceleration", "Desactivar aceleración del ratón", "Mausbeschleunigung deaktivieren", "Wyłącz akcelerację myszy")}
                       onChange={(next) =>
                         void applyBoostPatch({ disable_mouse_accel: next })
                       }
@@ -2496,6 +2509,8 @@ export function SettingsView({
                 )}
               </div>
             )}
+
+            {tab === "plugins" && <PluginsPanel onPluginsChanged={onRescanSteam} />}
 
             {tab === "appearance" && (
               <div className="flex flex-col gap-5 pb-6">
@@ -3240,7 +3255,8 @@ export function SettingsView({
                               `${customHeroCount} fond(s) personnalisé(s) enregistré(s)`,
                               `${customHeroCount} custom wallpaper(s) saved`,
                               `${customHeroCount} fondo(s) personalizado(s) guardado(s)`,
-                              `${customHeroCount} benutzerdefinierte(r) Hintergrund(e) gespeichert`
+                              `${customHeroCount} benutzerdefinierte(r) Hintergrund(e) gespeichert`,
+`Zapisane własne tapety: ${customHeroCount}`
                             )
                           : pick(
                               "Aucun fond personnalisé enregistré",

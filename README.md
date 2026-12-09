@@ -17,6 +17,10 @@
 ## Features
 
 - **Unified Multi-Platform Library** — Automatically detects installed games across **Steam**, **Epic Games**, **Riot Games**, **Battle.net**, **Ubisoft Connect**, **EA App**, **GOG Galaxy**, **Xbox / Microsoft Store**, and custom local `.exe` games.
+  - **Epic Games on Linux** — games installed through **Heroic Games Launcher** (native or Flatpak) or the **Legendary** CLI, with store artwork, Heroic playtime, and Wine/Proton process tracking.
+- **Optional Plugins** (Settings → Plugins, all off by default) — **Minecraft** instances as library entries:
+  - **Prism Launcher** (Windows & Linux, incl. Flatpak) — PLAY launches the instance directly.
+  - **CurseForge** and **Modrinth App** (Windows) — PLAY opens the app; playtime is tracked from the instance's Java process.
 - **Kuro HyperBoost Engine** — Real-time Windows performance optimizer (100% anti-cheat safe):
   - Dynamic **ProBalance** CPU governor & **Windows 11 EcoQoS** background containment
   - Hybrid **P-Cores / CCD0 CPU Sets** affinity
@@ -29,7 +33,7 @@
   - Dual-track game audio + denoised microphone, custom video player with timeline bookmarks & trimming, and 1-click **Discord Webhook** sharing
 - **Activity Analytics & Monthly Wrapped** — 52-week playtime heatmap, weekly activity gauge, per-game breakdown, hourly habit matrix, storage donut, and monthly recap card.
 - **Native Discord Rich Presence** — Built-in local Discord IPC showing your active game and session timer, with **Join the Discord** and **Website** buttons.
-- **Multi-Language UI** — Instant switching between **Français**, **English**, **Español**, and **Deutsch** in **Settings → System**.
+- **Multi-Language UI** — Instant switching between **Français**, **English**, **Español**, **Deutsch**, and **Polski** in **Settings → System**. Steam store text and achievements follow the selected language.
 
 ---
 

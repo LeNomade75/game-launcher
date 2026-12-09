@@ -286,6 +286,9 @@ pub struct AppSettings {
     pub game_boost_profiles: HashMap<String, String>,
     #[serde(default)]
     pub game_launch_args: HashMap<String, String>,
+    /// Optional plugins turned on by the user (see plugins.rs).
+    #[serde(default)]
+    pub enabled_plugins: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -322,6 +325,7 @@ impl Default for AppSettings {
             boost: BoostSettings::default(),
             game_boost_profiles: HashMap::new(),
             game_launch_args: HashMap::new(),
+            enabled_plugins: Vec::new(),
         }
     }
 }

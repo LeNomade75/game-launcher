@@ -321,6 +321,7 @@ mod tests {
         assert_eq!(match_highlight_keyword("Overwatch 2", "Éliminé Hanzo"), None);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn test_winrt_ocr_engine_initializes() {
         let engine = OcrEngine::TryCreateFromUserProfileLanguages();

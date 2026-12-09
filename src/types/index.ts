@@ -2,7 +2,7 @@ export type AccentPalette = "mono" | "ocean" | "sage" | "amber";
 export type GlassIntensity = "subtle" | "normal" | "strong";
 export type HeroVignette = "light" | "normal" | "dark";
 export type LibrarySortMode = "recent" | "playtime" | "name" | "size";
-export type AppLanguage = "fr" | "en" | "es" | "de";
+export type AppLanguage = "fr" | "en" | "es" | "de" | "pl";
 export type GameSource =
   | "steam"
   | "epic"
@@ -12,6 +12,9 @@ export type GameSource =
   | "ea"
   | "gog"
   | "xbox"
+  | "prism"
+  | "curseforge"
+  | "modrinth"
   | "local";
 export type ProfileStatusMode = "auto" | "online" | "busy" | "away" | "offline";
 export type ProfileAccentRing =
@@ -150,6 +153,7 @@ export interface AppSettings {
   boost?: BoostSettings;
   game_boost_profiles?: Record<string, string>;
   game_launch_args?: Record<string, string>;
+  enabled_plugins?: string[];
 }
 
 export interface SteamProfile {
@@ -331,3 +335,16 @@ export interface CacheCleanResult {
 }
 
 export type ViewMode = "hero" | "library" | "captures" | "settings";
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  category: string;
+  platforms: string[];
+  supported: boolean;
+  enabled: boolean;
+  detected: boolean;
+  data_path: string | null;
+  instance_count: number;
+  direct_launch: boolean;
+}

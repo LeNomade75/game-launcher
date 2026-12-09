@@ -39,6 +39,7 @@ function LibraryCard({
   onStop: () => void;
   onToggleFavorite: () => void;
 }) {
+  const { pick } = useI18n();
   const [imgIdx, setImgIdx] = useState(0);
 
   const candidates = useMemo(() => {
@@ -92,7 +93,11 @@ function LibraryCard({
             e.stopPropagation();
             onToggleFavorite();
           }}
-          title={game.is_favorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+          title={
+            game.is_favorite
+              ? pick("Retirer des favoris", "Remove from favorites", "Quitar de favoritos", "Aus Favoriten entfernen", "Usuń z ulubionych")
+              : pick("Ajouter aux favoris", "Add to favorites", "Añadir a favoritos", "Zu Favoriten hinzufügen", "Dodaj do ulubionych")
+          }
           className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-200 ${
             game.is_favorite
               ? "bg-black/60 text-amber-400 opacity-100"
@@ -111,7 +116,7 @@ function LibraryCard({
               e.stopPropagation();
               onStop();
             }}
-            title={`Arrêter ${game.name}`}
+            title={`${pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")} ${game.name}`}
             className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg transition-all duration-200 hover:bg-zinc-100 hover:scale-105"
           >
             <Square className="w-3 h-3 fill-current rounded-[2px]" strokeWidth={2} />
@@ -122,7 +127,7 @@ function LibraryCard({
               e.stopPropagation();
               onPlay();
             }}
-            title={`Lancer ${game.name}`}
+            title={`${pick("Lancer", "Launch", "Iniciar", "Starten", "Uruchom")} ${game.name}`}
             className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 hover:scale-105"
           >
             <Play className="w-3.5 h-3.5 fill-current ml-0.5" />

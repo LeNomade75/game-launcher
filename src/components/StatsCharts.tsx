@@ -147,10 +147,11 @@ export function getDailySeries(
 }
 
 function DeltaBadge({ pct }: { pct: number | null }) {
+  const { pick } = useI18n();
   if (pct === null || !Number.isFinite(pct)) {
     return (
       <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/[0.08] text-[10px] font-semibold text-white/60 tabular-nums">
-        En direct
+        {pick("En direct", "Live", "En vivo", "Live", "Na żywo")}
       </span>
     );
   }
@@ -210,6 +211,7 @@ export function ActivityKpiGrid({
       en: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
       es: ["Dom.", "Lun.", "Mar.", "Mié.", "Jue.", "Vie.", "Sáb."],
       de: ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."],
+      pl: ["Nd.", "Pn.", "Wt.", "Śr.", "Cz.", "Pt.", "So."],
     };
     const weekdays = weekdaysByLang[lang];
     return series7.map((_, idx) => {
@@ -793,14 +795,16 @@ export function ActivityPerformanceGauge({
           `Régularité · ${stats.activeDays7}/7 jours actifs`,
           `Consistency · ${stats.activeDays7}/7 active days`,
           `Regularidad · ${stats.activeDays7}/7 días activos`,
-          `Regelmäßigkeit · ${stats.activeDays7}/7 aktive Tage`
+          `Regelmäßigkeit · ${stats.activeDays7}/7 aktive Tage`,
+`Regularność · ${stats.activeDays7}/7 aktywnych dni`
         )
       : focusMetric === "volume"
         ? pick(
             `Volume hebdomadaire · ${formatMinutesShort(stats.weekMins)}`,
             `Weekly volume · ${formatMinutesShort(stats.weekMins)}`,
             `Volumen semanal · ${formatMinutesShort(stats.weekMins)}`,
-            `Wochenvolumen · ${formatMinutesShort(stats.weekMins)}`
+            `Wochenvolumen · ${formatMinutesShort(stats.weekMins)}`,
+`Objętość tygodnia · ${formatMinutesShort(stats.weekMins)}`
           )
         : stats.score >= 75
           ? pick("Rythme intense", "Intense pace", "Ritmo intenso", "Intensives Tempo")
@@ -821,21 +825,24 @@ export function ActivityPerformanceGauge({
           `Vous avez joué ${stats.activeDays7} jour${stats.activeDays7 > 1 ? "s" : ""} sur les 7 derniers jours (${stats.regularityPts} points sur 50 possibles).`,
           `You played on ${stats.activeDays7} of the last 7 days (${stats.regularityPts} out of 50 points).`,
           `Jugaste ${stats.activeDays7} día${stats.activeDays7 > 1 ? "s" : ""} en los últimos 7 días (${stats.regularityPts} de 50 puntos).`,
-          `Du hast an ${stats.activeDays7} der letzten 7 Tage gespielt (${stats.regularityPts} von 50 Punkten).`
+          `Du hast an ${stats.activeDays7} der letzten 7 Tage gespielt (${stats.regularityPts} von 50 Punkten).`,
+`Grano w ${stats.activeDays7} z ostatnich 7 dni (${stats.regularityPts} z 50 punktów).`
         )
       : focusMetric === "volume"
         ? pick(
             `Cumul de ${formatMinutesShort(stats.weekMins)} cette semaine par rapport à un palier de 14h (${stats.volumePts} points sur 50).`,
             `Total of ${formatMinutesShort(stats.weekMins)} this week toward a 14h target (${stats.volumePts} of 50 points).`,
             `Total de ${formatMinutesShort(stats.weekMins)} esta semana frente a un objetivo de 14h (${stats.volumePts} de 50 puntos).`,
-            `Insgesamt ${formatMinutesShort(stats.weekMins)} diese Woche gegenüber einem 14h-Ziel (${stats.volumePts} von 50 Punkten).`
+            `Insgesamt ${formatMinutesShort(stats.weekMins)} diese Woche gegenüber einem 14h-Ziel (${stats.volumePts} von 50 Punkten).`,
+`Łącznie ${formatMinutesShort(stats.weekMins)} w tym tygodniu przy celu 14 h (${stats.volumePts} z 50 punktów).`
           )
         : stats.weekMins > 0 && stats.topGameName
           ? pick(
               `${stats.topGameName} représente ${stats.topPct}% de votre temps sur 7 jours (${formatMinutesShort(stats.weekMins)} sur ${stats.activeDays7} j. actifs).`,
               `${stats.topGameName} accounts for ${stats.topPct}% of your 7-day playtime (${formatMinutesShort(stats.weekMins)} across ${stats.activeDays7} active days).`,
               `${stats.topGameName} representa el ${stats.topPct}% de tu tiempo en 7 días (${formatMinutesShort(stats.weekMins)} en ${stats.activeDays7} días activos).`,
-              `${stats.topGameName} macht ${stats.topPct}% deiner 7-Tage-Spielzeit aus (${formatMinutesShort(stats.weekMins)} an ${stats.activeDays7} aktiven Tagen).`
+              `${stats.topGameName} macht ${stats.topPct}% deiner 7-Tage-Spielzeit aus (${formatMinutesShort(stats.weekMins)} an ${stats.activeDays7} aktiven Tagen).`,
+`${stats.topGameName} to ${stats.topPct}% Twojego czasu gry z 7 dni (${formatMinutesShort(stats.weekMins)} w ${stats.activeDays7} aktywnych dniach).`
             )
           : pick(
               "Lancez un jeu Steam, Epic ou local pour enregistrer vos statistiques en direct.",
@@ -865,7 +872,8 @@ export function ActivityPerformanceGauge({
               `Indice d'activité : ${displayScore} sur ${scoreCap}`,
               `Activity index: ${displayScore} out of ${scoreCap}`,
               `Índice de actividad: ${displayScore} de ${scoreCap}`,
-              `Aktivitätsindex: ${displayScore} von ${scoreCap}`
+              `Aktivitätsindex: ${displayScore} von ${scoreCap}`,
+`Wskaźnik aktywności: ${displayScore} z ${scoreCap}`
             )}
             onMouseLeave={() => setHoveredTick(null)}
           >
@@ -979,7 +987,8 @@ export function ActivityPerformanceGauge({
                     `sur ${scoreCap} points`,
                     `out of ${scoreCap} points`,
                     `de ${scoreCap} puntos`,
-                    `von ${scoreCap} Punkten`
+                    `von ${scoreCap} Punkten`,
+`z ${scoreCap} punktów`
                   )}
             </span>
           </div>
@@ -1388,12 +1397,14 @@ const WEEKDAY_LABELS_BY_LANG = {
   en: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
   es: ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"],
   de: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+  pl: ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"],
 };
 const DAYPART_LABELS_BY_LANG = {
   fr: ["00h – 08h", "08h – 12h", "12h – 18h", "18h – 00h"],
   en: ["00:00 – 08:00", "08:00 – 12:00", "12:00 – 18:00", "18:00 – 00:00"],
   es: ["00h – 08h", "08h – 12h", "12h – 18h", "18h – 00h"],
   de: ["00 – 08 Uhr", "08 – 12 Uhr", "12 – 18 Uhr", "18 – 00 Uhr"],
+  pl: ["00:00 – 08:00", "08:00 – 12:00", "12:00 – 18:00", "18:00 – 00:00"],
 };
 
 export function PlaytimeByHourHeatmap({
@@ -1580,7 +1591,8 @@ export function StorageBreakdownDonut({
             `${formatSize(totalBytes)} occupés au total`,
             `${formatSize(totalBytes)} used in total`,
             `${formatSize(totalBytes)} ocupados en total`,
-            `${formatSize(totalBytes)} insgesamt belegt`
+            `${formatSize(totalBytes)} insgesamt belegt`,
+`Łącznie zajęte: ${formatSize(totalBytes)}`
           )}
         </p>
       </div>
@@ -1773,12 +1785,14 @@ const WRAPPED_DAY_NAMES_BY_LANG = {
   en: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
   es: ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"],
   de: ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
+  pl: ["Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela"],
 };
 const WRAPPED_SLOT_NAMES_BY_LANG = {
   fr: ["Nuit (0h-8h)", "Matin (8h-12h)", "Après-midi", "Soirée"],
   en: ["Night (12am-8am)", "Morning (8am-12pm)", "Afternoon", "Evening"],
-  es: ["Noche (0h-8h)", "Mañana (8h-12h)", "Tarde", "Noche"],
-  de: ["Nacht (0-8 Uhr)", "Morgen (8-12 Uhr)", "Nachmittag", "Abend"],
+  es: ["Madrugada (0h-8h)", "Mañana (8h-12h)", "Tarde", "Noche"],
+  de: ["Nacht (0-8 Uhr)", "Vormittag (8-12 Uhr)", "Nachmittag", "Abend"],
+  pl: ["Noc (0:00-8:00)", "Rano (8:00-12:00)", "Popołudnie", "Wieczór"],
 };
 
 function monthKeyOffset(offsetMonths: number, locale: string): { ym: string; label: string } {
@@ -1992,7 +2006,8 @@ export function MonthlyWrappedCard({
             `Aucune session enregistrée pour ${currentMonth.label}.`,
             `No sessions recorded for ${currentMonth.label}.`,
             `No hay sesiones registradas para ${currentMonth.label}.`,
-            `Keine Sitzungen für ${currentMonth.label} aufgezeichnet.`
+            `Keine Sitzungen für ${currentMonth.label} aufgezeichnet.`,
+`Brak zapisanych sesji w okresie: ${currentMonth.label}.`
           )}
         </div>
       ) : (

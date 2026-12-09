@@ -13,6 +13,16 @@ import type { Game, GameAchievementsSummary, GameDetails } from "../types";
 import { api, formatLastPlayed, formatMinutesShort, formatPlaytime, resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS } from "../lib/platforms";
 import { useI18n } from "../lib/i18n";
+
+/** ISO dates (Epic) are formatted in the UI language; Steam already sends localized text. */
+function formatReleaseDate(raw: string | undefined, locale: string): string {
+  const value = raw?.trim();
+  if (!value) return "—";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return value;
+  const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return date.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+}
 import { sumDaysInWindow } from "./StatsCharts";
 
 interface GameDossierProps {
@@ -166,13 +176,15 @@ export function GameDossier({
                       `Exécutable local situé dans ${game.exe_path ?? "votre disque"}.`,
                       `Local executable located at ${game.exe_path ?? "your disk"}.`,
                       `Ejecutable local ubicado en ${game.exe_path ?? "tu disco"}.`,
-                      `Lokale Datei unter ${game.exe_path ?? "deinem Laufwerk"}.`
+                      `Lokale Datei unter ${game.exe_path ?? "deinem Laufwerk"}.`,
+`Lokalny plik wykonywalny: ${game.exe_path ?? "na Twoim dysku"}.`
                     )
                   : pick(
                       `Description ${PLATFORM_LABELS[game.source] ?? game.source} indisponible hors ligne.`,
                       `${PLATFORM_LABELS[game.source] ?? game.source} description unavailable offline.`,
                       `Descripción de ${PLATFORM_LABELS[game.source] ?? game.source} no disponible sin conexión.`,
-                      `${PLATFORM_LABELS[game.source] ?? game.source}-Beschreibung offline nicht verfügbar.`
+                      `${PLATFORM_LABELS[game.source] ?? game.source}-Beschreibung offline nicht verfügbar.`,
+`Opis z ${PLATFORM_LABELS[game.source] ?? game.source} jest niedostępny offline.`
                     )}
               </p>
             )}
@@ -223,7 +235,7 @@ export function GameDossier({
             <div>
               <div className="text-[11px] text-white/45">{pick("Sortie", "Release", "Lanzamiento", "Erscheinung")}</div>
               <div className="text-xs font-semibold text-white mt-0.5 truncate">
-                {details?.release_date || "—"}
+                {formatReleaseDate(details?.release_date, locale)}
               </div>
             </div>
           </div>
@@ -395,7 +407,7 @@ export function GameDossier({
                   <button
                     key={shotUrl}
                     onClick={() => void onSetCustomHero(game.id, shotUrl)}
-                    title="Définir comme fond d'écran"
+                    title={pick("Définir comme fond d'écran", "Set as wallpaper", "Usar como fondo", "Als Hintergrund festlegen", "Ustaw jako tapetę")}
                     className={`group relative aspect-video rounded-xl overflow-hidden bg-zinc-900 transition-transform duration-200 hover:scale-[1.02] ${
                       isSelected ? "ring-2 ring-white" : ""
                     }`}

@@ -11,7 +11,7 @@ use crate::capture;
 use crate::discord_rpc;
 use crate::epic_local::{
     detect_epic_data_path, epic_known_process_names, epic_launch_uri, find_epic_direct_launch,
-    get_epic_game_details, is_ignored_epic_helper_process, scan_epic_games,
+    get_epic_game_details, is_ignored_epic_helper_process, launch_legendary_game, scan_epic_games,
 };
 use crate::launchers_local::{
     curated_external_artwork, get_external_game_details, is_external_launcher_source,
@@ -25,6 +25,8 @@ use crate::models::{
 };
 use crate::optimizer;
 use crate::overlay::{self, OverlayToastPayload};
+use crate::plugins::{self, PluginInfo};
+use crate::proc_scan::{is_launcher_frontend, ProcSnapshot};
 use crate::steam_api::{
     fetch_auto_steam_social, fetch_game_achievements, fetch_game_details, fetch_hd_backdrop,
 };
@@ -68,7 +70,15 @@ pub fn get_steam_path() -> Option<String> {
 
 #[tauri::command]
 pub fn get_epic_path() -> Option<String> {
-    detect_epic_data_path().map(|p| p.to_string_lossy().to_string())
+    detect_epic_data_path()
+        .or_else(|| {
+            // Linux: Heroic / Legendary config folder.
+            crate::epic_local::legendary_sources()
+                .into_iter()
+                .next()
+                .map(|s| s.config_dir)
+        })
+        .map(|p| p.to_string_lossy().to_string())
 }
 
 fn normalize_game_title(name: &str) -> String {
@@ -112,6 +122,13 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             title_index.insert(title_key, games.len());
         }
         games.push(g);
+    }
+    // Plugin games (e.g. Minecraft instances) are never merged by title: two
+    // launchers can hold instances with the same name.
+    for g in plugins::scan_plugin_games(&settings.enabled_plugins) {
+        if seen_ids.insert(g.id.clone()) {
+            games.push(g);
+        }
     }
     let steam_path_opt = detect_steam_path();
     let playtime_map = match (&steam_path_opt, detect_active_steam_account()) {
@@ -256,6 +273,8 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             g.tag = "Xbox".to_string();
         } else if g.source == "local" {
             g.tag = "Local".to_string();
+        } else if plugins::is_plugin_source(&g.source) {
+            // Keep the plugin's own tag (e.g. "Prism · 1.20.1 · Fabric").
         } else if g.last_played > 0 {
             g.tag = "Récent".to_string();
         } else {
@@ -324,6 +343,17 @@ pub fn launch_game(
             .map(|g| g.name.clone())
             .unwrap_or_else(|| id.clone());
 
+        // Linux: games installed through Heroic / Legendary.
+        if let Some(result) = launch_legendary_game(&id, custom_args.as_deref()) {
+            trigger_launch_boost_if_enabled(&settings, &id, gname, exe_path.clone());
+            result?;
+            settings.game_last_played.insert(id, now_unix());
+            let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
+            *entry = entry.saturating_add(1);
+            let _ = save_settings_to_disk(&app, &settings);
+            return Ok(());
+        }
+
         if let Some((exe, dir, mut args)) = find_epic_direct_launch(&id) {
             trigger_launch_boost_if_enabled(
                 &settings,
@@ -351,6 +381,20 @@ pub fn launch_game(
             crate::platform::open_uri(&uri)
                 .map_err(|e| format!("Impossible de lancer Epic Games ({uri}): {e}"))?;
         }
+        settings.game_last_played.insert(id, now_unix());
+        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        let _ = save_settings_to_disk(&app, &settings);
+        return Ok(());
+    }
+
+    if plugins::is_plugin_source(&source) {
+        let game = plugins::scan_plugin_games(&settings.enabled_plugins)
+            .into_iter()
+            .find(|g| g.id == id)
+            .ok_or_else(|| "Instance introuvable (plugin désactivé ?)".to_string())?;
+        trigger_launch_boost_if_enabled(&settings, &id, game.name.clone(), None);
+        plugins::launch_plugin_game(&game)?;
         settings.game_last_played.insert(id, now_unix());
         let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
         *entry = entry.saturating_add(1);
@@ -599,7 +643,66 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
         }
     }
 
+    // Games only identifiable by command line: Minecraft instances (Java) and,
+    // on Linux, Epic games running under Wine/Proton via Heroic/Legendary.
+    let plugin_games = plugins::scan_plugin_games(&settings.enabled_plugins);
+    let cmdline_epic: Vec<&Game> = if cfg!(target_os = "linux") {
+        epic_games.iter().filter(|g| g.install_dir.is_some()).collect()
+    } else {
+        Vec::new()
+    };
+    if !plugin_games.is_empty() || !cmdline_epic.is_empty() {
+        let snapshot = ProcSnapshot::capture();
+        for g in &plugin_games {
+            let pids = plugins::plugin_game_pids(g, &snapshot);
+            if !pids.is_empty() {
+                running_ids.insert(g.id.clone());
+                matched_pids.extend(pids);
+            }
+        }
+        for g in cmdline_epic {
+            let pids = cmdline_game_pids(g, &snapshot);
+            if !pids.is_empty() {
+                running_ids.insert(g.id.clone());
+                matched_pids.extend(pids);
+            }
+        }
+    }
+
     (running_ids.into_iter().collect(), matched_pids.into_iter().collect())
+}
+
+#[tauri::command]
+/// Processes whose command line / cwd points inside the game's install folder,
+/// excluding launcher front-ends (Heroic, Legendary, wineserver...).
+fn cmdline_game_pids(game: &Game, snapshot: &ProcSnapshot) -> Vec<u32> {
+    let Some(dir) = game.install_dir.as_deref() else {
+        return Vec::new();
+    };
+    snapshot.pids_referencing_dir(Path::new(dir), |e| !is_launcher_frontend(e))
+}
+
+#[tauri::command]
+pub fn get_plugins(app: AppHandle) -> Vec<PluginInfo> {
+    plugins::list_plugins(&load_settings(&app).enabled_plugins)
+}
+
+#[tauri::command]
+pub fn set_plugin_enabled(
+    app: AppHandle,
+    id: String,
+    enabled: bool,
+) -> Result<Vec<PluginInfo>, String> {
+    if !plugins::is_known_plugin(&id) {
+        return Err(format!("Unknown plugin: {id}"));
+    }
+    let mut settings = load_settings(&app);
+    settings.enabled_plugins.retain(|p| p != &id);
+    if enabled {
+        settings.enabled_plugins.push(id);
+    }
+    save_settings_to_disk(&app, &settings)?;
+    Ok(plugins::list_plugins(&settings.enabled_plugins))
 }
 
 #[tauri::command]
@@ -623,7 +726,14 @@ pub fn stop_game(
 
     let mut target_pids: Vec<u32> = Vec::new();
 
-    if source == "steam" {
+    if plugins::is_plugin_source(&source) {
+        let settings = load_settings(&app);
+        let game = plugins::scan_plugin_games(&settings.enabled_plugins)
+            .into_iter()
+            .find(|g| g.id == id)
+            .ok_or_else(|| "Instance introuvable".to_string())?;
+        target_pids = plugins::plugin_game_pids(&game, &ProcSnapshot::capture());
+    } else if source == "steam" {
         let steam_games = scan_steam_games();
         let dir_prefix = steam_games
             .into_iter()
@@ -650,7 +760,7 @@ pub fn stop_game(
             .install_dir
             .as_ref()
             .map(|dir| format!("{}\\", normalize_win_path(dir).trim_end_matches('\\')));
-        let resolved_exe = exe_path.or(epic_game.exe_path);
+        let resolved_exe = exe_path.or_else(|| epic_game.exe_path.clone());
         let norm_exe = resolved_exe.as_ref().map(|p| normalize_win_path(p));
         let exe_fname = resolved_exe
             .as_ref()
@@ -688,6 +798,14 @@ pub fn stop_game(
                 .unwrap_or(false);
             if by_dir || by_exe || by_fname || by_known {
                 target_pids.push(pid.as_u32());
+            }
+        }
+        if cfg!(target_os = "linux") {
+            // Wine/Proton games only show their path in the command line.
+            for pid in cmdline_game_pids(&epic_game, &ProcSnapshot::capture()) {
+                if !target_pids.contains(&pid) {
+                    target_pids.push(pid);
+                }
             }
         }
     } else if is_external_launcher_source(&source) {
@@ -820,7 +938,7 @@ pub fn update_preferences(
     settings.minimize_on_launch = preferences.minimize_on_launch;
     settings.process_poll_secs = preferences.process_poll_secs.clamp(2, 15);
     settings.language = match preferences.language.trim().to_ascii_lowercase().as_str() {
-        "en" | "es" | "de" | "fr" => preferences.language.trim().to_ascii_lowercase(),
+        "en" | "es" | "de" | "fr" | "pl" => preferences.language.trim().to_ascii_lowercase(),
         _ => "fr".to_string(),
     };
     save_settings_to_disk(&app, &settings)?;
@@ -1057,29 +1175,32 @@ pub async fn get_hd_backdrop(appid: String) -> Option<String> {
 static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<String, GameDetails>>> = OnceLock::new();
 
 #[tauri::command]
-pub async fn get_game_details(appid: String) -> Option<GameDetails> {
+pub async fn get_game_details(app: AppHandle, appid: String) -> Option<GameDetails> {
     let key = appid.trim().to_string();
     if key.is_empty() {
         return None;
     }
+    let lang = load_settings(&app).language;
+    // Details are language dependent (Steam store text, curated descriptions).
+    let cache_key = format!("{lang}|{key}");
 
     let cache = GAME_DETAILS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock() {
-        if let Some(cached) = guard.get(&key) {
+        if let Some(cached) = guard.get(&cache_key) {
             return Some(cached.clone());
         }
     }
 
-    let resolved = if let Some(ext) = get_external_game_details(&key) {
+    let resolved = if let Some(ext) = get_external_game_details(&key, &lang) {
         Some(ext)
     } else if key.contains(':') || key.starts_with("epic_") {
         get_epic_game_details(&key)
     } else {
-        fetch_game_details(&key).await
+        fetch_game_details(&key, &lang).await
     };
     if let Some(ref val) = resolved {
         if let Ok(mut guard) = cache.lock() {
-            guard.insert(key, val.clone());
+            guard.insert(cache_key, val.clone());
         }
     }
     resolved
@@ -1098,18 +1219,20 @@ pub async fn get_game_achievements(
         return None;
     }
 
+    let settings = load_settings(&app);
+    let cache_key = format!("{}|{key}", settings.language);
     let cache = ACHIEVEMENTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock() {
-        if let Some(cached) = guard.get(&key) {
+        if let Some(cached) = guard.get(&cache_key) {
             return Some(cached.clone());
         }
     }
 
-    let api_key = load_settings(&app).steam_api_key;
-    let resolved = fetch_game_achievements(&key, &api_key).await;
+    let resolved =
+        fetch_game_achievements(&key, &settings.steam_api_key, &settings.language).await;
     if let Some(ref val) = resolved {
         if let Ok(mut guard) = cache.lock() {
-            guard.insert(key, val.clone());
+            guard.insert(cache_key, val.clone());
         }
     }
     resolved
@@ -1275,6 +1398,13 @@ pub fn open_game_folder(
                     .map(|p| p.to_string_lossy().to_string())
             })
             .ok_or_else(|| "Dossier d'installation Epic Games introuvable".to_string())?
+    } else if plugins::is_plugin_source(&source) {
+        let settings = load_settings(&app);
+        plugins::scan_plugin_games(&settings.enabled_plugins)
+            .into_iter()
+            .find(|g| g.id == id)
+            .and_then(|g| g.install_dir)
+            .ok_or_else(|| "Instance introuvable".to_string())?
     } else {
         let settings = load_settings(&app);
         let resolved_exe = exe_path.or_else(|| {

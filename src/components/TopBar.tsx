@@ -39,7 +39,7 @@ interface TopBarProps {
   onUpdateProfileCustom: (next: ProfileCustomization) => Promise<void>;
 }
 
-type PickFn = (fr: string, en: string, es?: string, de?: string) => string;
+type PickFn = (fr: string, en: string, es?: string, de?: string, pl?: string) => string;
 
 const DEFAULT_PROFILE_CUSTOM: ProfileCustomization = {
   display_name: "",
@@ -113,7 +113,7 @@ function resolveStatusDisplay(
   custom: ProfileCustomization
 ): { dotClass: string; text: string } {
   const lang = getActiveLanguage();
-  const pk: PickFn = (fr, en, es, de) => pickText(lang, fr, en, es, de);
+  const pk: PickFn = (fr, en, es, de, pl) => pickText(lang, fr, en, es, de, pl);
   const manualText = custom.status_text.trim();
   if (custom.status_mode !== "auto") {
     switch (custom.status_mode) {
@@ -292,8 +292,8 @@ export function TopBar({
       multiple: false,
       title:
         target === "avatar_path"
-          ? "Choisir un avatar personnalisé"
-          : "Choisir une bannière de profil",
+          ? pickText(getActiveLanguage(), "Choisir un avatar personnalisé", "Choose a custom avatar", "Elegir un avatar personalizado", "Eigenen Avatar wählen", "Wybierz własny awatar")
+          : pickText(getActiveLanguage(), "Choisir une bannière de profil", "Choose a profile banner", "Elegir un banner de perfil", "Profilbanner wählen", "Wybierz baner profilu"),
       filters: [
         { name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] },
       ],
@@ -450,7 +450,7 @@ export function TopBar({
                     {draftBanner ? (
                       <img
                         src={draftBanner}
-                        alt="Bannière de profil"
+                        alt={pickText(getActiveLanguage(), "Bannière de profil", "Profile banner", "Banner de perfil", "Profilbanner", "Baner profilu")}
                         className="w-full h-full object-cover"
                       />
                     ) : (
