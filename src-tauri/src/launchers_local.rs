@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 #[cfg(target_os = "windows")]
-use winreg::enums::HKEY_LOCAL_MACHINE;
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 #[cfg(target_os = "windows")]
 use winreg::RegKey;
 
@@ -441,18 +441,15 @@ pub fn parse_riot_installs_json(raw: &str) -> (Option<String>, Vec<(String, Stri
                 .to_ascii_lowercase()
                 .replace('\\', "/");
             let dir_trimmed = dir_norm.trim_end_matches('/');
-            let product = if dir_trimmed.ends_with("/league of legends")
-                || dir_trimmed.contains("/league of legends")
+            let product = if dir_trimmed.contains("league of legends")
+                || dir_trimmed.contains("league_of_legends")
             {
                 "league_of_legends"
             } else if dir_trimmed.contains("runeterra") || dir_trimmed.contains("/bacon") {
                 "bacon"
             } else if dir_trimmed.contains("2xko") || dir_trimmed.contains("/lion") {
                 "lion"
-            } else if dir_trimmed.ends_with("/valorant/live")
-                || dir_trimmed.ends_with("/valorant")
-                || dir_trimmed.contains("/valorant/live")
-            {
+            } else if dir_trimmed.contains("valorant") {
                 "valorant"
             } else {
                 continue;
@@ -498,17 +495,13 @@ fn scan_riot_games() -> Vec<Game> {
         }
     }
 
-    // Fallback: inspect Metadata/*.live/*.product_settings.yaml for additional installed Riot titles
+    // Fallback 1: inspect Metadata/*/*.product_settings.yaml for installed Riot titles
     let meta_dir = riot_root.join("Metadata");
     if let Ok(entries) = fs::read_dir(&meta_dir) {
         for entry in entries.flatten() {
             let folder = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if !folder.ends_with(".live") {
-                continue;
-            }
-            let product = folder.trim_end_matches(".live");
+            let product = folder.split('.').next().unwrap_or("");
             if product == "teamfighttactics" {
-                // TFT is launched inside the League of Legends client
                 continue;
             }
             if !matches!(product, "valorant" | "league_of_legends" | "bacon" | "lion") {
@@ -522,7 +515,11 @@ fn scan_riot_games() -> Vec<Game> {
                 let install_dir = yaml.lines().find_map(|line| {
                     let trimmed = line.trim();
                     if let Some(rest) = trimmed.strip_prefix("product_install_full_path:") {
-                        let clean = rest.trim().trim_matches('"').trim_matches('\'').to_string();
+                        let clean = rest
+                            .trim()
+                            .trim_matches('"')
+                            .trim_matches('\'')
+                            .replace('/', "\\");
                         if !clean.is_empty() && Path::new(&clean).exists() {
                             return Some(clean);
                         }
@@ -536,6 +533,103 @@ fn scan_riot_games() -> Vec<Game> {
                         Some(dir),
                         rc_exe.clone().unwrap_or_default(),
                     ));
+                }
+            }
+        }
+    }
+
+    // Fallback 2 (Windows): scan Uninstall Registry for "Riot Game *" keys (HKCU + HKLM)
+    #[cfg(target_os = "windows")]
+    {
+        for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            let root = RegKey::predef(hive);
+            for uninstall_path in [
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            ] {
+                let Ok(ukey) = root.open_subkey(uninstall_path) else {
+                    continue;
+                };
+                for sub_name in ukey.enum_keys().flatten() {
+                    let lower = sub_name.to_ascii_lowercase();
+                    if !lower.starts_with("riot game ") {
+                        continue;
+                    }
+                    let Ok(sub) = ukey.open_subkey(&sub_name) else {
+                        continue;
+                    };
+                    let product = if lower.contains("valorant") {
+                        "valorant"
+                    } else if lower.contains("league_of_legends") || lower.contains("league of legends") {
+                        "league_of_legends"
+                    } else if lower.contains("bacon") || lower.contains("runeterra") {
+                        "bacon"
+                    } else if lower.contains("lion") || lower.contains("2xko") {
+                        "lion"
+                    } else {
+                        continue;
+                    };
+                    if seen_products.contains(product) {
+                        continue;
+                    }
+                    let loc = sub
+                        .get_value::<String, _>("InstallLocation")
+                        .ok()
+                        .map(|s| s.trim().trim_matches('"').replace('/', "\\"))
+                        .filter(|s| !s.is_empty() && Path::new(s).exists());
+                    if let Some(dir) = loc {
+                        if rc_exe.is_none() {
+                            if let Ok(uninst) = sub.get_value::<String, _>("UninstallString") {
+                                if let Some(exe) = clean_exe_path(&uninst) {
+                                    if Path::new(&exe).exists() {
+                                        rc_exe = Some(exe);
+                                    }
+                                }
+                            }
+                        }
+                        seen_products.insert(product.to_string());
+                        products.push((
+                            product.to_string(),
+                            Some(dir),
+                            rc_exe.clone().unwrap_or_default(),
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Fallback 3: probe standard Riot Games drive directories + RiotClientServices.exe
+        for drive in ["C:", "D:", "E:", "F:"] {
+            let base = PathBuf::from(format!(r"{drive}\Riot Games"));
+            if !base.exists() {
+                continue;
+            }
+            if rc_exe.is_none() {
+                let rc_cand = base.join("Riot Client").join("RiotClientServices.exe");
+                if rc_cand.exists() {
+                    rc_exe = Some(rc_cand.to_string_lossy().to_string());
+                }
+            }
+            for (product, rels) in [
+                ("valorant", &[r"VALORANT\live", "VALORANT"][..]),
+                ("league_of_legends", &["League of Legends"][..]),
+                ("bacon", &["LoR"][..]),
+                ("lion", &["2XKO"][..]),
+            ] {
+                if seen_products.contains(product) {
+                    continue;
+                }
+                for rel in rels {
+                    let cand = base.join(rel);
+                    if cand.exists() {
+                        seen_products.insert(product.to_string());
+                        products.push((
+                            product.to_string(),
+                            Some(cand.to_string_lossy().to_string()),
+                            rc_exe.clone().unwrap_or_default(),
+                        ));
+                        break;
+                    }
                 }
             }
         }
@@ -655,86 +749,96 @@ fn find_battlenet_client_exe() -> Option<String> {
 
 #[cfg(target_os = "windows")]
 fn scan_battlenet_games() -> Vec<Game> {
-    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut out = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    for root_path in [
-        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-    ] {
-        let Ok(root) = hklm.open_subkey(root_path) else {
-            continue;
-        };
-        for name_res in root.enum_keys() {
-            let Ok(sub_name) = name_res else {
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        let h = RegKey::predef(hive);
+        for root_path in [
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        ] {
+            let Ok(root) = h.open_subkey(root_path) else {
                 continue;
             };
-            let Ok(sub) = root.open_subkey(&sub_name) else {
-                continue;
-            };
-            let Ok(uninstall) = sub.get_value::<String, _>("UninstallString") else {
-                continue;
-            };
-            if !uninstall.to_ascii_lowercase().contains("blizzard uninstaller") {
-                continue;
-            }
-            let Some(uid) = extract_battlenet_uid(&uninstall) else {
-                continue;
-            };
-            if uid == "battle.net" || uid == "bna" || seen.contains(&uid) {
-                continue;
-            }
+            for name_res in root.enum_keys() {
+                let Ok(sub_name) = name_res else {
+                    continue;
+                };
+                let Ok(sub) = root.open_subkey(&sub_name) else {
+                    continue;
+                };
+                let Ok(uninstall) = sub.get_value::<String, _>("UninstallString") else {
+                    continue;
+                };
+                if !uninstall.to_ascii_lowercase().contains("blizzard uninstaller") {
+                    continue;
+                }
+                let Some(uid) = extract_battlenet_uid(&uninstall) else {
+                    continue;
+                };
+                if uid == "battle.net" || uid == "bna" || seen.contains(&uid) {
+                    continue;
+                }
 
-            let display_name = sub
-                .get_value::<String, _>("DisplayName")
-                .unwrap_or_else(|_| sub_name.clone());
-            let install_dir = sub
-                .get_value::<String, _>("InstallLocation")
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty() && Path::new(s).exists());
-            if install_dir.is_none() {
-                continue;
-            }
+                let display_name = sub
+                    .get_value::<String, _>("DisplayName")
+                    .unwrap_or_else(|_| sub_name.clone());
+                let icon_exe = sub
+                    .get_value::<String, _>("DisplayIcon")
+                    .ok()
+                    .and_then(|s| clean_exe_path(&s))
+                    .filter(|p| Path::new(p).exists());
 
-            let exe_path = sub
-                .get_value::<String, _>("DisplayIcon")
-                .ok()
-                .and_then(|s| clean_exe_path(&s))
-                .filter(|p| Path::new(p).exists())
-                .or_else(|| {
+                let install_dir = sub
+                    .get_value::<String, _>("InstallLocation")
+                    .ok()
+                    .map(|s| s.trim().trim_matches('"').to_string())
+                    .filter(|s| !s.is_empty() && Path::new(s).exists())
+                    .or_else(|| {
+                        icon_exe
+                            .as_deref()
+                            .and_then(|p| Path::new(p).parent())
+                            .map(|p| p.to_string_lossy().to_string())
+                            .filter(|s| !s.is_empty() && Path::new(s).exists())
+                    });
+                if install_dir.is_none() {
+                    continue;
+                }
+
+                let exe_path = icon_exe.or_else(|| {
                     install_dir
                         .as_deref()
                         .and_then(|d| find_main_exe_in_dir(Path::new(d), &display_name))
                 });
 
-            seen.insert(uid.clone());
-            let (hero_url, cover_url) =
-                curated_external_artwork(&uid, &display_name).unwrap_or_default();
-            let size_on_disk = install_dir
-                .as_deref()
-                .map(|d| dir_size_quick(Path::new(d)))
-                .unwrap_or(0);
+                seen.insert(uid.clone());
+                let (hero_url, cover_url) =
+                    curated_external_artwork(&uid, &display_name).unwrap_or_default();
+                let size_on_disk = install_dir
+                    .as_deref()
+                    .map(|d| dir_size_quick(Path::new(d)))
+                    .unwrap_or(0);
 
-            out.push(Game {
-                id: format!("bnet_{uid}"),
-                appid: Some(uid),
-                name: display_name,
-                source: "battlenet".to_string(),
-                size_on_disk,
-                last_played: 0,
-                playtime_minutes: 0,
-                playtime_2weeks_minutes: 0,
-                exe_path,
-                install_dir,
-                hero_url,
-                logo_url: String::new(),
-                cover_url: cover_url.clone(),
-                icon_url: cover_url,
-                is_favorite: false,
-                tag: "Battle.net".to_string(),
-            });
+                out.push(Game {
+                    id: format!("bnet_{uid}"),
+                    appid: Some(uid),
+                    name: display_name,
+                    source: "battlenet".to_string(),
+                    size_on_disk,
+                    last_played: 0,
+                    playtime_minutes: 0,
+                    playtime_2weeks_minutes: 0,
+                    exe_path,
+                    install_dir,
+                    hero_url,
+                    logo_url: String::new(),
+                    cover_url: cover_url.clone(),
+                    icon_url: cover_url,
+                    is_favorite: false,
+                    tag: "Battle.net".to_string(),
+                });
+            }
         }
     }
 
@@ -754,32 +858,45 @@ fn scan_battlenet_games() -> Vec<Game> {
 fn scan_ubisoft_games() -> Vec<Game> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut out = Vec::new();
-    let Ok(installs) = hklm.open_subkey(r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs") else {
-        return out;
-    };
+    let mut seen: HashSet<String> = HashSet::new();
 
-    for id_res in installs.enum_keys() {
-        let Ok(uid) = id_res else {
+    for reg_path in [
+        r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs",
+        r"SOFTWARE\Ubisoft\Launcher\Installs",
+    ] {
+        let Ok(installs) = hklm.open_subkey(reg_path) else {
             continue;
         };
-        let Ok(sub) = installs.open_subkey(&uid) else {
-            continue;
-        };
-        let Ok(dir) = sub.get_value::<String, _>("InstallDir") else {
-            continue;
-        };
-        let clean_dir = dir.trim().trim_end_matches(&['/', '\\'][..]).to_string();
-        if clean_dir.is_empty() || !Path::new(&clean_dir).exists() {
-            continue;
-        }
 
-        let uninstall_path =
-            format!(r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install {uid}");
-        let name = hklm
-            .open_subkey(&uninstall_path)
-            .ok()
-            .and_then(|k| k.get_value::<String, _>("DisplayName").ok())
-            .filter(|s| !s.trim().is_empty())
+        for id_res in installs.enum_keys() {
+            let Ok(uid) = id_res else {
+                continue;
+            };
+            if !seen.insert(uid.clone()) {
+                continue;
+            }
+            let Ok(sub) = installs.open_subkey(&uid) else {
+                continue;
+            };
+            let Ok(dir) = sub.get_value::<String, _>("InstallDir") else {
+                continue;
+            };
+            let clean_dir = dir.trim().trim_end_matches(&['/', '\\'][..]).to_string();
+            if clean_dir.is_empty() || !Path::new(&clean_dir).exists() {
+                continue;
+            }
+
+            let name = [
+                format!(r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install {uid}"),
+                format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install {uid}"),
+            ]
+            .iter()
+            .find_map(|p| {
+                hklm.open_subkey(p)
+                    .ok()
+                    .and_then(|k| k.get_value::<String, _>("DisplayName").ok())
+                    .filter(|s| !s.trim().is_empty())
+            })
             .unwrap_or_else(|| {
                 Path::new(&clean_dir)
                     .file_name()
@@ -787,25 +904,26 @@ fn scan_ubisoft_games() -> Vec<Game> {
                     .unwrap_or_else(|| format!("Ubisoft {uid}"))
             });
 
-        let exe_path = find_main_exe_in_dir(Path::new(&clean_dir), &name);
-        out.push(Game {
-            id: format!("ubisoft_{uid}"),
-            appid: Some(uid),
-            name,
-            source: "ubisoft".to_string(),
-            size_on_disk: dir_size_quick(Path::new(&clean_dir)),
-            last_played: 0,
-            playtime_minutes: 0,
-            playtime_2weeks_minutes: 0,
-            exe_path,
-            install_dir: Some(clean_dir),
-            hero_url: String::new(),
-            logo_url: String::new(),
-            cover_url: String::new(),
-            icon_url: String::new(),
-            is_favorite: false,
-            tag: "Ubisoft".to_string(),
-        });
+            let exe_path = find_main_exe_in_dir(Path::new(&clean_dir), &name);
+            out.push(Game {
+                id: format!("ubisoft_{uid}"),
+                appid: Some(uid),
+                name,
+                source: "ubisoft".to_string(),
+                size_on_disk: dir_size_quick(Path::new(&clean_dir)),
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path,
+                install_dir: Some(clean_dir),
+                hero_url: String::new(),
+                logo_url: String::new(),
+                cover_url: String::new(),
+                icon_url: String::new(),
+                is_favorite: false,
+                tag: "Ubisoft".to_string(),
+            });
+        }
     }
 
     out
@@ -824,53 +942,63 @@ fn scan_ubisoft_games() -> Vec<Game> {
 fn scan_gog_games() -> Vec<Game> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut out = Vec::new();
-    let Ok(games_key) = hklm.open_subkey(r"SOFTWARE\WOW6432Node\GOG.com\Games") else {
-        return out;
-    };
+    let mut seen: HashSet<String> = HashSet::new();
 
-    for gid_res in games_key.enum_keys() {
-        let Ok(gid) = gid_res else {
+    for reg_path in [
+        r"SOFTWARE\WOW6432Node\GOG.com\Games",
+        r"SOFTWARE\GOG.com\Games",
+    ] {
+        let Ok(games_key) = hklm.open_subkey(reg_path) else {
             continue;
         };
-        let Ok(sub) = games_key.open_subkey(&gid) else {
-            continue;
-        };
-        let Ok(name) = sub.get_value::<String, _>("gameName") else {
-            continue;
-        };
-        let dir = sub
-            .get_value::<String, _>("path")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty() && Path::new(s).exists());
-        let Some(install_dir) = dir else {
-            continue;
-        };
-        let exe_path = sub
-            .get_value::<String, _>("exe")
-            .ok()
-            .and_then(|s| clean_exe_path(&s))
-            .filter(|p| Path::new(p).exists())
-            .or_else(|| find_main_exe_in_dir(Path::new(&install_dir), &name));
 
-        out.push(Game {
-            id: format!("gog_{gid}"),
-            appid: Some(gid),
-            name,
-            source: "gog".to_string(),
-            size_on_disk: dir_size_quick(Path::new(&install_dir)),
-            last_played: 0,
-            playtime_minutes: 0,
-            playtime_2weeks_minutes: 0,
-            exe_path,
-            install_dir: Some(install_dir),
-            hero_url: String::new(),
-            logo_url: String::new(),
-            cover_url: String::new(),
-            icon_url: String::new(),
-            is_favorite: false,
-            tag: "GOG".to_string(),
-        });
+        for gid_res in games_key.enum_keys() {
+            let Ok(gid) = gid_res else {
+                continue;
+            };
+            if !seen.insert(gid.clone()) {
+                continue;
+            }
+            let Ok(sub) = games_key.open_subkey(&gid) else {
+                continue;
+            };
+            let Ok(name) = sub.get_value::<String, _>("gameName") else {
+                continue;
+            };
+            let dir = sub
+                .get_value::<String, _>("path")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && Path::new(s).exists());
+            let Some(install_dir) = dir else {
+                continue;
+            };
+            let exe_path = sub
+                .get_value::<String, _>("exe")
+                .ok()
+                .and_then(|s| clean_exe_path(&s))
+                .filter(|p| Path::new(p).exists())
+                .or_else(|| find_main_exe_in_dir(Path::new(&install_dir), &name));
+
+            out.push(Game {
+                id: format!("gog_{gid}"),
+                appid: Some(gid),
+                name,
+                source: "gog".to_string(),
+                size_on_disk: dir_size_quick(Path::new(&install_dir)),
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path,
+                install_dir: Some(install_dir),
+                hero_url: String::new(),
+                logo_url: String::new(),
+                cover_url: String::new(),
+                icon_url: String::new(),
+                is_favorite: false,
+                tag: "GOG".to_string(),
+            });
+        }
     }
 
     out
@@ -1026,15 +1154,102 @@ pub fn parse_xbox_game_config(xml: &str) -> Option<XboxConfigInfo> {
     })
 }
 
+fn extract_xml_tag_text(xml: &str, tag_name: &str) -> Option<String> {
+    let open = format!("<{tag_name}>");
+    let close = format!("</{tag_name}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&close)? + start;
+    let val = xml[start..end].trim();
+    if val.is_empty() || val.starts_with("ms-resource:") {
+        None
+    } else {
+        Some(val.to_string())
+    }
+}
+
+fn parse_appx_manifest(xml: &str) -> Option<XboxConfigInfo> {
+    let name = extract_xml_tag_text(xml, "DisplayName")?;
+    let mut exe: Option<String> = None;
+    let mut logo: Option<String> = None;
+    for part in xml.split('<') {
+        if exe.is_none() && (part.starts_with("Application ") || part.starts_with("uap:Application ")) {
+            if let Some(e) = extract_xml_attr(part, "Executable") {
+                exe = Some(e);
+            }
+        }
+        if logo.is_none() && (part.starts_with("uap:VisualElements") || part.starts_with("VisualElements")) {
+            logo = extract_xml_attr(part, "Square150x150Logo")
+                .or_else(|| extract_xml_attr(part, "Square44x44Logo"));
+        }
+    }
+    Some(XboxConfigInfo {
+        name,
+        exe,
+        splash: None,
+        logo,
+    })
+}
+
+fn read_gaming_root_dir(drive: char) -> Option<PathBuf> {
+    let marker = PathBuf::from(format!(r"{drive}:\.GamingRoot"));
+    let bytes = fs::read(&marker).ok()?;
+    // .GamingRoot starts with "RGBX" + 4-byte version/flags + UTF-16LE relative folder path
+    if bytes.len() <= 8 || &bytes[0..4] != b"RGBX" {
+        return None;
+    }
+    let u16s: Vec<u16> = bytes[8..]
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&w| w != 0)
+        .collect();
+    let rel = String::from_utf16(&u16s).ok()?.trim().trim_start_matches('\\').to_string();
+    if rel.is_empty() {
+        return None;
+    }
+    let full = PathBuf::from(format!(r"{drive}:\{rel}"));
+    if full.exists() {
+        Some(full)
+    } else {
+        None
+    }
+}
+
+fn collect_xbox_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let mut seen = HashSet::new();
+
+    for drive in 'C'..='Z' {
+        if let Some(custom) = read_gaming_root_dir(drive) {
+            let key = custom.to_string_lossy().to_ascii_lowercase();
+            if seen.insert(key) {
+                roots.push(custom);
+            }
+        }
+        let std_root = PathBuf::from(format!(r"{drive}:\XboxGames"));
+        if std_root.exists() {
+            let key = std_root.to_string_lossy().to_ascii_lowercase();
+            if seen.insert(key) {
+                roots.push(std_root);
+            }
+        }
+    }
+
+    let modifiable = PathBuf::from(r"C:\Program Files\ModifiableWindowsApps");
+    if modifiable.exists() {
+        let key = modifiable.to_string_lossy().to_ascii_lowercase();
+        if seen.insert(key) {
+            roots.push(modifiable);
+        }
+    }
+
+    roots
+}
+
 fn scan_xbox_games() -> Vec<Game> {
     let mut out = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    for drive in ["C", "D", "E", "F"] {
-        let root = PathBuf::from(format!(r"{drive}:\XboxGames"));
-        if !root.exists() {
-            continue;
-        }
+    for root in collect_xbox_roots() {
         let Ok(entries) = fs::read_dir(&root) else {
             continue;
         };
@@ -1043,13 +1258,28 @@ fn scan_xbox_games() -> Vec<Game> {
             if !game_dir.is_dir() {
                 continue;
             }
-            let content_dir = game_dir.join("Content");
-            let cfg_path = content_dir.join("MicrosoftGame.Config");
-            let Ok(xml) = fs::read_to_string(&cfg_path) else {
-                continue;
+            let content_dir = if game_dir.join("Content").is_dir() {
+                game_dir.join("Content")
+            } else {
+                game_dir.clone()
             };
+
+            let parsed = fs::read_to_string(content_dir.join("MicrosoftGame.Config"))
+                .ok()
+                .and_then(|xml| parse_xbox_game_config(&xml))
+                .or_else(|| {
+                    fs::read_to_string(content_dir.join("AppxManifest.xml"))
+                        .ok()
+                        .and_then(|xml| parse_appx_manifest(&xml))
+                });
+
+            let has_manifest = content_dir.join("MicrosoftGame.Config").exists()
+                || content_dir.join("AppxManifest.xml").exists();
+            if !has_manifest && parsed.is_none() {
+                continue;
+            }
+
             let folder_name = entry.file_name().to_string_lossy().to_string();
-            let parsed = parse_xbox_game_config(&xml);
             let name = parsed
                 .as_ref()
                 .map(|c| c.name.clone())

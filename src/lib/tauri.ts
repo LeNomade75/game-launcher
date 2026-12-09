@@ -24,6 +24,16 @@ import type {
 } from "../types";
 import { getActiveLanguage, LOCALE_BY_LANG, pickText } from "./i18n";
 
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_url: string;
+  download_url: string | null;
+  asset_name: string | null;
+  notes: string;
+}
+
 export const api = {
   getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
   getSteamPath: () => invoke<string | null>("get_steam_path"),
@@ -129,6 +139,9 @@ export const api = {
   deleteCapture: (path: string) => invoke<void>("delete_capture", { path }),
   openCapturesFolder: () => invoke<void>("open_captures_folder"),
   uninstallApp: () => invoke<void>("uninstall_app"),
+  checkForUpdate: () => invoke<UpdateCheckResult>("check_for_update"),
+  downloadAndInstallUpdate: (url: string, filename: string) =>
+    invoke<string>("download_and_install_update", { url, filename }),
 };
 
 export function resolveImageSrc(url: string | null | undefined): string {

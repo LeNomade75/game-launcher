@@ -16,8 +16,8 @@ import type {
   SteamSocialData,
   ViewMode,
 } from "./types";
-import { api, playCaptureChime } from "./lib/tauri";
-import { I18nProvider, normalizeLang, pickText } from "./lib/i18n";
+import { api, playCaptureChime, type UpdateCheckResult } from "./lib/tauri";
+import { detectSystemLanguage, I18nProvider, normalizeLang, pickText } from "./lib/i18n";
 import { useGamepadNavigation } from "./lib/gamepadNav";
 import { installSmoothWheelScroll } from "./lib/smoothScroll";
 import { HeroBackdrop } from "./components/HeroBackdrop";
@@ -58,7 +58,7 @@ export default function App() {
     hide_unplayed_quick: false,
     minimize_on_launch: false,
     process_poll_secs: 3,
-    language: "fr",
+    language: detectSystemLanguage(),
     custom_heroes: {},
     capture: {
       clip_hotkey: "F9",
@@ -152,6 +152,9 @@ export default function App() {
   const [savingClip, setSavingClip] = useState(false);
   const [takingScreen, setTakingScreen] = useState(false);
   const [heroSelectionNonce, setHeroSelectionNonce] = useState(0);
+  const [heroScrolled, setHeroScrolled] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const heroScrollRef = useRef<HTMLDivElement>(null);
 
   const lang = normalizeLang(settings.language);
@@ -432,7 +435,7 @@ export default function App() {
           `Launching ${game.name}`,
           `Iniciando ${game.name}`,
           `Starte ${game.name}`,
-`Uruchamianie: ${game.name}`
+          `Uruchamianie: ${game.name}`
         )
       );
       setTimeout(() => setJustLaunched(false), 2500);
@@ -461,7 +464,7 @@ export default function App() {
           `${game.name} stopped`,
           `${game.name} detenido`,
           `${game.name} beendet`,
-`Zatrzymano: ${game.name}`
+          `Zatrzymano: ${game.name}`
         )
       );
       await loadRunningGames();
@@ -508,7 +511,7 @@ export default function App() {
       minimize_on_launch:
         patch.minimize_on_launch ?? settings.minimize_on_launch ?? false,
       process_poll_secs: patch.process_poll_secs ?? settings.process_poll_secs ?? 3,
-      language: patch.language ?? settings.language ?? "fr",
+      language: patch.language ?? settings.language ?? detectSystemLanguage(),
     };
     const updated = await api.updatePreferences(nextPrefs);
     setSettings(updated);
@@ -578,7 +581,7 @@ export default function App() {
         `${preset} profile activated`,
         `Perfil ${preset} activado`,
         `Profil ${preset} aktiviert`,
-`Aktywowano profil ${preset}`
+        `Aktywowano profil ${preset}`
       )
     );
   };
@@ -664,7 +667,7 @@ export default function App() {
               `Replay ${status.replay_duration}s enabled (${status.encoder})`,
               `Repetición ${status.replay_duration}s activada (${status.encoder})`,
               `Replay ${status.replay_duration}s aktiv (${status.encoder})`,
-`Replay ${status.replay_duration} s włączony (${status.encoder})`
+              `Replay ${status.replay_duration} s włączony (${status.encoder})`
             )
           : pick(
               "Replay désactivé",
@@ -862,7 +865,7 @@ export default function App() {
         `${created.name} added to library`,
         `${created.name} añadido a la biblioteca`,
         `${created.name} zur Bibliothek hinzugefügt`,
-`Dodano do biblioteki: ${created.name}`
+        `Dodano do biblioteki: ${created.name}`
       )
     );
   };
@@ -880,6 +883,75 @@ export default function App() {
     );
   };
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void api
+        .checkForUpdate()
+        .then((res) => {
+          if (!res.update_available) return;
+          try {
+            if (localStorage.getItem("kuro_dismissed_update") === res.latest_version) {
+              return;
+            }
+          } catch {
+            // Ignore storage error
+          }
+          setAvailableUpdate(res);
+        })
+        .catch(() => {
+          // Offline or GitHub rate limit: fail silently
+        });
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const handleInstallUpdate = async () => {
+    if (!availableUpdate) return;
+    if (!availableUpdate.download_url || !availableUpdate.asset_name) {
+      window.open(availableUpdate.release_url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    setInstallingUpdate(true);
+    try {
+      showToast(
+        pick(
+          `Téléchargement de Kuro v${availableUpdate.latest_version}...`,
+          `Downloading Kuro v${availableUpdate.latest_version}...`
+        )
+      );
+      await api.downloadAndInstallUpdate(
+        availableUpdate.download_url,
+        availableUpdate.asset_name
+      );
+      showToast(
+        pick(
+          "Installeur lancé !",
+          "Installer launched!"
+        )
+      );
+    } catch (err) {
+      showToast(
+        pick(
+          `Mise à jour impossible: ${String(err)}`,
+          `Update failed: ${String(err)}`
+        )
+      );
+    } finally {
+      setInstallingUpdate(false);
+    }
+  };
+
+  const handleDismissUpdate = () => {
+    if (availableUpdate) {
+      try {
+        localStorage.setItem("kuro_dismissed_update", availableUpdate.latest_version);
+      } catch {
+        // Ignore
+      }
+    }
+    setAvailableUpdate(null);
+  };
+
   const handleSelectGame = (game: Game) => {
     setSelectedGameId(game.id);
     setHeroSelectionNonce((n) => n + 1);
@@ -892,7 +964,7 @@ export default function App() {
   return (
     <I18nProvider language={lang}>
       <MotionConfig reducedMotion={settings.reduced_motion ? "always" : "user"}>
-      <div className="relative h-screen w-screen overflow-hidden bg-zinc-950 text-white select-none">
+      <div className={`relative h-screen w-screen overflow-hidden bg-zinc-950 text-white select-none ${settings.reduced_motion ? "perf-eco" : ""}`}>
         {/* Dynamic Hero Background (randomized on selection unless custom, plus slideshow) */}
         <HeroBackdrop
           game={selectedGame}
@@ -920,6 +992,7 @@ export default function App() {
         {/* Frameless Title Bar + Top-Right Quick Game Dock & Profile */}
         <TopBar
           quickGames={quickDockGames}
+          allGames={sortedGames}
           selectedGameId={selectedGame?.id ?? null}
           profile={social?.profile ?? null}
           profileCustom={settings.profile_custom}
@@ -927,7 +1000,9 @@ export default function App() {
           showGameAndProfile={viewMode === "hero"}
           showFavorites={settings.show_favorites_bar ?? true}
           showProfile={settings.show_profile_pill ?? true}
+          heroScrolled={heroScrolled}
           onSelectGame={handleSelectGame}
+          onPlayGame={(g) => void handlePlay(g)}
           onOpenLibrary={() => {
             setLibraryFilter("all");
             setViewMode("library");
@@ -943,6 +1018,10 @@ export default function App() {
         {viewMode === "hero" && (
           <div
             ref={heroScrollRef}
+            onScroll={(e) => {
+              const scrolled = e.currentTarget.scrollTop > 60;
+              if (scrolled !== heroScrolled) setHeroScrolled(scrolled);
+            }}
             className="relative z-10 h-full w-full overflow-y-auto no-scrollbar"
           >
             <main
@@ -1102,6 +1181,60 @@ export default function App() {
                   {bootMessage}
                 </span>
               </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Automatic Update Notification */}
+        <AnimatePresence>
+          {availableUpdate && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              className="fixed bottom-5 left-24 z-50 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-black/95 border border-white/15 shadow-[0_16px_40px_rgba(0,0,0,0.85)] text-xs text-white"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+              <div className="flex flex-col">
+                <span className="font-semibold">
+                  {pick(
+                    `Mise à jour disponible : v${availableUpdate.latest_version}`,
+                    `Update available: v${availableUpdate.latest_version}`
+                  )}
+                </span>
+                <span className="text-[11px] text-white/50">
+                  {pick(
+                    `Version actuelle v${availableUpdate.current_version}`,
+                    `Current v${availableUpdate.current_version}`
+                  )}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={installingUpdate}
+                onClick={() => void handleInstallUpdate()}
+                className="ml-1 h-7 px-3 rounded-full bg-white text-zinc-950 font-semibold hover:bg-zinc-100 transition disabled:opacity-60"
+              >
+                {installingUpdate
+                  ? pick("Téléchargement...", "Downloading...")
+                  : pick("Mettre à jour", "Update")}
+              </button>
+              <a
+                href={availableUpdate.release_url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-[11px] text-white/60 hover:text-white underline"
+              >
+                {pick("Notes", "Notes")}
+              </a>
+              <button
+                type="button"
+                onClick={handleDismissUpdate}
+                aria-label={pick("Ignorer", "Dismiss")}
+                className="text-white/45 hover:text-white pl-1"
+              >
+                ×
+              </button>
             </motion.div>
           )}
         </AnimatePresence>

@@ -6,7 +6,7 @@ fn default_palette() -> String {
 }
 
 fn default_language() -> String {
-    "fr".to_string()
+    String::new()
 }
 
 fn default_true() -> bool {

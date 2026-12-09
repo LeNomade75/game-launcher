@@ -22,8 +22,8 @@ mod watcher;
 
 use commands::{
     add_custom_game, add_timeline_bookmark, apply_boost_preset, apply_windows_gaming_baseline,
-    capture_clip_frame, clean_shader_and_temp_cache, compress_for_discord,
-    copy_capture_to_clipboard, delete_capture, get_boost_status, get_clip_waveform,
+    capture_clip_frame, check_for_update, clean_shader_and_temp_cache, compress_for_discord,
+    copy_capture_to_clipboard, delete_capture, download_and_install_update, get_boost_status, get_clip_waveform,
     get_discord_rpc_status, get_epic_path, get_game_achievements, get_game_details, get_games,
     get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_replay_status,
     debug_log, get_debug_log_path, get_platform_info, get_gamepad_status, get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, install_cs2_gsi,
@@ -136,6 +136,8 @@ pub fn run() {
             list_captures,
             delete_capture,
             open_captures_folder,
+            check_for_update,
+            download_and_install_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

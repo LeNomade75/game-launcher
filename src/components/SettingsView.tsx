@@ -2876,28 +2876,28 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
-                          "Réduire les animations",
-                          "Reduce animations",
-                          "Reducir animaciones",
-                          "Animationen reduzieren"
+                          "Mode Low-End / Performance (sans animations)",
+                          "Low-End / Performance Mode (no animations)",
+                          "Modo Bajo Consumo / Rendimiento (sin animaciones)",
+                          "Low-End / Performance-Modus (ohne Animationen)"
                         )}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
                         {pick(
-                          "Transitions instantanées sans effets de mouvement",
-                          "Instant transitions without motion effects",
-                          "Transiciones instantáneas sin efectos de movimiento",
-                          "Sofortige Übergänge ohne Bewegungseffekte"
+                          "Coupe toutes les animations (Framer Motion, survols, flous) pour les petits PC portables",
+                          "Disables all animations (Framer Motion, hover transitions, blur) for low-end laptops",
+                          "Desactiva todas las animaciones y desenfoques para portátiles modestos",
+                          "Deaktiviert alle Animationen und Unschärfe-Effekte für schwächere Laptops"
                         )}
                       </div>
                     </div>
                     <CorbelSwitch
                       on={settings.reduced_motion ?? false}
                       label={pick(
-                        "Réduire les animations",
-                        "Reduce animations",
-                        "Reducir animaciones",
-                        "Animationen reduzieren"
+                        "Mode Low-End / Performance",
+                        "Low-End / Performance Mode",
+                        "Modo Bajo Consumo",
+                        "Low-End-Modus"
                       )}
                       onChange={(next) =>
                         void onUpdatePreferences({ reduced_motion: next })

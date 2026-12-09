@@ -1803,3 +1803,189 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
     analytics.daily_totals = recomputed_daily;
     analytics
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub download_url: Option<String>,
+    pub asset_name: Option<String>,
+    pub notes: String,
+}
+
+#[derive(Debug, serde::Deserialize, Default)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[derive(Debug, serde::Deserialize, Default)]
+struct GithubRelease {
+    tag_name: String,
+    html_url: String,
+    body: Option<String>,
+    #[serde(default)]
+    assets: Vec<GithubAsset>,
+}
+
+fn parse_semver_tuple(raw: &str) -> (u64, u64, u64) {
+    let clean = raw
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("0.0.0");
+    let mut parts = clean.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+fn pick_platform_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
+    #[cfg(target_os = "windows")]
+    let exts = [".exe", ".msi"];
+    #[cfg(target_os = "macos")]
+    let exts = [".dmg", ".app.tar.gz"];
+    #[cfg(target_os = "linux")]
+    let exts = [".AppImage", ".deb"];
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let exts: [&str; 0] = [];
+
+    for ext in exts {
+        if let Some(found) = assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with(&ext.to_ascii_lowercase()))
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("Client HTTP erreur: {e}"))?;
+
+    let resp = client
+        .get("https://api.github.com/repos/blasteur1916/kuro-launcher/releases/latest")
+        .header("User-Agent", format!("Kuro-Launcher/{current_version}"))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Vérification mise à jour impossible: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API HTTP {}", resp.status()));
+    }
+
+    let release: GithubRelease = resp
+        .json()
+        .await
+        .map_err(|e| format!("Réponse release invalide: {e}"))?;
+
+    let latest_version = release
+        .tag_name
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
+
+    let update_available =
+        parse_semver_tuple(&latest_version) > parse_semver_tuple(&current_version);
+    let asset = pick_platform_asset(&release.assets);
+
+    Ok(UpdateCheckResult {
+        current_version,
+        latest_version,
+        update_available,
+        release_url: release.html_url,
+        download_url: asset.map(|a| a.browser_download_url.clone()),
+        asset_name: asset.map(|a| a.name.clone()),
+        notes: release.body.unwrap_or_default(),
+    })
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(url: String, filename: String) -> Result<String, String> {
+    let allowed = url.starts_with("https://github.com/blasteur1916/kuro-launcher/")
+        || url.starts_with("https://objects.githubusercontent.com/")
+        || url.starts_with("https://release-assets.githubusercontent.com/");
+    if !allowed {
+        return Err("URL de mise à jour non autorisée.".to_string());
+    }
+
+    let safe_name: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe_name = if safe_name.trim_matches('.').is_empty() {
+        "Kuro-Update.exe".to_string()
+    } else {
+        safe_name
+    };
+
+    let update_dir = std::env::temp_dir().join("kuro-updates");
+    fs::create_dir_all(&update_dir).map_err(|e| format!("Dossier temp erreur: {e}"))?;
+    let target_path = update_dir.join(&safe_name);
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .map_err(|e| format!("Client HTTP erreur: {e}"))?;
+
+    let resp = client
+        .get(&url)
+        .header("User-Agent", "Kuro-Launcher-Updater")
+        .send()
+        .await
+        .map_err(|e| format!("Téléchargement échoué: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Téléchargement HTTP {}", resp.status()));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Lecture téléchargement échouée: {e}"))?;
+    fs::write(&target_path, &bytes).map_err(|e| format!("Écriture fichier échouée: {e}"))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &target_path.to_string_lossy()])
+            .spawn()
+            .map_err(|e| format!("Lancement installeur échoué: {e}"))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target_path)
+            .spawn()
+            .map_err(|e| format!("Ouverture installeur échouée: {e}"))?;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target_path)
+            .spawn()
+            .map_err(|e| format!("Ouverture installeur échouée: {e}"))?;
+    }
+
+    Ok(target_path.to_string_lossy().to_string())
+}

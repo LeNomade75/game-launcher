@@ -18,11 +18,32 @@ export const LOCALE_BY_LANG: Record<AppLanguage, string> = {
   pl: "pl-PL",
 };
 
-let activeLang: AppLanguage = "fr";
+export function detectSystemLanguage(): AppLanguage {
+  if (typeof navigator === "undefined") return "en";
+  const candidates: string[] = [
+    ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+    navigator.language || "",
+    typeof Intl !== "undefined"
+      ? Intl.DateTimeFormat().resolvedOptions().locale || ""
+      : "",
+  ];
+  for (const raw of candidates) {
+    const code = raw.trim().toLowerCase().split(/[-_]/)[0];
+    if (code === "fr" || code === "en" || code === "es" || code === "de" || code === "pl") {
+      return code;
+    }
+  }
+  return "en";
+}
+
+let activeLang: AppLanguage = detectSystemLanguage();
 
 export function normalizeLang(raw?: string | null): AppLanguage {
-  if (raw === "en" || raw === "es" || raw === "de" || raw === "pl") return raw;
-  return "fr";
+  const clean = raw?.trim().toLowerCase();
+  if (clean === "fr" || clean === "en" || clean === "es" || clean === "de" || clean === "pl") {
+    return clean;
+  }
+  return detectSystemLanguage();
 }
 
 export function getActiveLanguage(): AppLanguage {
@@ -69,10 +90,12 @@ interface I18nContextValue {
   pick: PickFn;
 }
 
+const initialSystemLang = detectSystemLanguage();
+
 const I18nContext = createContext<I18nContextValue>({
-  lang: "fr",
-  locale: "fr-FR",
-  pick: (fr) => fr,
+  lang: initialSystemLang,
+  locale: LOCALE_BY_LANG[initialSystemLang],
+  pick: (fr, en, es, de, pl) => pickText(initialSystemLang, fr, en, es, de, pl),
 });
 
 export function I18nProvider({
