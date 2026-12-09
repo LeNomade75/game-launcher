@@ -554,7 +554,7 @@ export function SettingsView({
                         });
                         if (path) await api.exportPlaytimeCsv(path);
                       } catch (error) {
-                        dlog("Playtime CSV export failed", error);
+                        dlog("Playtime CSV export failed", String(error));
                       }
                     }}
                     className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition"
