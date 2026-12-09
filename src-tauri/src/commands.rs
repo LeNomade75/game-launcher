@@ -746,7 +746,7 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
     (running_ids.into_iter().collect(), matched_pids.into_iter().collect())
 }
 
-#[tauri::command]
+
 /// Processes whose command line / cwd points inside the game's install folder,
 /// excluding launcher front-ends (Heroic, Legendary, wineserver...).
 fn cmdline_game_pids(game: &Game, snapshot: &ProcSnapshot) -> Vec<u32> {
