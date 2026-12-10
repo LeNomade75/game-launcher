@@ -2161,7 +2161,7 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             let target = analytics.game_daily_minutes.entry(game_id.clone()).or_default();
             for (date, minutes) in days {
                 let current = target.entry(date.clone()).or_insert(0);
-                *current = current.saturating_add(*minutes);
+                *current = (*current).saturating_add(*minutes);
             }
         }
         for (game_id, minutes) in &device.game_lifetime_minutes {
