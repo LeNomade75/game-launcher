@@ -694,6 +694,9 @@ pub fn parse_gameprocess_log(
                                 .or_else(|| steam_app_fallback_name(&appid).map(str::to_string))
                                 .unwrap_or_else(|| format!("AppID {appid}"));
 
+                            // Steam CDN artwork is keyed by AppID, so it can also
+                            // provide fallback covers for games no longer installed locally.
+                            let (hero_url, logo_url, cover_url, icon_url) = steam_cdn_urls(&appid);
                             analytics.recent_sessions.push(PlaySession {
                                 // Steam log imports predate device-aware tracking. Keep their
                                 // device identity empty rather than inventing a session ID.
@@ -702,10 +705,10 @@ pub fn parse_gameprocess_log(
                                 device_name: String::new(),
                                 game_id: appid,
                                 game_name,
-                                hero_url: String::new(),
-                                logo_url: String::new(),
-                                cover_url: String::new(),
-                                icon_url: String::new(),
+                                hero_url,
+                                logo_url,
+                                cover_url,
+                                icon_url,
                                 date: s_date,
                                 start_time: s_time,
                                 duration_mins: mins,
