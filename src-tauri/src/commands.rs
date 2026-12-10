@@ -901,6 +901,80 @@ pub fn update_preferences(
     Ok(settings)
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CloudSyncSettingsPayload {
+    pub sync_mode: String,
+    pub supabase_url: String,
+    pub supabase_anon_key: String,
+    pub device_name: String,
+}
+
+#[tauri::command]
+pub fn update_cloud_sync_settings(
+    app: AppHandle,
+    config: CloudSyncSettingsPayload,
+) -> Result<AppSettings, String> {
+    let mode = config.sync_mode.trim();
+    if !matches!(mode, "local" | "custom") {
+        return Err("Mode de synchronisation invalide".to_string());
+    }
+
+    let url = config.supabase_url.trim().trim_end_matches('/').to_string();
+    let key = config.supabase_anon_key.trim().to_string();
+    if mode == "custom" {
+        let parsed = reqwest::Url::parse(&url)
+            .map_err(|_| "URL Supabase invalide".to_string())?;
+        if parsed.scheme() != "https"
+            && parsed.host_str() != Some("localhost")
+            && parsed.host_str() != Some("127.0.0.1")
+        {
+            return Err("Utilisez une URL HTTPS (sauf pour un serveur local)".to_string());
+        }
+        if key.is_empty() || key.len() > 4096 {
+            return Err("La clé publique Supabase est requise".to_string());
+        }
+    }
+
+    if config.device_name.trim().is_empty() || config.device_name.trim().len() > 80 {
+        return Err("Le nom de cet appareil doit contenir entre 1 et 80 caractères".to_string());
+    }
+
+    let mut settings = load_settings(&app);
+    settings.sync_mode = mode.to_string();
+    settings.supabase_url = url;
+    settings.supabase_anon_key = key;
+    settings.device_name = config.device_name.trim().to_string();
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub async fn test_supabase_connection(url: String, anon_key: String) -> Result<String, String> {
+    let base = url.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(base).map_err(|_| "URL Supabase invalide".to_string())?;
+    if parsed.scheme() != "https"
+        && parsed.host_str() != Some("localhost")
+        && parsed.host_str() != Some("127.0.0.1")
+    {
+        return Err("L'URL doit utiliser HTTPS".to_string());
+    }
+    if anon_key.trim().is_empty() {
+        return Err("La clé publique est vide".to_string());
+    }
+
+    let response = reqwest::Client::new()
+        .get(format!("{base}/auth/v1/settings"))
+        .header("apikey", anon_key.trim())
+        .send()
+        .await
+        .map_err(|e| format!("Connexion impossible : {e}"))?;
+    if response.status().is_success() {
+        Ok("Connexion au serveur Supabase réussie".to_string())
+    } else {
+        Err(format!("Supabase a répondu avec le statut HTTP {}", response.status()))
+    }
+}
+
 #[tauri::command]
 pub fn update_profile_customization(
     app: AppHandle,
