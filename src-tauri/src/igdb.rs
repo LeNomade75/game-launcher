@@ -285,12 +285,10 @@ pub async fn set_igdb_credentials(client_id: String, client_secret: String) -> R
 }
 
 #[tauri::command]
-pub fn clear_igdb_credentials() -> Result<IgdbStatus, String> {
+pub async fn clear_igdb_credentials() -> Result<IgdbStatus, String> {
     delete_credential(CLIENT_ID_ACCOUNT)?;
     delete_credential(CLIENT_SECRET_ACCOUNT)?;
-    if let Ok(mut cache) = token_cache().try_lock() {
-        *cache = None;
-    }
+    *token_cache().lock().await = None;
     Ok(IgdbStatus { configured: false })
 }
 
