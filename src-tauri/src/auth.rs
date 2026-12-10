@@ -458,7 +458,7 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     let device_names: std::collections::HashMap<String, String> =
         devices.into_iter().map(|d| (d.device_id, d.device_name)).collect();
 
-    let sessions_response = headers(client.get(format!("{base}/rest/v1/gl_play_sessions?select=session_id,device_id,game_id,game_name,started_at,duration_seconds&order=started_at.desc&limit=10000")))
+    let sessions_response = headers(client.get(format!("{base}/rest/v1/gl_play_sessions?select=session_id,device_id,game_id,game_name,hero_url,logo_url,cover_url,icon_url,started_at,duration_seconds&order=started_at.desc&limit=10000")))
         .send().await.map_err(|e| format!("Lecture de l'historique impossible : {e}"))?;
     if !sessions_response.status().is_success() {
         let status = sessions_response.status();
