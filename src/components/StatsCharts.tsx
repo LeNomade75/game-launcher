@@ -152,6 +152,22 @@ export function sumDaysRange(
   return total;
 }
 
+/** Sum only Game Launcher sessions from January 1 through today (local calendar year). */
+export function sumDaysInCurrentYear(
+  dailyMap: Record<string, number> | undefined
+): number {
+  if (!dailyMap) return 0;
+  const now = new Date();
+  const firstDay = Date.UTC(now.getFullYear(), 0, 1);
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  let total = 0;
+  for (const [ymd, mins] of Object.entries(dailyMap)) {
+    const day = ymdToDayNumber(ymd);
+    if (Number.isFinite(day) && day >= firstDay && day <= today) total += mins;
+  }
+  return total;
+}
+
 export function getDailySeries(
   dailyMap: Record<string, number> | undefined,
   daysBack: number
@@ -1101,7 +1117,7 @@ export function ActivityPerformanceGauge({
 /* -------------------------------------------------------------------------
    1. Streamlined Single-Period Interactive Per-Game Chart
    ------------------------------------------------------------------------- */
-type PlayPeriod = "day" | "week" | "month" | "total";
+type PlayPeriod = "day" | "week" | "month" | "year" | "total";
 
 export function PerGameInteractiveChart({
   games,
@@ -1133,11 +1149,14 @@ export function PerGameInteractiveChart({
               ? sumDaysInWindow(daily, 7)
               : period === "month"
                 ? sumDaysInWindow(daily, 30)
-                : (gameLifetimeMinutes?.[g.id] ?? 0);
+                : period === "year"
+                  ? sumDaysInCurrentYear(daily)
+                  : (gameLifetimeMinutes?.[g.id] ?? 0);
         return { game: g, activeValue };
       })
       .filter((r) => r.activeValue > 0)
-      .sort((a, b) => b.activeValue - a.activeValue || b.game.playtime_minutes - a.game.playtime_minutes);
+      // Non-total periods must not use lifetime (Steam) data even as a tie-breaker.
+      .sort((a, b) => b.activeValue - a.activeValue || a.game.name.localeCompare(b.game.name));
   }, [games, gameDailyMinutes, gameLifetimeMinutes, period]);
 
   const topChartRows = useMemo(() => rows.slice(0, 8), [rows]);
@@ -1171,6 +1190,7 @@ export function PerGameInteractiveChart({
     day: pick("Aujourd'hui", "Today", "Hoy", "Heute"),
     week: pick("7 derniers jours", "Last 7 days", "Últimos 7 días", "Letzte 7 Tage"),
     month: pick("30 derniers jours", "Last 30 days", "Últimos 30 días", "Letzte 30 Tage"),
+    year: pick("Année en cours", "Current year", "Año actual", "Aktuelles Jahr"),
     total: pick("Total cumulé", "All-time total", "Total acumulado", "Gesamtzeit"),
   };
 
@@ -1178,6 +1198,7 @@ export function PerGameInteractiveChart({
     { id: "day", label: pick("Jour", "Day", "Día", "Tag") },
     { id: "week", label: pick("Semaine", "Week", "Semana", "Woche") },
     { id: "month", label: pick("Mois", "Month", "Mes", "Monat") },
+    { id: "year", label: pick("Année", "Year", "Año", "Jahr") },
     { id: "total", label: pick("Total", "Total", "Total", "Gesamt") },
   ];
   const periodIdx = periods.findIndex((p) => p.id === period);
