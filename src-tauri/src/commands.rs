@@ -1156,6 +1156,7 @@ pub fn add_custom_game(
     exe_path: String,
     hero_url: Option<String>,
     cover_url: Option<String>,
+    igdb_metadata: Option<crate::igdb::IgdbGame>,
 ) -> Result<CustomGame, String> {
     let clean_name = name.trim().to_string();
     let clean_exe = exe_path.trim().to_string();
@@ -1171,12 +1172,22 @@ pub fn add_custom_game(
         id,
         name: clean_name,
         exe_path: clean_exe,
-        hero_url: hero_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        cover_url: cover_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        hero_url: hero_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+            .or_else(|| igdb_metadata.as_ref().and_then(|metadata| metadata.artwork_urls.first().cloned())),
+        cover_url: cover_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+            .or_else(|| igdb_metadata.as_ref().and_then(|metadata| metadata.cover_url.clone())),
         last_played: 0,
         playtime_minutes: 0,
         launch_args: None,
         working_dir: None,
+        igdb_id: igdb_metadata.as_ref().map(|metadata| metadata.id),
+        igdb_summary: igdb_metadata.as_ref().and_then(|metadata| metadata.summary.clone()),
+        igdb_first_release_date: igdb_metadata.as_ref().and_then(|metadata| metadata.first_release_date),
+        igdb_genres: igdb_metadata.as_ref().map(|metadata| metadata.genres.clone()).unwrap_or_default(),
+        igdb_platforms: igdb_metadata.as_ref().map(|metadata| metadata.platforms.clone()).unwrap_or_default(),
+        igdb_developers: igdb_metadata.as_ref().map(|metadata| metadata.developers.clone()).unwrap_or_default(),
+        igdb_publishers: igdb_metadata.as_ref().map(|metadata| metadata.publishers.clone()).unwrap_or_default(),
+        igdb_url: igdb_metadata.as_ref().and_then(|metadata| metadata.url.clone()),
     };
 
     let mut settings = load_settings(&app);
@@ -1354,6 +1365,14 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
             id: id.clone(), name: game.name.trim().to_string(), exe_path, hero_url, cover_url,
             last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
             working_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()),
+            igdb_id: None,
+            igdb_summary: None,
+            igdb_first_release_date: None,
+            igdb_genres: Vec::new(),
+            igdb_platforms: Vec::new(),
+            igdb_developers: Vec::new(),
+            igdb_publishers: Vec::new(),
+            igdb_url: None,
         });
         known_paths.insert(path_key);
         if !title_key.is_empty() { known_titles.insert(title_key); }
