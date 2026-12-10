@@ -830,7 +830,7 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     for stale_batch in stale_stat_ids.chunks(100) {
         if stale_batch.is_empty() { continue; }
         let values = stale_batch.iter()
-            .map(|game_id| format!("\\"{}\\"", game_id.replace('\\', "\\\\").replace('"', "\\\\"")))
+            .map(|game_id| format!("\"{}\"", game_id.replace('\\', "\\\\").replace('"', "\\\"")))
             .collect::<Vec<_>>()
             .join(",");
         let filter = format!("in.({values})");
