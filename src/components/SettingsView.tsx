@@ -575,6 +575,7 @@ export function SettingsView({
       .catch((error) => {
         if (active) {
           setIgdbConfigured(false);
+          setIgdbCredentialsError(true);
           setIgdbCredentialsNotice(String(error));
         }
       });
