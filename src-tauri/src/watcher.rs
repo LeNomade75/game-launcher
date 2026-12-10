@@ -73,7 +73,7 @@ pub(crate) fn remote_art_url(value: &str) -> String {
     }
 }
 
-fn local_device_identity(configured_name: &str) -> (String, String) {
+pub(crate) fn local_device_identity(configured_name: &str) -> (String, String) {
     let detected_name = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "Game Launcher PC".to_string());
