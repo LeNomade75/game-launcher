@@ -747,6 +747,14 @@ export function SettingsView({
                     <span className="text-xs text-white/35">Les appareils apparaîtront après l'enregistrement de nouvelles sessions.</span>
                   )}
                 </div>
+                <p className="px-1 text-[11px] leading-relaxed text-white/35">
+                  {pick(
+                    "Les durées reflètent les sessions enregistrées par Game Launcher. Le temps Steam historique est partagé au niveau du compte et ne permet pas d'identifier le PC utilisé.",
+                    "Playtime reflects sessions recorded by Game Launcher. Historical Steam playtime is shared at account level and cannot identify which PC was used.",
+                    "El tiempo refleja las sesiones registradas por Game Launcher. El tiempo histórico de Steam es compartido por cuenta y no permite identificar qué PC se utilizó.",
+                    "Die Spielzeit basiert auf von Game Launcher erfassten Sitzungen. Der historische Steam-Zähler ist kontoweit und lässt sich keinem bestimmten PC zuordnen."
+                  )}
+                </p>
                 {/* 4 Editorial Mini-Chart KPI Cards (Frosted Glass + Interactive) */}
                 <ActivityKpiGrid
                   games={activityGames}
