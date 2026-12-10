@@ -17,6 +17,7 @@
 ## Features
 
 - **Unified Multi-Platform Library** — Automatically detects installed games across **Steam**, **Epic Games**, **Riot Games**, **Battle.net**, **Ubisoft Connect**, **EA App**, **GOG Galaxy**, **Xbox / Microsoft Store**, and custom local `.exe` games.
+- **Local Game Metadata Search** — Add custom executables with IGDB lookup for cover art, backgrounds, summaries, release dates, genres, platforms and studios; Twitch credentials are stored in the OS keychain.
 - **Game Launcher HyperBoost Engine** — Real-time Windows performance optimizer (100% anti-cheat safe):
   - Dynamic **ProBalance** CPU governor & **Windows 11 EcoQoS** background containment
   - Hybrid **P-Cores / CCD0 CPU Sets** affinity
