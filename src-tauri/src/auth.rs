@@ -382,6 +382,10 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         local_games.into_iter().map(|game| (game.id.clone(), game)).collect();
 
     for item in &mut settings.tracked_sessions {
+        if let Some(custom) = settings.custom_games.iter().find(|game| game.id == item.game_id) {
+            if let Some(url) = custom.hero_url.as_deref() { item.hero_url = public_art_url(url); }
+            if let Some(url) = custom.cover_url.as_deref() { item.cover_url = public_art_url(url); }
+        }
         if let Some(game) = local_by_id.get(&item.game_id) {
             if !game.name.trim().is_empty() { item.game_name = game.name.clone(); }
             if item.hero_url.is_empty() { item.hero_url = public_art_url(&game.hero_url); }
@@ -398,7 +402,7 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
             if item.game_name == item.game_id || item.game_name == format!("Jeu {}", item.game_id) {
                 if let Some((name, header)) = steam_store_metadata(&item.game_id).await {
                     item.game_name = name;
-                    if item.icon_url.is_empty() { item.icon_url = header; }
+                    if !header.is_empty() { item.icon_url = header; }
                 }
             }
         }
