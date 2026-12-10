@@ -182,6 +182,54 @@ pub async fn fetch_auto_steam_social() -> Option<SteamSocialData> {
     })
 }
 
+/// Resolve names for Steam app IDs that are not in the locally installed library.
+/// Steam Store appdetails accepts a comma-separated list and returns entries keyed by app ID.
+pub async fn fetch_steam_app_names(appids: &[String]) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    if appids.is_empty() {
+        return names;
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("SteamLauncher/1.0")
+        .build()
+    else {
+        return names;
+    };
+
+    // Keep requests small and avoid hammering the public Store endpoint.
+    for batch in appids.chunks(20) {
+        let ids = batch.join(",");
+        let url = format!("https://store.steampowered.com/api/appdetails?appids={ids}&l=french");
+        let Ok(response) = client.get(url).send().await else {
+            continue;
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        let Ok(json) = response.json::<serde_json::Value>().await else {
+            continue;
+        };
+        for id in batch {
+            let Some(entry) = json.get(id) else { continue };
+            if !entry.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+                continue;
+            }
+            let Some(name) = entry
+                .get("data")
+                .and_then(|v| v.get("name"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            names.insert(id.clone(), decode_html_entities(name));
+        }
+    }
+    names
+}
+
 pub async fn fetch_hd_backdrop(appid: &str) -> Option<String> {
     let url = format!(
         "https://store.steampowered.com/api/appdetails?appids={}&filters=screenshots,background",
