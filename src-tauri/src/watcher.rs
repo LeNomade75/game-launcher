@@ -65,10 +65,15 @@ type CooldownGuard = Arc<Mutex<Option<Instant>>>;
 
 // Stable, installation-independent device label used to group sessions across restarts.
 // A machine/user rename intentionally creates a new device identity.
-fn local_device_identity() -> (String, String) {
-    let name = std::env::var("COMPUTERNAME")
+fn local_device_identity(configured_name: &str) -> (String, String) {
+    let detected_name = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "Game Launcher PC".to_string());
+    let name = if configured_name.trim().is_empty() {
+        detected_name
+    } else {
+        configured_name.trim().to_string()
+    };
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_default();
@@ -988,7 +993,7 @@ pub fn start_background_watcher(app: AppHandle) {
                             {
                                 existing.duration_mins = existing.duration_mins.saturating_add(1);
                             } else {
-                                let (device_id, device_name) = local_device_identity();
+                                let (device_id, device_name) = local_device_identity(&settings.device_name);
                                 settings.tracked_sessions.push(PlaySession {
                                     session_id: local_session_identity(&device_id, id, *started_at),
                                     device_id,
