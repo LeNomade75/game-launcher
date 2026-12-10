@@ -1925,17 +1925,19 @@ export function MonthlyWrappedCard({
       }
       if (gm > 0) {
         const g = gameById.get(gameId);
+        const gameMetadata = analytics.game_metadata?.[gameId];
         const sessionMeta = analytics.recent_sessions.find((session) => session.game_id === gameId);
         perGame.push({
           game: g,
           id: gameId,
-          name: sessionMeta?.game_name && !/^\d+$/.test(sessionMeta.game_name) && sessionMeta.game_name !== `Jeu ${gameId}`
-            ? sessionMeta.game_name
-            : g?.name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`,
+          name: gameMetadata?.game_name
+            || (sessionMeta?.game_name && !/^\d+$/.test(sessionMeta.game_name) && sessionMeta.game_name !== `Jeu ${gameId}`
+              ? sessionMeta.game_name
+              : g?.name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`),
           mins: gm,
-          heroUrl: sessionMeta?.hero_url || "",
-          coverUrl: sessionMeta?.cover_url || "",
-          iconUrl: sessionMeta?.icon_url || "",
+          heroUrl: gameMetadata?.hero_url || sessionMeta?.hero_url || "",
+          coverUrl: gameMetadata?.cover_url || sessionMeta?.cover_url || "",
+          iconUrl: gameMetadata?.icon_url || sessionMeta?.icon_url || "",
         });
       }
     }
@@ -1953,10 +1955,11 @@ export function MonthlyWrappedCard({
     const monthSessions = (analytics.recent_sessions ?? []).filter((s) =>
       s.date.startsWith(ym)
     );
-    const longestSess = monthSessions.reduce<PlaySession | null>(
-      (best, cur) => (!best || cur.duration_mins > best.duration_mins ? cur : best),
-      null
-    );
+    const longestSess = analytics.longest_session_by_month?.[ym]
+      ?? monthSessions.reduce<PlaySession | null>(
+        (best, cur) => (!best || cur.duration_mins > best.duration_mins ? cur : best),
+        null
+      );
 
     // Peak hour slot + weekday from hourly_matrix
     let peakSlot = 3;
