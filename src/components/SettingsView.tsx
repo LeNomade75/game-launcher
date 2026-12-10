@@ -392,9 +392,11 @@ export function SettingsView({
         name: resolvedName,
         source: current?.source ?? (metadata?.source as Game["source"] | undefined) ?? (isSteamId ? "steam" : "local"),
         size_on_disk: current?.size_on_disk ?? 0,
-        last_played: metadata?.last_played ?? current?.last_played ?? 0,
+        // These catalogue fields are not period sources in the activity view.
+        // Period charts read only the selected device's Game Launcher session buckets.
+        last_played: 0,
         playtime_minutes: lifetimeMinutes,
-        playtime_2weeks_minutes: current?.playtime_2weeks_minutes ?? 0,
+        playtime_2weeks_minutes: 0,
         exe_path: current?.exe_path ?? null,
         install_dir: current?.install_dir ?? null,
         hero_url: current?.hero_url || metadata?.hero_url || session?.hero_url || "",
