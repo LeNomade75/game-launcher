@@ -42,7 +42,7 @@ import type {
   SteamProfile,
   VideoCodec,
 } from "../types";
-import { api, resolveImageSrc, type PlayniteImportResult } from "../lib/tauri";
+import { api, resolveImageSrc, type PlayniteImportResult, type UpdateCheckResult } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
@@ -68,7 +68,8 @@ export type SettingsTab =
   | "local"
   | "saves"
   | "appearance"
-  | "system";
+  | "system"
+  | "about";
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: "activity", label: "Activité" },
@@ -79,6 +80,7 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "saves", label: "Sauvegardes" },
   { id: "appearance", label: "Apparence" },
   { id: "system", label: "Système" },
+  { id: "about", label: "À propos" },
 ];
 
 const DEFAULT_BOOST_SETTINGS: BoostSettings = {
@@ -258,6 +260,9 @@ interface SettingsViewProps {
   ) => Promise<void>;
   onRemoveCustomGame: (gameId: string) => Promise<void>;
   onImportPlaynite: (filePath: string) => Promise<PlayniteImportResult>;
+  availableUpdate: UpdateCheckResult | null;
+  onCheckForUpdate: () => Promise<UpdateCheckResult>;
+  onInstallUpdate: (update: UpdateCheckResult) => Promise<void>;
   onRescanSteam: () => void;
   onClose: () => void;
 }
@@ -281,14 +286,31 @@ export function SettingsView({
   onAddCustomGame,
   onRemoveCustomGame,
   onImportPlaynite,
+  availableUpdate,
+  onCheckForUpdate,
+  onInstallUpdate,
   onRescanSteam,
   onClose,
 }: SettingsViewProps) {
+  useEffect(() => {
+    let active = true;
+    void api.getAppVersion().then((version) => {
+      if (active) setAppVersion(version);
+    }).catch((error) => {
+      dlog("about", "Could not read application version", String(error));
+    });
+    return () => { active = false; };
+  }, []);
+
   useEffect(() => {
     dlog("mount", "SettingsView mounted");
     return () => dlog("mount", "SettingsView unmounted");
   }, []);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [aboutUpdate, setAboutUpdate] = useState<UpdateCheckResult | null>(null);
+  const [checkingAboutUpdate, setCheckingAboutUpdate] = useState(false);
+  const [aboutUpdateError, setAboutUpdateError] = useState<string | null>(null);
   const { pick, lang } = useI18n();
   const tabLabel = (id: SettingsTab): string => {
     switch (id) {
@@ -306,6 +328,8 @@ export function SettingsView({
         return pick("Sauvegardes", "Game saves", "Partidas guardadas", "Spielstände");
       case "appearance":
         return pick("Apparence", "Appearance", "Apariencia", "Darstellung");
+      case "about":
+        return pick("À propos", "About", "Acerca de", "Über");
       default:
         return pick("Système", "System", "Sistema", "System");
     }
@@ -4163,6 +4187,154 @@ export function SettingsView({
                     )}
                   </div>
                 </div>
+              </div>
+            )}
+
+            {tab === "about" && (
+              <div className="flex flex-col gap-5 pb-6">
+                <section className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.075] via-white/[0.04] to-transparent p-6 sm:p-7 flex flex-col gap-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.08] border border-white/10">
+                        <Gamepad2 className="h-5 w-5 text-white/85" />
+                      </div>
+                      <div>
+                        <h3 className="text-base font-semibold text-white">Game Launcher</h3>
+                        <p className="mt-1 text-xs text-white/45">
+                          {pick("Votre bibliothèque de jeux, vos sessions et vos outils réunis.", "Your game library, sessions and tools in one place.")}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-white/10 bg-black/20 px-4 py-3 min-w-[148px]">
+                      <div className="text-[10px] uppercase tracking-wider font-semibold text-white/40">
+                        {pick("Version actuelle", "Current version")}
+                      </div>
+                      <div className="mt-1 text-xl font-bold tracking-tight text-white tabular-nums">
+                        {appVersion ? `v${appVersion}` : "—"}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={checkingAboutUpdate}
+                      onClick={async () => {
+                        setCheckingAboutUpdate(true);
+                        setAboutUpdateError(null);
+                        try {
+                          const result = await onCheckForUpdate();
+                          setAboutUpdate(result);
+                        } catch (error) {
+                          setAboutUpdate(null);
+                          setAboutUpdateError(String(error));
+                        } finally {
+                          setCheckingAboutUpdate(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${checkingAboutUpdate ? "animate-spin" : ""}`} />
+                      {checkingAboutUpdate
+                        ? pick("Recherche en cours…", "Checking…")
+                        : pick("Rechercher une mise à jour", "Check for updates")}
+                    </button>
+                    <a
+                      href="https://github.com/LeNomade75/game-launcher/releases"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs text-white/55 underline decoration-white/20 underline-offset-4 hover:text-white"
+                    >
+                      {pick("Toutes les versions", "All releases")}
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+
+                  {aboutUpdateError && (
+                    <div role="alert" className="rounded-xl border border-amber-400/15 bg-amber-400/[0.06] px-4 py-3 text-xs text-amber-200/90">
+                      {pick("Recherche impossible :", "Update check failed:")} {aboutUpdateError}
+                    </div>
+                  )}
+
+                  {(aboutUpdate ?? availableUpdate) && (
+                    <div className="rounded-2xl border border-white/[0.09] bg-black/20 p-4 flex flex-col gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="text-sm font-semibold text-white">
+                            {(aboutUpdate ?? availableUpdate)!.update_available
+                              ? pick("Nouvelle version disponible", "A new version is available")
+                              : pick("Vous utilisez la dernière version", "You're up to date")}
+                          </div>
+                          <div className="mt-1 text-xs text-white/45">
+                            {pick("Dernière version publiée :", "Latest published version:")} v{(aboutUpdate ?? availableUpdate)!.latest_version}
+                          </div>
+                        </div>
+                        {(aboutUpdate ?? availableUpdate)!.update_available && (
+                          <span className="rounded-full border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-1 text-[10px] font-semibold text-emerald-300">
+                            {pick("Mise à jour", "Update")}
+                          </span>
+                        )}
+                      </div>
+                      {(aboutUpdate ?? availableUpdate)!.notes && (
+                        <p className="whitespace-pre-wrap text-xs leading-relaxed text-white/55 line-clamp-5">
+                          {(aboutUpdate ?? availableUpdate)!.notes}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-3">
+                        {(aboutUpdate ?? availableUpdate)!.update_available && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const result = (aboutUpdate ?? availableUpdate)!;
+                              if (result.download_url && result.asset_name) {
+                                void onInstallUpdate(result);
+                              } else {
+                                void openUrl(result.release_url).catch((error: unknown) =>
+                                  setAboutUpdateError(String(error))
+                                );
+                              }
+                            }}
+                            className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200"
+                          >
+                            {(aboutUpdate ?? availableUpdate)!.download_url
+                              ? pick("Installer et fermer Game Launcher", "Install and close Game Launcher")
+                              : pick("Ouvrir la page de téléchargement", "Open download page")}
+                          </button>
+                        )}
+                        <a
+                          href={(aboutUpdate ?? availableUpdate)!.release_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs text-white/55 underline decoration-white/20 underline-offset-4 hover:text-white"
+                        >
+                          {pick("Notes de version", "Release notes")}
+                        </a>
+                      </div>
+                    </div>
+                  )}
+
+                  {!aboutUpdate && !availableUpdate && !checkingAboutUpdate && !aboutUpdateError && (
+                    <p className="text-xs text-white/35">
+                      {pick("Recherchez les dernières versions publiées sur GitHub.", "Check GitHub for the latest published version.")}
+                    </p>
+                  )}
+                </section>
+
+                <section className="rounded-2xl border border-white/[0.07] bg-white/[0.035] p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Projet open source", "Open-source project")}
+                    </div>
+                    <p className="mt-1 text-xs text-white/45">
+                      {pick("Consultez le code source, signalez un problème ou rejoignez la communauté.", "Browse the source code, report an issue or join the community.")}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-3 text-xs">
+                    <a href="https://github.com/LeNomade75/game-launcher" target="_blank" rel="noreferrer" className="text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">GitHub</a>
+                    <a href="https://lenomade75.github.io/game-launcher/" target="_blank" rel="noreferrer" className="text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">Website</a>
+                    <a href="https://discord.gg/mnvFkqQ7j" target="_blank" rel="noreferrer" className="text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">Discord</a>
+                  </div>
+                </section>
               </div>
             )}
           </motion.div>
