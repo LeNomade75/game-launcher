@@ -10,6 +10,8 @@ export type GameSource =
   | "battlenet"
   | "ubisoft"
   | "ea"
+  | "rockstar"
+  | "recomp"
   | "gog"
   | "xbox"
   | "roblox"
@@ -121,6 +123,7 @@ export interface LauncherPreferences {
   minimize_on_launch: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
+  auto_update?: boolean;
 }
 
 export interface AppSettings {
@@ -149,6 +152,7 @@ export interface AppSettings {
   minimize_on_launch: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
+  auto_update?: boolean;
   custom_heroes: Record<string, string>;
   capture: CaptureSettings;
   boost?: BoostSettings;
@@ -313,6 +317,8 @@ export interface BoostStatus {
   cpu_usage_pct: number;
   power_plan_name: string;
   boosted_pids_count: number;
+  /** Game processes an anti-cheat shields from priority changes. */
+  protected_pids_count?: number;
   throttled_apps_count: number;
   game_mode_enabled: boolean;
   hags_enabled: boolean;

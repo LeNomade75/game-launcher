@@ -1,4 +1,4 @@
-import { Activity, Zap } from "lucide-react";
+import { Activity, Gamepad2, RefreshCw, Sparkles, Terminal, Zap } from "lucide-react";
 import { getArticleById, type ArticleId } from "../data/kuroBlog";
 import type { PaletteConfig } from "../data/kuroData";
 import { BrandLogo, ClipIcon, DiscordIcon, PlatformMark } from "./BrandIcons";
@@ -137,6 +137,41 @@ export function ArticleCover({
           <div className="flex flex-col items-center justify-center gap-2 text-[#171717]">
             <Activity className={iconSize} strokeWidth={2} />
             <span className={labelClass}>Wrapped &amp; Heatmap</span>
+          </div>
+        );
+      case "auto-clips":
+        return (
+          <div className="flex flex-col items-center justify-center gap-2 text-[#171717]">
+            <Sparkles className={iconSize} strokeWidth={2} />
+            <span className={labelClass}>Auto-Clips</span>
+          </div>
+        );
+      case "zero-copy-replay":
+        return (
+          <div className="flex flex-col items-center justify-center gap-2 text-[#171717]">
+            <ClipIcon className={iconSize} />
+            <span className={labelClass}>Zero-copy Replay</span>
+          </div>
+        );
+      case "rockstar-recomp":
+        return (
+          <div className="flex flex-col items-center justify-center gap-2 text-[#171717]">
+            <Gamepad2 className={iconSize} strokeWidth={2} />
+            <span className={labelClass}>Rockstar · Recomp</span>
+          </div>
+        );
+      case "linux-macos":
+        return (
+          <div className="flex flex-col items-center justify-center gap-2 text-[#171717]">
+            <Terminal className={iconSize} strokeWidth={2} />
+            <span className={labelClass}>Windows · macOS · Linux</span>
+          </div>
+        );
+      case "silent-updates":
+        return (
+          <div className="flex flex-col items-center justify-center gap-2 text-[#171717]">
+            <RefreshCw className={iconSize} strokeWidth={2} />
+            <span className={labelClass}>Silent Updates</span>
           </div>
         );
       case "social":

@@ -142,6 +142,7 @@ export const api = {
   checkForUpdate: () => invoke<UpdateCheckResult>("check_for_update"),
   downloadAndInstallUpdate: (url: string, filename: string) =>
     invoke<string>("download_and_install_update", { url, filename }),
+  openReleasePage: (url: string) => invoke<void>("open_release_page", { url }),
   getUninstalledSteamGames: () => invoke<Game[]>("get_uninstalled_steam_games"),
   installSteamGame: (appid: string) => invoke<void>("install_steam_game", { appid }),
 };

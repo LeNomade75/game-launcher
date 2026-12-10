@@ -7,6 +7,7 @@ import { CorbelSwitch } from "./SettingsView";
 
 const OS_LABELS: Record<string, string> = {
   windows: "Windows",
+  macos: "macOS",
   linux: "Linux",
 };
 

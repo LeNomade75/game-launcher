@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Cpu, Download, ShieldCheck, X } from "lucide-react";
+import { Cpu, Download, ShieldCheck, Terminal, X } from "lucide-react";
 import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
 import { AppleIcon, BrandLogo, DiscordIcon, GitHubIcon, WindowsIcon } from "./BrandIcons";
 
@@ -58,7 +58,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                     Download Kuro
                   </h3>
                   <p className="text-xs text-[#b4b4b4]">
-                    Windows x64 &amp; macOS Universal · Tauri v2 (Rust)
+                    Windows, macOS &amp; Linux · Tauri v2 (Rust)
                   </p>
                 </div>
               </div>
@@ -74,7 +74,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
             </div>
 
             {/* Installers linking directly to GitHub v0.1.0 Release */}
-            <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3">
               <a
                 href={KURO_LINKS.release}
                 target="_blank"
@@ -118,6 +118,27 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                 </p>
                 <p className="mt-0.5 text-xs text-[#b4b4b4] font-mono whitespace-nowrap">
                   GitHub Release · Apple Silicon &amp; Intel
+                </p>
+              </a>
+
+              <a
+                href={KURO_LINKS.release}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="kuro-press block text-left rounded-[20px] p-4 bg-[#363636] hover:bg-[#424242] text-white"
+              >
+                <div className="flex items-center justify-between text-zinc-300">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase">
+                    <Terminal className="w-3.5 h-3.5" />
+                    AppImage · deb · rpm
+                  </span>
+                  <Download className="w-4 h-4" />
+                </div>
+                <p className="mt-2 font-semibold text-base">
+                  Kuro for Linux
+                </p>
+                <p className="mt-0.5 text-xs text-[#b4b4b4] font-mono whitespace-nowrap">
+                  GitHub Release · x86_64
                 </p>
               </a>
             </div>

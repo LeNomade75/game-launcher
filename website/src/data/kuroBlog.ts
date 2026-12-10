@@ -9,7 +9,12 @@ export type ArticleId =
   | "steam"
   | "riot"
   | "battlenet-epic"
-  | "multi-store";
+  | "multi-store"
+  | "auto-clips"
+  | "zero-copy-replay"
+  | "rockstar-recomp"
+  | "linux-macos"
+  | "silent-updates";
 
 export interface BlogArticle {
   id: ArticleId;
@@ -35,6 +40,169 @@ export const BLOG_FILTERS: { id: BlogCategory; label: string }[] = [
 ];
 
 export const BLOG_ARTICLES: BlogArticle[] = [
+  {
+    id: "auto-clips",
+    category: "product",
+    categoryLabel: "Capture · Auto-Clips",
+    title: "Medal-style auto-clips: VALORANT kill feed, CS2, Dota 2 & LoL",
+    date: "Dec 10, 2026",
+    dateIso: "2026-12-10",
+    readTime: "4 min read",
+    summary:
+      "How Kuro clips your multi-kills automatically: it reads the VALORANT kill feed, chains kills into Double, Triple and Quadra clips, and shows a recap at the end of each match.",
+    searchKeywords: "auto clip valorant kill feed medal alternative cs2 gsi dota 2 lol multikill double kill ace clutch end of match recap",
+    mediaType: "emblem",
+    markdown: `## One clip per action, named after the best moment
+
+Kuro keeps the last seconds of gameplay in a GPU replay buffer. When something happens, it doesn't save a clip right away: it opens a short window. If a second kill lands in that window, the window is extended and the clip gets a better name: **Double Kill**, then **Triple Kill**, then **Quadra Kill** or **ACE**.
+
+You get a single clip covering the whole sequence, saved a few seconds after the last kill so the aftermath is in it too. A lone kill doesn't make a clip on its own: it's kept in case a second one follows.
+
+## VALORANT: reading the kill feed
+
+VALORANT has no game-event API for third-party apps, and a double kill shows no text on screen. So Kuro reads the **kill feed** in the top-right corner:
+
+1. Your Riot name comes from the Riot Client running on your PC (its local API).
+2. Each finished replay segment is decoded on its keyframes only, which keeps it light.
+3. The white names are isolated from the red and teal plates and read with the Windows OCR engine.
+4. In each feed row, the killer is on the left and the victim on the right: your name on the left is **your kill**, on the right it's **your death** and is ignored.
+
+Kuro only does this **during a match**: menus, agent select and your desktop when you alt-tab are skipped.
+
+| Game | How kills are detected |
+| --- | --- |
+| **VALORANT** | Kill feed reading + ACE, CLUTCH and FLAWLESS banners |
+| **Counter-Strike 2** | Game State Integration (round kills) |
+| **Dota 2** | Game State Integration (kills, streaks) |
+| **League of Legends** | Live Client Data API (multikills, First Blood, Baron, Dragon) |
+| **Other games** | On-screen banners (Play of the Game, Victory Royale, boss kills…) |
+
+## End-of-match recap
+
+When a VALORANT match ends, Kuro shows how many clips were saved, how many were automatic, and how many of your kills it detected, both in game and in the launcher. For other games, the recap appears when you close the game.
+
+> If a moment was missed, \`captures/.buffer/.ocr/ocr.log\` lists what was read on each segment, so it can be checked instead of guessed.`,
+  },
+  {
+    id: "zero-copy-replay",
+    category: "performance",
+    categoryLabel: "Capture · GPU",
+    title: "Zero-copy GPU replay: 5x less CPU while you record",
+    date: "Dec 10, 2026",
+    dateIso: "2026-12-10",
+    readTime: "3 min read",
+    summary:
+      "Kuro's instant replay now keeps every frame on the graphics card, from screen capture to NVENC or AMF encoding. Measured on an RTX 4070 laptop: about 5x less CPU.",
+    searchKeywords: "zero copy capture ddagrab nvenc amf quick sync instant replay low cpu desktop duplication shadowplay alternative",
+    mediaType: "emblem",
+    markdown: `## The problem: a round trip through the CPU
+
+Capturing the screen with the Desktop Duplication API gives you frames that already live on the GPU. Many recorders then copy each frame back to system memory, convert its colors on the CPU, and send it to the GPU encoder again, 60 times per second.
+
+## What Kuro does now
+
+The captured frame goes **straight to the hardware encoder**: NVIDIA NVENC and AMD AMF take Direct3D 11 textures directly, Intel Quick Sync maps them without a copy. The older paths are still there as fallbacks, tried in order, and Kuro remembers which one worked last time.
+
+| Path | CPU time for 8 s of 1080p60 capture* |
+| --- | --- |
+| Capture → CPU copy → color conversion → NVENC | 10.7 s |
+| **Capture → NVENC (zero-copy)** | **2.0 s** |
+
+*Measured with ffmpeg on an RTX 4070 laptop GPU.
+
+## Smaller fixes that matter
+
+- **The last seconds are kept.** The segment being written when you press the hotkey used to be dropped, so clips missed up to 3 seconds of the action. It's now included and cut cleanly before its unfinished end.
+- **One recorder only.** Two parts of the launcher could start the replay at once and record into the same folder. Starts are now serialized.
+- **No orphan recorder.** On Windows, the capture process is tied to Kuro: if Kuro crashes or is killed, the recorder stops with it.
+- **Game audio stays in.** Started on a silent desktop, the replay used to fall back to video only for the whole session. It now restarts with sound once a game is running.`,
+  },
+  {
+    id: "rockstar-recomp",
+    category: "launchers",
+    categoryLabel: "Launchers · New",
+    title: "Rockstar Games Launcher & RecompLauncher support",
+    date: "Dec 10, 2026",
+    dateIso: "2026-12-10",
+    readTime: "2 min read",
+    summary:
+      "GTA V, Red Dead Redemption 2 and other Rockstar titles now appear in Kuro with their artwork, and so do PC recomps installed with RecompLauncher.",
+    searchKeywords: "rockstar games launcher gta v red dead redemption 2 recomplauncher recomp zelda 64 recompiled majora's mask n64 pc port launcher",
+    mediaType: "emblem",
+    markdown: `## Rockstar Games Launcher
+
+Kuro reads the games registered by the Rockstar Games Launcher on Windows and starts them through it, so sign-in and updates keep working.
+
+- The real game program is picked, not the BattlEye loader or the language selector.
+- Copies bought on Steam or Epic stay under those stores and aren't listed twice.
+- Covers, backgrounds and the game page (description, screenshots) come from the game's Steam store page.
+
+## RecompLauncher
+
+[RecompLauncher](https://github.com/elripalda/RecompLauncher) installs PC recomps: native PC versions of console games, built from your own copy of the game. Kuro reads its library and lists every installed recomp:
+
+- On **Windows, macOS and Linux**, including the Flatpak and portable installs.
+- Games start through RecompLauncher (\`--play\`), so its play time, save backups and quick menu keep working. Without the launcher, Kuro runs the game's program directly.
+- Your custom covers from RecompLauncher are reused, and the original game's name is shown when it's known.`,
+  },
+  {
+    id: "linux-macos",
+    category: "launchers",
+    categoryLabel: "Platforms",
+    title: "Kuro on Windows, macOS and Linux",
+    date: "Dec 10, 2026",
+    dateIso: "2026-12-10",
+    readTime: "3 min read",
+    summary:
+      "Kuro ships for Windows, macOS and Linux (AppImage, deb, rpm). Here is what works on each system, from Heroic and Prism Launcher to Epic on macOS.",
+    searchKeywords: "linux game launcher appimage deb rpm heroic legendary proton wine macos epic games prism launcher minecraft cross platform",
+    mediaType: "emblem",
+    markdown: `## One launcher, three systems
+
+Every release is built and tested on Windows, macOS and Linux by the project's CI.
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Steam | Yes | Yes | Yes (Proton games included) |
+| Epic Games | Yes | Yes | Through Heroic / Legendary |
+| GOG | Yes | — | Through Heroic |
+| Riot, Battle.net, Ubisoft, EA, Xbox, Rockstar | Yes | — | — |
+| RecompLauncher | Yes | Yes | Yes (incl. Flatpak) |
+| Prism Launcher (Minecraft) | Yes | Yes | Yes (incl. Flatpak & AppImage) |
+| Instant replay & auto-clips | Yes | — | X11 / XWayland |
+
+## What changed recently
+
+- **macOS**: Epic games are also found through the launcher's install list, and Prism Launcher instances are detected and started directly.
+- **Linux**: the game boost only acts during a detected game session and never empties the page cache, which would make the game reload its files from disk.
+- **Updates**: the AppImage updates itself silently; \`.deb\` and \`.rpm\` installs are offered the matching package.`,
+  },
+  {
+    id: "silent-updates",
+    category: "product",
+    categoryLabel: "Product · Updates",
+    title: "Silent, signed auto-updates (and safer saves)",
+    date: "Dec 10, 2026",
+    dateIso: "2026-12-10",
+    readTime: "2 min read",
+    summary:
+      "Kuro now downloads, verifies and installs new versions in the background with no installer window, never during a game, and can no longer lose your stats in a crash.",
+    searchKeywords: "auto update silent tauri updater signed release no installer window windows macos linux appimage atomic save",
+    mediaType: "emblem",
+    markdown: `## Updates you don't have to think about
+
+With **Settings → Automatic updates** on (the default), Kuro checks for a new version at startup and every few hours:
+
+1. The update is downloaded in the background.
+2. Its signature is checked against the key built into Kuro, so a tampered file is refused.
+3. It installs with **no installer window** and Kuro restarts on its own.
+
+Kuro never restarts under a running game: the update waits until you're done. You can also check by hand from the same settings card.
+
+## Your stats are safer too
+
+Kuro stores your playtime, favorites and settings in a single file. It used to be written in place: a crash or power cut during a save could corrupt it, and the launcher would then start from zero. Saves are now written to a temporary file and swapped in atomically, and a file that can't be read is set aside instead of being overwritten.`,
+  },
   {
     id: "tauri-rust",
     category: "product",
@@ -84,44 +252,35 @@ Kuro's visual identity pairs pure black (\`#000000\`) and obsidian tones with bo
     id: "boost",
     category: "performance",
     categoryLabel: "Performance · Kuro Boost",
-    title: "Kuro Boost: Working Set Trim & Focus Mode",
-    date: "Dec 4, 2026",
-    dateIso: "2026-12-04",
+    title: "Kuro Boost: what really adds FPS on a gaming PC",
+    date: "Dec 10, 2026",
+    dateIso: "2026-12-10",
     readTime: "3 min read",
     summary:
-      "Automatic Windows optimization when launching any game: power plan switching, CPU priority, RAM trimming, and background app throttling.",
-    searchKeywords: "kuro boost performance ram working set trim high_priority_class hags shaders directx",
+      "Kuro Boost sets the dedicated GPU before launch, lifts power limits, holds background apps back and never throttles the game, then restores everything when you quit.",
+    searchKeywords: "kuro boost fps gaming laptop dedicated gpu optimus power mode best performance ecoqos background apps anti-cheat priority",
     mediaType: "screenshot",
     screenshotSrc: `${import.meta.env.BASE_URL}screenshots/kuro-boost.png`,
-    markdown: `## What runs automatically on game launch
+    markdown: `## What actually adds FPS
 
-The moment you hit **Play** in Kuro, the Rust engine applies targeted Windows optimizations and **automatically restores everything** as soon as the game exits.
+A launcher can't invent frames. What it can do is remove what holds your game back. On a gaming laptop or desktop, that comes down to a few things, and Kuro Boost now focuses on them:
 
-1. **High Performance / Ultimate Performance power plan** enabled temporarily for your session.
-2. **High CPU priority (\`HIGH_PRIORITY_CLASS\`)** applied to the active game process.
-3. **Real-time Working Set Trim** before launch, displaying the exact MB of RAM freed.
-4. **Focus Mode** to lower the priority of resource-heavy background apps.
+1. **The dedicated GPU, set before the game starts.** Windows only reads the "high performance GPU" preference when a program launches, so Kuro assigns it to every game in your library ahead of time instead of mid-session.
+2. **Power limits.** For the duration of the game, Kuro switches to the High or Ultimate Performance plan. Many laptops only allow the Balanced plan: there, Kuro moves the Windows power mode to **Best performance** instead.
+3. **Background apps held back.** Browsers, launchers idling in the tray, Spotify, OneDrive and RGB tools get a lower priority and Windows' efficiency mode while you play. Any app you switch back to gets its full speed again right away.
+4. **The game is never throttled.** Kuro opts the game out of Windows' efficiency mode and timer coalescing, so it keeps its pace even on a second monitor.
 
-## Apps throttled by Focus Mode
+## What it no longer does
 
-While you play, Kuro reduces the CPU contention of background processes without closing them:
+- **No more emptying every process's memory.** Flushing the game's own memory causes stutters when it reads that memory back. Kuro only reclaims memory from known background apps, once at launch and then only when RAM is really short.
+- **Nothing on the desktop.** Boost only runs during a game session (a game from your library, or a fullscreen app in the foreground) and everything is restored when it ends, mouse acceleration included.
+- **Audio, anti-cheat, overlays and voice chat are never touched.** Slowing them down causes crackling audio, overlay stutter or anti-cheat kicks.
 
-- Web browsers (\`chrome.exe\`, \`msedge.exe\`, etc.)
-- Third-party game launchers idling in the tray
-- Media apps such as \`Spotify.exe\`
+> Some anti-cheats (BattlEye, Vanguard…) block priority changes on the game. Kuro now says so instead of counting the game as boosted.
 
-\`\`\`text
-[Kuro Boost] Power Plan       -> Ultimate Performance
-[Kuro Boost] Working Set Trim -> +1840 MB freed
-[Kuro Boost] Active Game      -> HIGH_PRIORITY_CLASS
-[Kuro Boost] Focus Mode       -> 4 background apps lowered
-\`\`\`
+## Windows checks & cache cleaner
 
-## Windows checks & 1-click cache cleaner
-
-Under **Settings > Performance**, Kuro verifies **Windows Game Mode** and **HAGS** (Hardware-Accelerated GPU Scheduling), offers an option to disable Xbox Game DVR, and includes a 1-click cleaner for temporary files and **DirectX shader caches**.
-
-> Nothing is left altered permanently: as soon as your game closes, Kuro restores your original power plan and process priorities.`,
+Under **Settings → Boost**, Kuro shows the power plan, Game Mode, HAGS and DirectFlip status, and offers a one-click cleaner for temporary files and DirectX shader caches.`,
   },
   {
     id: "replay",

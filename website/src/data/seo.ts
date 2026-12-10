@@ -79,9 +79,9 @@ export function getPageSeo(route: RouteView): PageSeo {
     const canonical = `${SITE_ORIGIN}${BASE_PATH}`;
     return {
       routePath: "/",
-      title: "Kuro — All-in-One Native PC Game Launcher (Tauri v2 & Rust)",
+      title: "Kuro — Free PC Game Launcher for Windows, macOS & Linux with Auto-Clips",
       description:
-        "Unify Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG & Xbox in one ~45 MB launcher with Kuro Boost, GPU Instant Replay, Wrapped stats & Discord RPC.",
+        "One launcher for Steam, Epic, Riot, Battle.net, Ubisoft, EA, GOG, Xbox, Rockstar & RecompLauncher: Medal-style auto-clips, zero-copy GPU replay, game boost, silent updates.",
       canonical,
       ogType: "website",
       ogImage: `${SITE_ORIGIN}${BASE_PATH}kuro-cover.png`,
@@ -94,9 +94,19 @@ export function getPageSeo(route: RouteView): PageSeo {
             "@id": `${canonical}#software`,
             name: "Kuro Desktop",
             applicationCategory: "GameApplication",
-            operatingSystem: "Windows 10, Windows 11 (x64), macOS (Apple Silicon & Intel)",
+            operatingSystem: "Windows 10, Windows 11, macOS, Linux",
+            softwareVersion: "1.8.0",
+            license: "https://polyformproject.org/licenses/noncommercial/1.0.0/",
+            featureList: [
+              "Unified library: Steam, Epic Games, Riot, Battle.net, Ubisoft Connect, EA App, GOG, Xbox, Rockstar Games Launcher, RecompLauncher, Prism Launcher",
+              "Medal-style auto-clips: VALORANT kill feed, CS2, Dota 2 and League of Legends kill chains",
+              "Zero-copy GPU instant replay (NVENC, AMF, Quick Sync)",
+              "Game boost: dedicated GPU, power mode, background apps held back",
+              "Silent signed auto-updates",
+              "Playtime stats, Wrapped and Discord Rich Presence",
+            ],
             description:
-              "All-in-one, ultra-fast PC game launcher built with Tauri v2 (Rust) and React: multi-launcher library, Kuro Boost, GPU Instant Replay, monthly Wrapped stats, and native Discord Rich Presence.",
+              "Free, lightweight PC game launcher built with Tauri v2 (Rust) and React for Windows, macOS and Linux: every store in one library, Medal-style auto-clips, zero-copy GPU instant replay, game boost and silent updates.",
             url: canonical,
             downloadUrl: KURO_LINKS.release,
             image: `${SITE_ORIGIN}${BASE_PATH}kuro-cover.png`,
@@ -117,9 +127,9 @@ export function getPageSeo(route: RouteView): PageSeo {
     const canonical = `${SITE_ORIGIN}${BASE_PATH}blog/`;
     return {
       routePath: "/blog/",
-      title: "Blog — Kuro PC Game Launcher Guides, Performance & Replay",
+      title: "Kuro Blog — Auto-Clips, GPU Replay, Game Boost & Launcher Guides",
       description:
-        "Technical guides for Kuro Desktop: Tauri v2 Rust architecture, Kuro Boost RAM trimming, AV1 GPU Instant Replay, Wrapped stats, and 8 PC stores.",
+        "Guides for Kuro: VALORANT auto-clips, zero-copy GPU replay, what really boosts FPS on a gaming laptop, Rockstar & RecompLauncher support, Linux and macOS.",
       canonical,
       ogType: "website",
       ogImage: `${SITE_ORIGIN}${BASE_PATH}kuro-cover.png`,

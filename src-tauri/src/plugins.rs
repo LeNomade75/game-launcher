@@ -2,7 +2,7 @@
 //! library once the user enables it in Settings → Plugins.
 //!
 //! Minecraft plugins (one library entry per instance / modpack):
-//! - Prism Launcher  — Windows & Linux (incl. Flatpak). Launches the instance
+//! - Prism Launcher  — Windows, macOS & Linux (incl. Flatpak). Launches the instance
 //!   directly with `prismlauncher --launch <instance>`.
 //! - CurseForge      — Windows. The app has no public "launch instance"
 //!   command, so PLAY opens CurseForge; playtime is still tracked.
@@ -38,7 +38,7 @@ pub struct PluginInfo {
     pub name: String,
     /// Group shown in the UI, e.g. "minecraft".
     pub category: String,
-    /// Operating systems the plugin works on: "windows", "linux".
+    /// Operating systems the plugin works on: "windows", "macos", "linux".
     pub platforms: Vec<String>,
     /// Whether the plugin can run on this OS.
     pub supported: bool,
@@ -55,6 +55,7 @@ struct PluginDef {
     id: &'static str,
     name: &'static str,
     windows: bool,
+    macos: bool,
     linux: bool,
     direct_launch: bool,
 }
@@ -64,6 +65,7 @@ const PLUGINS: &[PluginDef] = &[
         id: PLUGIN_PRISM,
         name: "Prism Launcher",
         windows: true,
+        macos: true,
         linux: true,
         direct_launch: true,
     },
@@ -71,6 +73,7 @@ const PLUGINS: &[PluginDef] = &[
         id: PLUGIN_CURSEFORGE,
         name: "CurseForge",
         windows: true,
+        macos: false,
         linux: false,
         direct_launch: false,
     },
@@ -78,13 +81,16 @@ const PLUGINS: &[PluginDef] = &[
         id: PLUGIN_MODRINTH,
         name: "Modrinth App",
         windows: true,
+        macos: false,
         linux: false,
         direct_launch: false,
     },
 ];
 
 fn def_supported(def: &PluginDef) -> bool {
-    (cfg!(target_os = "windows") && def.windows) || (cfg!(target_os = "linux") && def.linux)
+    (cfg!(target_os = "windows") && def.windows)
+        || (cfg!(target_os = "macos") && def.macos)
+        || (cfg!(target_os = "linux") && def.linux)
 }
 
 pub fn is_known_plugin(id: &str) -> bool {
@@ -118,7 +124,7 @@ pub fn list_plugins(enabled: &[String]) -> Vec<PluginInfo> {
                 id: def.id.to_string(),
                 name: def.name.to_string(),
                 category: "minecraft".to_string(),
-                platforms: [("windows", def.windows), ("linux", def.linux)]
+                platforms: [("windows", def.windows), ("macos", def.macos), ("linux", def.linux)]
                     .iter()
                     .filter(|(_, on)| *on)
                     .map(|(os, _)| os.to_string())
@@ -300,10 +306,11 @@ fn instance_to_game(info: InstanceInfo) -> Game {
 }
 
 /* -------------------------------------------------------------------------
-   Prism Launcher (Windows & Linux)
+   Prism Launcher (Windows, macOS & Linux)
    ------------------------------------------------------------------------- */
 
 fn prism_data_dirs() -> Vec<PathBuf> {
+    #[allow(unused_mut)]
     let mut candidates: Vec<PathBuf> = Vec::new();
     #[cfg(target_os = "windows")]
     {
@@ -327,6 +334,10 @@ fn prism_data_dirs() -> Vec<PathBuf> {
         if let Some(home) = crate::platform::home_dir() {
             candidates.push(home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"));
         }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = crate::platform::home_dir() {
+        candidates.push(home.join("Library/Application Support/PrismLauncher"));
     }
     let mut seen = HashSet::new();
     candidates
@@ -580,6 +591,28 @@ fn launch_prism(game: &Game) -> Result<(), String> {
             }
             (_, Some(bin)) => Command::new(bin),
             _ => return Err("Prism Launcher not found (prismlauncher or flatpak)".to_string()),
+        };
+        cmd.args(["--launch", &instance]);
+        return cmd
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Prism Launcher: {e}"));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let bundle = ["/Applications/Prism Launcher.app", "/Applications/PrismLauncher.app"]
+            .iter()
+            .map(PathBuf::from)
+            .chain(crate::platform::home_dir().map(|h| h.join("Applications/Prism Launcher.app")))
+            .find(|p| p.is_dir());
+        let mut cmd = match bundle.map(|b| b.join("Contents/MacOS/prismlauncher")) {
+            Some(bin) if bin.is_file() => Command::new(bin),
+            _ => {
+                let mut c = Command::new("open");
+                c.args(["-a", "Prism Launcher", "--args"]);
+                c
+            }
         };
         cmd.args(["--launch", &instance]);
         return cmd
@@ -875,10 +908,10 @@ mod tests {
         let list = list_plugins(&[]);
         let prism = list.iter().find(|p| p.id == PLUGIN_PRISM).unwrap();
         let cf = list.iter().find(|p| p.id == PLUGIN_CURSEFORGE).unwrap();
-        assert_eq!(prism.platforms, vec!["windows", "linux"]);
+        assert_eq!(prism.platforms, vec!["windows", "macos", "linux"]);
         assert_eq!(cf.platforms, vec!["windows"]);
         assert!(!prism.enabled && !cf.enabled);
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
             assert!(prism.supported);
             assert!(!cf.supported);
         }

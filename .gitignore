@@ -3,6 +3,7 @@ node_modules/
 dist/
 website/node_modules/
 website/dist/
+website/dist-ssr/
 website/.vercel/
 .vercel/
 src-tauri/target/

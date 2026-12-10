@@ -14,6 +14,50 @@ pub fn no_window(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+/// Makes the OS kill `child` when Kuro exits, even on a crash or a forced
+/// kill, so a capture ffmpeg never keeps recording in the background. Windows
+/// only (Job Object with KILL_ON_JOB_CLOSE, whose handle dies with Kuro).
+pub fn tie_to_app_lifetime(child: &std::process::Child) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use std::sync::OnceLock;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+
+        // Stored as an integer: HANDLE is not Sync. Never closed on purpose.
+        static JOB: OnceLock<Option<usize>> = OnceLock::new();
+        let job = JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+            .ok()?;
+            Some(job.0 as usize)
+        });
+        if let Some(job) = *job {
+            unsafe {
+                let _ = AssignProcessToJobObject(
+                    HANDLE(job as *mut std::ffi::c_void),
+                    HANDLE(child.as_raw_handle()),
+                );
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = child;
+}
+
 /// Opens a folder in the OS native file manager.
 pub fn open_folder(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -49,8 +93,10 @@ pub fn open_folder(path: &Path) -> Result<(), String> {
 pub fn open_uri(uri: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", "start", "", uri]);
+        // Not `cmd /C start`: cmd treats `&` in URIs (e.g. Epic's
+        // `?action=launch&silent=true`) as a command separator.
+        let mut cmd = Command::new("rundll32.exe");
+        cmd.args(["url.dll,FileProtocolHandler", uri]);
         no_window(&mut cmd);
         cmd.spawn()
             .map_err(|e| format!("Impossible d'ouvrir {uri}: {e}"))?;
@@ -131,7 +177,7 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
 }
 
 /// `$XDG_CONFIG_HOME` or `~/.config` (Linux/macOS-style config root).
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn xdg_config_home() -> Option<std::path::PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
@@ -140,7 +186,7 @@ pub fn xdg_config_home() -> Option<std::path::PathBuf> {
 }
 
 /// `$XDG_DATA_HOME` or `~/.local/share`.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn xdg_data_home() -> Option<std::path::PathBuf> {
     std::env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
@@ -149,7 +195,7 @@ pub fn xdg_data_home() -> Option<std::path::PathBuf> {
 }
 
 /// Finds an executable on PATH.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn which(bin: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
@@ -252,7 +298,7 @@ pub fn platform_info() -> PlatformInfo {
     {
         return PlatformInfo {
             os: "windows",
-            launchers: vec!["steam", "epic", "riot", "battlenet", "ubisoft", "ea", "gog", "xbox", "roblox", "local"],
+            launchers: vec!["steam", "epic", "riot", "battlenet", "ubisoft", "ea", "rockstar", "recomp", "gog", "xbox", "roblox", "local"],
             hyperboost: true,
             timer_resolution: true,
             directx: true,
@@ -276,7 +322,7 @@ pub fn platform_info() -> PlatformInfo {
         let wayland_only = std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DISPLAY").is_none();
         return PlatformInfo {
             os: "linux",
-            launchers: vec!["steam", "epic", "gog", "roblox", "local"],
+            launchers: vec!["steam", "epic", "gog", "recomp", "roblox", "local"],
             hyperboost: true,
             timer_resolution: false,
             directx: false,
@@ -299,7 +345,7 @@ pub fn platform_info() -> PlatformInfo {
     {
         PlatformInfo {
             os: "macos",
-            launchers: vec!["steam", "epic", "roblox", "local"],
+            launchers: vec!["steam", "epic", "recomp", "roblox", "local"],
             hyperboost: false,
             timer_resolution: false,
             directx: false,

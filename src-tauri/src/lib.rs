@@ -17,13 +17,14 @@ mod steam_api;
 mod steam_local;
 mod storage;
 mod thumbs;
+mod valorant;
 mod vdf;
 mod watcher;
 
 use commands::{
     add_custom_game, add_timeline_bookmark, apply_boost_preset, apply_windows_gaming_baseline,
     capture_clip_frame, check_for_update, clean_shader_and_temp_cache, compress_for_discord,
-    copy_capture_to_clipboard, delete_capture, download_and_install_update, get_boost_status, get_clip_waveform,
+    copy_capture_to_clipboard, delete_capture, download_and_install_update, open_release_page, get_boost_status, get_clip_waveform,
     get_discord_rpc_status, get_epic_path, get_game_achievements, get_game_details, get_games,
     get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_replay_status,
     debug_log, get_debug_log_path, get_platform_info, get_gamepad_status, get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, get_uninstalled_steam_games, install_cs2_gsi,
@@ -42,6 +43,8 @@ use tauri_plugin_global_shortcut::ShortcutState;
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -66,6 +69,7 @@ pub fn run() {
             std::thread::spawn(|| {
                 discord_rpc::sync_discord_presence(true, discord_rpc::DEFAULT_DISCORD_CLIENT_ID, None);
             });
+            std::thread::spawn(optimizer::repair_gpu_preferences_once);
             let rt_app = handle.clone();
             optimizer::start_realtime_boost_daemon(rt_app);
             watcher::start_background_watcher(handle);
@@ -138,6 +142,7 @@ pub fn run() {
             open_captures_folder,
             check_for_update,
             download_and_install_update,
+            open_release_page,
             get_uninstalled_steam_games,
             install_steam_game,
         ])

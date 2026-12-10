@@ -276,6 +276,9 @@ pub struct AppSettings {
     pub minimize_on_launch: bool,
     #[serde(default = "default_poll_secs")]
     pub process_poll_secs: u32,
+    /// Download and install new releases silently in the background.
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
     #[serde(default)]
     pub custom_heroes: HashMap<String, String>,
     #[serde(default)]
@@ -326,6 +329,7 @@ impl Default for AppSettings {
             hide_unplayed_quick: false,
             minimize_on_launch: false,
             process_poll_secs: default_poll_secs(),
+            auto_update: true,
             custom_heroes: HashMap::new(),
             capture: CaptureSettings::default(),
             boost: BoostSettings::default(),
@@ -355,6 +359,8 @@ pub struct PreferencesPayload {
     pub process_poll_secs: u32,
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -580,6 +586,9 @@ pub struct BoostStatus {
     pub cpu_usage_pct: f32,
     pub power_plan_name: String,
     pub boosted_pids_count: usize,
+    /// Game processes an anti-cheat shields from priority changes.
+    #[serde(default)]
+    pub protected_pids_count: usize,
     pub throttled_apps_count: usize,
     pub game_mode_enabled: bool,
     pub hags_enabled: bool,

@@ -277,19 +277,11 @@ fn set_mouse_accel_disabled(disable: bool) {
     }
 }
 
+/// Deliberately a no-op. The only system-wide lever on Linux is dropping the
+/// page cache (root only), which makes the running game re-read its assets
+/// from disk: stutter, not a boost. The kernel already reclaims cache as needed.
 fn trim_background_ram_mb() -> u64 {
-    // Dropping the page cache needs root; harmless no-op for regular users.
-    let before = {
-        let mut sys = sys_monitor_mutex().lock().unwrap_or_else(|e| e.into_inner());
-        sys.refresh_memory();
-        sys.available_memory()
-    };
-    if fs::write("/proc/sys/vm/drop_caches", "1").is_err() {
-        return 0;
-    }
-    let mut sys = sys_monitor_mutex().lock().unwrap_or_else(|e| e.into_inner());
-    sys.refresh_memory();
-    sys.available_memory().saturating_sub(before) / (1024 * 1024)
+    0
 }
 
 /* ------------------------------ containment ---------------------------- */
@@ -400,6 +392,7 @@ fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
         cpu_usage_pct,
         power_plan_name: power_plan_name.clone(),
         boosted_pids_count: rt.boosted_pids.len(),
+        protected_pids_count: 0,
         throttled_apps_count: rt.throttled_pids.len(),
         game_mode_enabled: rt.active || power_plan_name.eq_ignore_ascii_case("performance"),
         hags_enabled: false,
@@ -567,23 +560,27 @@ fn detect_foreground_pid_and_name() -> Option<(u32, String)> {
     Some((pid, name))
 }
 
+/// Linux has no reliable fullscreen detection (Wayland), so the real-time loop
+/// only works inside a session the watcher opened for a detected game, and
+/// stays idle (no xprop/process scans) on the desktop.
 fn realtime_boost_tick(settings: &BoostSettings) {
+    {
+        let mut guard = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        guard.realtime_loop_active = true;
+        if guard.boosted_game.is_none() {
+            guard.foreground_boosted_app = None;
+            return;
+        }
+    }
+
     let fg = detect_foreground_pid_and_name().filter(|(_, name)| {
         !is_protected_process(name) && !is_throttlable_background_app(name)
     });
 
     let mut guard = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());
-    if !guard.realtime_baseline_applied {
-        if settings.disable_mouse_accel {
-            set_mouse_accel_disabled(true);
-        }
-        if settings.high_performance_power {
-            switch_to_performance_power(&mut guard.saved_power_guid);
-        }
-        guard.realtime_baseline_applied = true;
+    if guard.boosted_game.is_none() {
+        return;
     }
-    guard.realtime_loop_active = true;
-    guard.active = true;
     guard.realtime_ticks = guard.realtime_ticks.saturating_add(1);
 
     let mut protected: HashSet<u32> = guard.boosted_pids.iter().copied().collect();
@@ -596,30 +593,6 @@ fn realtime_boost_tick(settings: &BoostSettings) {
     }
 
     apply_background_containment(&mut guard, settings, &protected);
-
-    if settings.trim_ram_on_launch {
-        let due = guard
-            .last_ram_trim_at
-            .map(|t| t.elapsed() >= Duration::from_secs(30))
-            .unwrap_or(true);
-        if due {
-            let low = {
-                let mut sys = sys_monitor_mutex().lock().unwrap_or_else(|e| e.into_inner());
-                sys.refresh_memory();
-                let total = sys.total_memory().max(1);
-                let avail = sys.available_memory();
-                avail / (1024 * 1024) < 2560 || ((total - avail.min(total)) as f32 / total as f32) * 100.0 > 82.0
-            };
-            if low {
-                drop(guard);
-                let freed = trim_background_ram_mb();
-                let mut g2 = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());
-                g2.ram_freed_mb = g2.ram_freed_mb.saturating_add(freed);
-                g2.last_ram_trim_at = Some(Instant::now());
-                return;
-            }
-        }
-    }
 
     if guard.realtime_ticks % 2 == 1 {
         let label = guard
@@ -640,7 +613,7 @@ pub fn start_realtime_boost_daemon(app: tauri::AppHandle) {
         let settings = crate::storage::load_settings(&app);
         if settings.boost.realtime_boost {
             realtime_boost_tick(&settings.boost);
-            std::thread::sleep(Duration::from_millis(1500));
+            std::thread::sleep(Duration::from_millis(2000));
         } else {
             let should_restore = {
                 let mut guard = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());

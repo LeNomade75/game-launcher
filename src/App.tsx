@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
@@ -17,7 +17,8 @@ import type {
   ViewMode,
 } from "./types";
 import { api, playCaptureChime, type UpdateCheckResult } from "./lib/tauri";
-import { detectSystemLanguage, I18nProvider, normalizeLang, pickText } from "./lib/i18n";
+import { checkForUpdates, hasPendingUpdate, installPendingUpdate } from "./lib/updater";
+import { detectSystemLanguage, getActiveLanguage, I18nProvider, normalizeLang, pickText } from "./lib/i18n";
 import { useGamepadNavigation } from "./lib/gamepadNav";
 import { installSmoothWheelScroll } from "./lib/smoothScroll";
 import { HeroBackdrop } from "./components/HeroBackdrop";
@@ -26,11 +27,17 @@ import { LeftDock } from "./components/LeftDock";
 import { TopBar } from "./components/TopBar";
 import { FriendsDock } from "./components/FriendsDock";
 import { LibraryGrid } from "./components/LibraryGrid";
-import { SettingsView, type SettingsTab } from "./components/SettingsView";
+import type { SettingsTab } from "./components/SettingsView";
 import { GameDossier } from "./components/GameDossier";
-import { CapturesView } from "./components/CapturesView";
 import { BrandLogo } from "./components/BrandLogo";
 import { dlog, watchFrames } from "./lib/debug";
+
+// Settings (charts, plugins…) and Captures (video editor) are most of the UI
+// code: split out so startup only parses the home screen, then preloaded once idle.
+const loadSettingsView = () => import("./components/SettingsView");
+const loadCapturesView = () => import("./components/CapturesView");
+const SettingsView = lazy(() => loadSettingsView().then((m) => ({ default: m.SettingsView })));
+const CapturesView = lazy(() => loadCapturesView().then((m) => ({ default: m.CapturesView })));
 
 export default function App() {
   const [games, setGames] = useState<Game[]>([]);
@@ -58,6 +65,7 @@ export default function App() {
     hide_unplayed_quick: false,
     minimize_on_launch: false,
     process_poll_secs: 3,
+    auto_update: true,
     language: detectSystemLanguage(),
     custom_heroes: {},
     capture: {
@@ -269,6 +277,10 @@ export default function App() {
         )
       );
       setInitialLoading(false);
+      window.setTimeout(() => {
+        void loadSettingsView();
+        void loadCapturesView();
+      }, 1500);
     };
     void boot();
     void loadSocial();
@@ -354,10 +366,18 @@ export default function App() {
   // Poll running Steam / local .exe processes at user-configured interval
   useEffect(() => {
     const pollMs = Math.max(2, Math.min(15, settings.process_poll_secs ?? 3)) * 1000;
+    // Paused while Kuro is minimized or hidden (usually: a game is being played).
     const interval = setInterval(() => {
-      void loadRunningGames();
+      if (!document.hidden) void loadRunningGames();
     }, pollMs);
-    return () => clearInterval(interval);
+    const onVisible = () => {
+      if (!document.hidden) void loadRunningGames();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [loadRunningGames, settings.process_poll_secs]);
 
   // Auto-refresh Steam profile & friends every 60 seconds
@@ -591,6 +611,7 @@ export default function App() {
         patch.minimize_on_launch ?? settings.minimize_on_launch ?? false,
       process_poll_secs: patch.process_poll_secs ?? settings.process_poll_secs ?? 3,
       language: patch.language ?? settings.language ?? detectSystemLanguage(),
+      auto_update: patch.auto_update ?? settings.auto_update ?? true,
     };
     const updated = await api.updatePreferences(nextPrefs);
     setSettings(updated);
@@ -962,32 +983,104 @@ export default function App() {
     );
   };
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void api
-        .checkForUpdate()
-        .then((res) => {
-          if (!res.update_available) return;
-          try {
-            if (localStorage.getItem("kuro_dismissed_update") === res.latest_version) {
-              return;
-            }
-          } catch {
-            // Ignore storage error
-          }
-          setAvailableUpdate(res);
-        })
-        .catch(() => {
-          // Offline or GitHub rate limit: fail silently
-        });
-    }, 2500);
-    return () => window.clearTimeout(timer);
+  const autoUpdateRef = useRef(settings.auto_update ?? true);
+  autoUpdateRef.current = settings.auto_update ?? true;
+  const runningGameIdsRef = useRef(runningGameIds);
+  runningGameIdsRef.current = runningGameIds;
+
+  const isUpdateDismissed = (version: string) => {
+    try {
+      return localStorage.getItem("kuro_dismissed_update") === version;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Pre-updater releases (no latest.json) and .deb/.rpm installs: GitHub API + installer download. */
+  const runLegacyUpdateCheck = useCallback(async () => {
+    try {
+      const res = await api.checkForUpdate();
+      if (res.update_available && !isUpdateDismissed(res.latest_version)) {
+        setAvailableUpdate(res);
+      }
+    } catch {
+      // Offline or GitHub rate limit: fail silently
+    }
   }, []);
+
+  const runUpdateCheck = useCallback(async () => {
+    let update;
+    try {
+      update = await checkForUpdates();
+    } catch {
+      await runLegacyUpdateCheck();
+      return;
+    }
+    if (!update) return;
+    const bannerInfo: UpdateCheckResult = {
+      current_version: update.currentVersion,
+      latest_version: update.version,
+      update_available: true,
+      release_url: `https://github.com/blasteur1916/kuro-launcher/releases/tag/v${update.version}`,
+      download_url: null,
+      asset_name: null,
+      notes: update.body ?? "",
+    };
+    // Never restart Kuro under a running game: it tracks playtime and boosts.
+    const gameRunning = await api
+      .getRunningGames()
+      .then((ids) => ids.length > 0)
+      .catch(() => runningGameIdsRef.current.size > 0);
+    if (autoUpdateRef.current && !gameRunning) {
+      showToast(
+        pickText(
+          getActiveLanguage(),
+          `Mise à jour vers Kuro v${update.version} en arrière-plan…`,
+          `Updating to Kuro v${update.version} in the background…`,
+          `Actualizando a Kuro v${update.version} en segundo plano…`,
+          `Kuro v${update.version} wird im Hintergrund installiert…`,
+          `Aktualizacja do Kuro v${update.version} w tle…`
+        )
+      );
+      try {
+        await installPendingUpdate();
+        return;
+      } catch {
+        // .deb/.rpm installs can't self-update: offer the package instead
+        await runLegacyUpdateCheck();
+        return;
+      }
+    }
+    if (!isUpdateDismissed(update.version)) setAvailableUpdate(bannerInfo);
+  }, [runLegacyUpdateCheck, showToast]);
+
+  useEffect(() => {
+    if (initialLoading) return;
+    const first = window.setTimeout(() => void runUpdateCheck(), 2500);
+    const periodic = window.setInterval(() => void runUpdateCheck(), 6 * 60 * 60 * 1000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(periodic);
+    };
+  }, [initialLoading, runUpdateCheck]);
 
   const handleInstallUpdate = async () => {
     if (!availableUpdate) return;
+    if (!availableUpdate.download_url && hasPendingUpdate()) {
+      setInstallingUpdate(true);
+      try {
+        await installPendingUpdate();
+      } catch {
+        // .deb/.rpm installs can't self-update: swap in the package download
+        setAvailableUpdate(null);
+        await runLegacyUpdateCheck();
+      } finally {
+        setInstallingUpdate(false);
+      }
+      return;
+    }
     if (!availableUpdate.download_url || !availableUpdate.asset_name) {
-      window.open(availableUpdate.release_url, "_blank", "noopener,noreferrer");
+      void api.openReleasePage(availableUpdate.release_url).catch(() => {});
       return;
     }
     setInstallingUpdate(true);
@@ -1174,57 +1267,59 @@ export default function App() {
 
           {/* Captures & Clips Overlay */}
           {viewMode === "captures" && (
-            <CapturesView
-              key="captures"
-              captures={captures}
-              replayStatus={replayStatus}
-              togglingReplay={togglingReplay}
-              savingClip={savingClip}
-              takingScreen={takingScreen}
-              hasFriendsDock={hasFriendsDock}
-              hasDiscordWebhook={Boolean(settings.discord_webhook_url?.trim())}
-              onToggleReplay={handleToggleReplay}
-              onSaveClip={handleSaveClip}
-              onAddBookmark={handleAddBookmark}
-              onTogglePin={handleTogglePinCapture}
-              onCopyCapture={handleCopyCapture}
-              onSendToDiscord={handleSendToDiscord}
-              onTakeScreenshot={handleTakeScreenshot}
-              onDeleteCapture={handleDeleteCapture}
-              onOpenFolder={handleOpenCapturesFolder}
-              onOpenCaptureSettings={() => {
-                setSettingsTab("captures");
-                setViewMode("settings");
-              }}
-              onClose={() => setViewMode("hero")}
-            />
+            <Suspense key="captures" fallback={null}>
+              <CapturesView
+                captures={captures}
+                replayStatus={replayStatus}
+                togglingReplay={togglingReplay}
+                savingClip={savingClip}
+                takingScreen={takingScreen}
+                hasFriendsDock={hasFriendsDock}
+                hasDiscordWebhook={Boolean(settings.discord_webhook_url?.trim())}
+                onToggleReplay={handleToggleReplay}
+                onSaveClip={handleSaveClip}
+                onAddBookmark={handleAddBookmark}
+                onTogglePin={handleTogglePinCapture}
+                onCopyCapture={handleCopyCapture}
+                onSendToDiscord={handleSendToDiscord}
+                onTakeScreenshot={handleTakeScreenshot}
+                onDeleteCapture={handleDeleteCapture}
+                onOpenFolder={handleOpenCapturesFolder}
+                onOpenCaptureSettings={() => {
+                  setSettingsTab("captures");
+                  setViewMode("settings");
+                }}
+                onClose={() => setViewMode("hero")}
+              />
+            </Suspense>
           )}
 
           {/* Settings & Activity Overlay */}
           {viewMode === "settings" && (
-            <SettingsView
-              key="settings"
-              settings={settings}
-              analytics={analytics}
-              initialTab={settingsTab}
-              games={games}
-              steamPath={steamPath}
-              epicPath={epicPath}
-              profile={social?.profile ?? null}
-              hasFriendsDock={hasFriendsDock}
-              onUpdatePreferences={handleUpdatePreferences}
-              onUpdateCaptureSettings={handleUpdateCaptureSettings}
-              onUpdateBoostSettings={handleUpdateBoostSettings}
-              onApplyBoostPreset={handleApplyBoostPreset}
-              onUpdateDiscordSettings={handleUpdateDiscordSettings}
-              onUpdateGamepadSettings={handleUpdateGamepadSettings}
-              onResetCustomHeroes={handleResetCustomHeroes}
-              onRefreshBoostStatus={() => void loadRunningGames()}
-              onAddCustomGame={handleAddCustomGame}
-              onRemoveCustomGame={handleRemoveCustomGame}
-              onRescanSteam={() => void loadLibrary()}
-              onClose={() => setViewMode("hero")}
-            />
+            <Suspense key="settings" fallback={null}>
+              <SettingsView
+                settings={settings}
+                analytics={analytics}
+                initialTab={settingsTab}
+                games={games}
+                steamPath={steamPath}
+                epicPath={epicPath}
+                profile={social?.profile ?? null}
+                hasFriendsDock={hasFriendsDock}
+                onUpdatePreferences={handleUpdatePreferences}
+                onUpdateCaptureSettings={handleUpdateCaptureSettings}
+                onUpdateBoostSettings={handleUpdateBoostSettings}
+                onApplyBoostPreset={handleApplyBoostPreset}
+                onUpdateDiscordSettings={handleUpdateDiscordSettings}
+                onUpdateGamepadSettings={handleUpdateGamepadSettings}
+                onResetCustomHeroes={handleResetCustomHeroes}
+                onRefreshBoostStatus={() => void loadRunningGames()}
+                onAddCustomGame={handleAddCustomGame}
+                onRemoveCustomGame={handleRemoveCustomGame}
+                onRescanSteam={() => void loadLibrary()}
+                onClose={() => setViewMode("hero")}
+              />
+            </Suspense>
           )}
         </AnimatePresence>
 
@@ -1302,14 +1397,13 @@ export default function App() {
                   ? pick("Téléchargement...", "Downloading...")
                   : pick("Mettre à jour", "Update")}
               </button>
-              <a
-                href={availableUpdate.release_url}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() => void api.openReleasePage(availableUpdate.release_url).catch(() => {})}
                 className="text-[11px] text-white/60 hover:text-white underline"
               >
                 {pick("Notes", "Notes")}
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={handleDismissUpdate}

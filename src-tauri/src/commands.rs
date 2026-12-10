@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::{AppHandle, Manager};
 
@@ -36,6 +36,43 @@ use crate::steam_local::{
 };
 use crate::storage::{load_settings, save_settings_to_disk};
 use crate::watcher;
+
+/// Installed libraries, reused by the running-game poll: it runs every few
+/// seconds (UI + background watcher), even mid-game, and re-reading every
+/// manifest, registry key and launcher database each time is the costliest
+/// thing Kuro does while a game is running.
+struct LibrarySnapshot {
+    steam: Vec<Game>,
+    epic: Vec<Game>,
+    other: Vec<Game>,
+    plugins: Vec<Game>,
+    plugins_for: Vec<String>,
+}
+
+static LIBRARY_CACHE: Mutex<Option<(Instant, Arc<LibrarySnapshot>)>> = Mutex::new(None);
+const LIBRARY_CACHE_TTL: Duration = Duration::from_secs(30);
+
+/// `force` rescans now (library refresh); otherwise a snapshot under 30s old is reused.
+fn library_snapshot(enabled_plugins: &[String], force: bool) -> Arc<LibrarySnapshot> {
+    // Held while scanning so concurrent callers share one scan.
+    let mut cache = LIBRARY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if !force {
+        if let Some((at, snap)) = cache.as_ref() {
+            if at.elapsed() < LIBRARY_CACHE_TTL && snap.plugins_for == enabled_plugins {
+                return Arc::clone(snap);
+            }
+        }
+    }
+    let snap = Arc::new(LibrarySnapshot {
+        steam: scan_steam_games(),
+        epic: scan_epic_games(),
+        other: scan_other_launcher_games(),
+        plugins: plugins::scan_plugin_games(enabled_plugins),
+        plugins_for: enabled_plugins.to_vec(),
+    });
+    *cache = Some((Instant::now(), Arc::clone(&snap)));
+    snap
+}
 
 fn now_unix() -> u64 {
     SystemTime::now()
@@ -121,10 +158,31 @@ fn normalize_game_title(name: &str) -> String {
 
 #[tauri::command]
 pub fn get_games(app: AppHandle) -> Vec<Game> {
-    let settings = load_settings(&app);
+    build_games(&app, true)
+}
+
+/// Same as `get_games` but may reuse a library scan up to 30s old (background use).
+pub fn get_games_cached(app: &AppHandle) -> Vec<Game> {
+    build_games(app, false)
+}
+
+fn build_games(app: &AppHandle, rescan: bool) -> Vec<Game> {
+    let settings = load_settings(app);
+    let library = library_snapshot(&settings.enabled_plugins, rescan);
+    if rescan && settings.boost.directx_gpu_optimizations {
+        // Before the first launch, so Windows starts each game on the dedicated GPU.
+        let exes: Vec<String> = library
+            .epic
+            .iter()
+            .chain(&library.other)
+            .chain(&library.steam)
+            .filter_map(|g| g.exe_path.clone())
+            .collect();
+        std::thread::spawn(move || optimizer::preassign_games_to_dgpu(&exes));
+    }
     let fav_set: HashSet<String> = settings.favorites.into_iter().collect();
 
-    let mut games = scan_steam_games();
+    let mut games = library.steam.clone();
     let mut seen_ids: HashSet<String> = games.iter().map(|g| g.id.clone()).collect();
     let mut title_index: HashMap<String, usize> = HashMap::new();
     for (idx, g) in games.iter().enumerate() {
@@ -134,7 +192,7 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         }
     }
 
-    for g in scan_epic_games().into_iter().chain(scan_other_launcher_games()) {
+    for g in library.epic.iter().chain(&library.other).cloned() {
         if !seen_ids.insert(g.id.clone()) {
             continue;
         }
@@ -156,7 +214,7 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
     }
     // Plugin games (e.g. Minecraft instances) are never merged by title: two
     // launchers can hold instances with the same name.
-    for g in plugins::scan_plugin_games(&settings.enabled_plugins) {
+    for g in library.plugins.iter().cloned() {
         if seen_ids.insert(g.id.clone()) {
             games.push(g);
         }
@@ -216,8 +274,8 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
     for g in &mut games {
         g.is_favorite = fav_set.contains(&g.id);
         // Library lists only need small art; swap in cached thumbnails (generated in the background)
-        g.cover_url = crate::thumbs::cached_or_queue(&app, &g.cover_url, crate::thumbs::COVER_WIDTH);
-        g.icon_url = crate::thumbs::cached_or_queue(&app, &g.icon_url, crate::thumbs::ICON_WIDTH);
+        g.cover_url = crate::thumbs::cached_or_queue(app, &g.cover_url, crate::thumbs::COVER_WIDTH);
+        g.icon_url = crate::thumbs::cached_or_queue(app, &g.icon_url, crate::thumbs::ICON_WIDTH);
 
         if g.source == "steam" {
             if let Some(pt) = playtime_map.get(&g.id) {
@@ -532,9 +590,10 @@ const IGNORED_UTILITY_APPIDS: &[&str] = &[
 
 pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>) {
     let settings = load_settings(app);
-    let steam_games = scan_steam_games();
-    let epic_games = scan_epic_games();
-    let other_games = scan_other_launcher_games();
+    let library = library_snapshot(&settings.enabled_plugins, false);
+    let steam_games = &library.steam;
+    let epic_games = &library.epic;
+    let other_games = &library.other;
 
     let mut running_ids = HashSet::new();
     let mut matched_pids: HashSet<u32> = HashSet::new();
@@ -719,7 +778,7 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
 
     // Games only identifiable by command line: Minecraft instances (Java) and,
     // on Linux, Epic games running under Wine/Proton via Heroic/Legendary.
-    let plugin_games = plugins::scan_plugin_games(&settings.enabled_plugins);
+    let plugin_games = &library.plugins;
     let cmdline_epic: Vec<&Game> = if cfg!(target_os = "linux") {
         epic_games.iter().filter(|g| g.install_dir.is_some()).collect()
     } else {
@@ -727,7 +786,7 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
     };
     if !plugin_games.is_empty() || !cmdline_epic.is_empty() {
         let snapshot = ProcSnapshot::capture();
-        for g in &plugin_games {
+        for g in plugin_games {
             let pids = plugins::plugin_game_pids(g, &snapshot);
             if !pids.is_empty() {
                 running_ids.insert(g.id.clone());
@@ -1040,6 +1099,7 @@ pub fn update_preferences(
     settings.hide_unplayed_quick = preferences.hide_unplayed_quick;
     settings.minimize_on_launch = preferences.minimize_on_launch;
     settings.process_poll_secs = preferences.process_poll_secs.clamp(2, 15);
+    settings.auto_update = preferences.auto_update;
     settings.language = match preferences.language.trim().to_ascii_lowercase().as_str() {
         "en" | "es" | "de" | "fr" | "pl" => preferences.language.trim().to_ascii_lowercase(),
         _ => "fr".to_string(),
@@ -1692,7 +1752,7 @@ pub fn update_capture_settings(
 pub fn detect_active_game_name(app: &AppHandle) -> Option<String> {
     let running = get_running_games(app.clone());
     if let Some(first_id) = running.first() {
-        if let Some(name) = get_games(app.clone())
+        if let Some(name) = get_games_cached(app)
             .into_iter()
             .find(|g| &g.id == first_id)
             .map(|g| g.name)
@@ -1739,7 +1799,7 @@ fn parse_session_slot_weekday(date: &str, start_time: &str) -> Option<(usize, us
 #[tauri::command]
 pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
     let settings = load_settings(&app);
-    let games = get_games(app);
+    let games = get_games_cached(&app);
     let mut name_lookup: HashMap<String, String> = HashMap::new();
     for g in &games {
         name_lookup.insert(g.id.clone(), g.name.clone());
@@ -1857,13 +1917,21 @@ fn parse_semver_tuple(raw: &str) -> (u64, u64, u64) {
 
 fn pick_platform_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
     #[cfg(target_os = "windows")]
-    let exts = [".exe", ".msi"];
+    let exts: &[&str] = &[".exe", ".msi"];
     #[cfg(target_os = "macos")]
-    let exts = [".dmg", ".app.tar.gz"];
+    let exts: &[&str] = &[".dmg"];
+    // AppImage copies update through tauri-plugin-updater; this fallback only
+    // hands a system package to the distro's installer.
     #[cfg(target_os = "linux")]
-    let exts = [".AppImage", ".deb"];
+    let exts: &[&str] = if std::env::var_os("APPIMAGE").is_some() {
+        &[]
+    } else if Path::new("/usr/bin/dpkg").exists() {
+        &[".deb"]
+    } else {
+        &[".rpm"]
+    };
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    let exts: [&str; 0] = [];
+    let exts: &[&str] = &[];
 
     for ext in exts {
         if let Some(found) = assets
@@ -1974,12 +2042,8 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
     fs::write(&target_path, &bytes).map_err(|e| format!("Écriture fichier échouée: {e}"))?;
 
     #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &target_path.to_string_lossy()])
-            .spawn()
-            .map_err(|e| format!("Lancement installeur échoué: {e}"))?;
-    }
+    crate::platform::open_uri(&target_path.to_string_lossy())
+        .map_err(|e| format!("Lancement installeur échoué: {e}"))?;
 
     #[cfg(target_os = "macos")]
     {
@@ -1998,6 +2062,15 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
     }
 
     Ok(target_path.to_string_lossy().to_string())
+}
+
+/// Opens a Kuro GitHub page (release notes) in the default browser.
+#[tauri::command]
+pub fn open_release_page(url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/blasteur1916/kuro-launcher/") {
+        return Err("URL non autorisée.".to_string());
+    }
+    crate::platform::open_uri(&url)
 }
 
 #[tauri::command]

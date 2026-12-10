@@ -54,7 +54,7 @@ export function PillarsAndCta({
               Your complete local gaming workspace.
             </h2>
             <p className="mt-7 max-w-[600px] text-[17px] sm:text-[18px] leading-[1.62] text-[#d4d4d4]">
-              Built natively for Windows &amp; macOS with Tauri v2 (Rust), React,
+              Built natively for Windows, macOS &amp; Linux with Tauri v2 (Rust), React,
               and Framer Motion: custom frameless window, animated loading splash,
               inertial smooth scrolling, and 4 obsidian palettes with frosted-glass
               HD artwork slideshows.
@@ -94,7 +94,7 @@ export function PillarsAndCta({
                 className="inline-flex items-center rounded-full bg-[#262626] px-3 py-1.5 text-[12px] font-semibold mb-7"
                 style={{ color: palette.accentHex }}
               >
-                100% Local · Windows &amp; macOS
+                100% Local · Windows, macOS &amp; Linux
               </span>
               <h2
                 className="max-w-[900px] font-semibold text-[40px] sm:text-[58px] lg:text-[72px] leading-[0.98] tracking-[-0.06em] text-[#f5f5f5]"
@@ -320,7 +320,7 @@ export function PillarsAndCta({
           </div>
 
           <div className="mt-16 sm:mt-24 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[13px] text-[#8e8e8e]">
-            <span>© 2026 Kuro · All rights reserved.</span>
+            <span>© 2026 Kuro · PolyForm Noncommercial 1.0.0</span>
             <span>Tauri v2 (Rust) · React · TypeScript · Tailwind · Framer Motion</span>
           </div>
         </div>

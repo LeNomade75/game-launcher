@@ -74,6 +74,15 @@ npm run tauri dev      # Development
 npm run tauri build    # Production build (src-tauri/target/release/Kuro.exe)
 ```
 
+### Releases & auto-update
+Pushing a `v*` tag runs `.github/workflows/release.yml`: it builds Windows, macOS and Linux, signs the
+updater artifacts and publishes `latest.json`. Installed copies of Kuro poll it and, when
+**Settings → Automatic updates** is on, install the new version silently (no installer window) and restart.
+
+The build needs two repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (content of the private key created with
+`npx tauri signer generate`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Its public key is `plugins.updater.pubkey`
+in `src-tauri/tauri.conf.json`; losing the private key means installed copies can no longer auto-update.
+
 ### Website
 ```bash
 cd website
@@ -88,3 +97,11 @@ npm run build          # Production bundle
 
 - **Discord**: https://discord.gg/mnvFkqQ7j
 - **Website**: https://blasteur1916.github.io/kuro-launcher/
+
+---
+
+## License
+
+Kuro is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): you can use, study,
+modify and share it for any **noncommercial** purpose. Any commercial use (selling it, bundling it in a paid
+product, using it inside a business) requires a separate agreement with the author.

@@ -23,7 +23,7 @@ function formatReleaseDate(raw: string | undefined, locale: string): string {
   const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   return date.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
 }
-import { sumDaysInWindow } from "./StatsCharts";
+import { sumDaysInWindow } from "../lib/playtime";
 
 interface GameDossierProps {
   game: Game | null;
