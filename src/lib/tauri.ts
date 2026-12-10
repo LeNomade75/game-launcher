@@ -64,6 +64,8 @@ export const api = {
     invoke<SaveManagerStatus>("save_manager_set_ludusavi_path", { path }),
   saveManagerInstallLudusavi: () => invoke<SaveManagerStatus>("save_manager_install_ludusavi"),
   downloadPlayniteExporter: () => invoke<string>("download_playnite_exporter"),
+  saveManagerInstallLudusavi: () => invoke<SaveManagerStatus>("save_manager_install_ludusavi"),
+  downloadPlayniteExporter: () => invoke<string>("download_playnite_exporter"),
   saveManagerLaunchGui: () => invoke<void>("save_manager_launch_gui"),
   saveManagerRun: (action: string, gameName?: string) =>
     invoke<SaveManagerCommandResult>("save_manager_run", { action, gameName: gameName ?? null }),
