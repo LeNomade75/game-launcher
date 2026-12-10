@@ -35,11 +35,13 @@ use commands::{
     update_profile_customization, update_cloud_sync_settings, test_supabase_connection,
 };
 use tauri_plugin_global_shortcut::ShortcutState;
+use tauri_plugin_deep_link::DeepLinkExt;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -50,6 +52,20 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            let deep_link_handle = app.handle().clone();
+            if let Some(urls) = app.deep_link().get_current()? {
+                for url in urls {
+                    let handle = deep_link_handle.clone();
+                    tauri::async_runtime::spawn(auth::handle_deep_link(handle, url.to_string()));
+                }
+            }
+            let event_handle = deep_link_handle.clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    let handle = event_handle.clone();
+                    tauri::async_runtime::spawn(auth::handle_deep_link(handle, url.to_string()));
+                }
+            });
             let handle = app.handle().clone();
             let settings = storage::load_settings(&handle);
             let _ = capture::sync_global_shortcuts(&handle, &settings.capture);
