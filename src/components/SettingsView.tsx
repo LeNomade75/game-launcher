@@ -39,6 +39,7 @@ import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { usePlatformInfo } from "../lib/platformInfo";
 import { ActivityHeatmap } from "./ActivityHeatmap";
+import SaveManagerPanel from "./SaveManagerPanel";
 import {
   ActivityKpiGrid,
   ActivityPerformanceGauge,
@@ -55,6 +56,7 @@ export type SettingsTab =
   | "captures"
   | "boost"
   | "local"
+  | "saves"
   | "appearance"
   | "system";
 
@@ -64,6 +66,7 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "captures", label: "Captures" },
   { id: "boost", label: "Performance" },
   { id: "local", label: "Jeux locaux" },
+  { id: "saves", label: "Sauvegardes" },
   { id: "appearance", label: "Apparence" },
   { id: "system", label: "Système" },
 ];
@@ -283,6 +286,8 @@ export function SettingsView({
         return pick("Performance", "Performance", "Rendimiento", "Leistung");
       case "local":
         return pick("Jeux locaux", "Local games", "Juegos locales", "Lokale Spiele");
+      case "saves":
+        return pick("Sauvegardes", "Game saves", "Partidas guardadas", "Spielstände");
       case "appearance":
         return pick("Apparence", "Appearance", "Apariencia", "Darstellung");
       default:
@@ -642,6 +647,8 @@ export function SettingsView({
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             className="w-full"
           >
+            {tab === "saves" && <SaveManagerPanel />}
+
             {tab === "activity" && (
               <div className="flex flex-col gap-5 pb-6">
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white/[0.05] border border-white/[0.08] p-4">
