@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import type {
   AppSettings,
+  IgdbGameMetadata,
   BoostPreset,
   BoostSettings,
   CaptureItem,
@@ -842,9 +843,10 @@ export default function App() {
     name: string,
     exePath: string,
     heroUrl?: string,
-    coverUrl?: string
+    coverUrl?: string,
+    igdbMetadata?: IgdbGameMetadata | null
   ) => {
-    const created = await api.addCustomGame(name, exePath, heroUrl, coverUrl);
+    const created = await api.addCustomGame(name, exePath, heroUrl, coverUrl, igdbMetadata);
     await loadLibrary();
     setSelectedGameId(created.id);
     showToast(
