@@ -209,7 +209,14 @@ fn extract_zip(bytes: &[u8], target: &Path) -> Result<(), String> {
 #[tauri::command]
 pub async fn save_manager_install_ludusavi(app: AppHandle) -> Result<SaveManagerStatus, String> {
     if let Some(current) = resolve_ludusavi(&app) {
-        if version(&current).is_some() { return Ok(save_manager_status(app)); }
+        if version(&current).is_some() {
+            let manifest = Command::new(&current).args(["manifest", "update"]).output()
+                .map_err(|e| format!("Mise à jour du manifeste Ludusavi impossible : {e}"))?;
+            if !manifest.status.success() {
+                return Err(format!("Ludusavi est détecté, mais la mise à jour du manifeste a échoué : {}", String::from_utf8_lossy(&manifest.stderr)));
+            }
+            return Ok(save_manager_status(app));
+        }
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(180))
