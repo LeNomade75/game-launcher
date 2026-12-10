@@ -129,7 +129,17 @@ pub fn game_launcher_auth_status() -> AuthStatus {
 }
 
 #[tauri::command]
-pub fn game_launcher_sign_out() -> Result<(), String> {
-    *session().lock().map_err(|_| "Session indisponible".to_string())? = None;
+pub async fn game_launcher_sign_out(app: tauri::AppHandle) -> Result<(), String> {
+    let current = session().lock().map_err(|_| "Session indisponible".to_string())?
+        .take();
+    if let Some(current) = current {
+        if let Ok((base, key)) = config(&app) {
+            let _ = reqwest::Client::new()
+                .post(format!("{base}/auth/v1/logout"))
+                .header("apikey", key)
+                .bearer_auth(current.access_token)
+                .send().await;
+        }
+    }
     Ok(())
 }
