@@ -86,12 +86,6 @@ pub fn run() {
                     );
                 });
             }
-            let auth_restore_app = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = auth::restore_session(auth_restore_app).await {
-                    eprintln!("Game Launcher session restore: {error}");
-                }
-            });
             let rt_app = handle.clone();
             optimizer::start_realtime_boost_daemon(rt_app);
             watcher::start_background_watcher(handle);
