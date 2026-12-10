@@ -117,11 +117,13 @@ fn is_excluded_tool(appid: &str, name: &str) -> bool {
 }
 
 pub fn steam_cdn_urls(appid: &str) -> (String, String, String, String) {
-    let base = format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}");
+    // Legacy, unhashed CDN paths are fallbacks only. Newer Steam assets
+    // require the hash returned by IStoreBrowseService (resolved during cloud sync).
+    let base = format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}");
     (
-        format!("{base}/library_hero_2x.jpg"),
-        format!("{base}/logo.png"),
-        format!("{base}/library_600x900_2x.jpg"),
+        format!("{base}/library_hero.jpg"),
+        format!("{base}/library_logo.png"),
+        format!("{base}/library_600x900.jpg"),
         format!("{base}/header.jpg"),
     )
 }
