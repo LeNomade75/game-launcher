@@ -30,7 +30,7 @@ jobs:
               ? context.payload.inputs.tag.trim()
               : context.ref.replace('refs/tags/', '');
 
-            if (!/^v[0-9]+\\.[0-9]+\\.[0-9]+$/.test(tag)) {
+            if (!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag)) {
               core.setFailed('Invalid release tag: ' + tag + '. Expected vMAJOR.MINOR.PATCH (for example v2.1.0).');
               return;
             }
