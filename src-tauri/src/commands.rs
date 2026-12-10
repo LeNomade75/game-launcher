@@ -54,6 +54,19 @@ fn normalize_win_path(p: &str) -> String {
     p.replace('/', "\\").trim().to_ascii_lowercase()
 }
 
+/// Executable basenames shipped inside a macOS application bundle.
+/// Process executable paths are not always available through sysinfo on macOS.
+#[cfg(target_os = "macos")]
+fn macos_app_executable_names(app_path: &Path) -> Vec<String> {
+    std::fs::read_dir(app_path.join("Contents").join("MacOS"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .map(|name| name.to_ascii_lowercase())
+        .collect()
+}
+
 fn debug_log_path(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_local_data_dir().ok()?;
     fs::create_dir_all(&dir).ok()?;
@@ -615,7 +628,7 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
         })
         .collect();
 
-    let local_exes: Vec<(String, String, Option<String>, Option<String>)> = settings
+    let local_exes: Vec<(String, String, Option<String>, Option<String>, Vec<String>)> = settings
         .custom_games
         .iter()
         .map(|cg| {
@@ -626,19 +639,23 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
             // A macOS .app is a directory. The running process executable lives
             // inside Contents/MacOS, so matching the bundle path itself is insufficient.
             #[cfg(target_os = "macos")]
-            let app_executable_prefix = if Path::new(&cg.exe_path)
+            let (app_executable_prefix, app_executable_names) = if Path::new(&cg.exe_path)
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .map(|ext| ext.eq_ignore_ascii_case("app"))
                 .unwrap_or(false)
             {
-                Some(format!("{}\\contents\\macos\\", norm.trim_end_matches('\\')))
+                (
+                    Some(format!("{}\\contents\\macos\\", norm.trim_end_matches('\\'))),
+                    macos_app_executable_names(Path::new(&cg.exe_path)),
+                )
             } else {
-                None
+                (None, Vec::new())
             };
             #[cfg(not(target_os = "macos"))]
-            let app_executable_prefix: Option<String> = None;
-            (cg.id.clone(), norm, fname, app_executable_prefix)
+            let (app_executable_prefix, app_executable_names): (Option<String>, Vec<String>) =
+                (None, Vec::new());
+            (cg.id.clone(), norm, fname, app_executable_prefix, app_executable_names)
         })
         .collect();
 
@@ -726,7 +743,7 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
             }
         }
 
-        for (id, norm_exe, fname, app_executable_prefix) in &local_exes {
+        for (id, norm_exe, fname, app_executable_prefix, _app_executable_names) in &local_exes {
             let by_executable = proc_path == *norm_exe
                 || (fname.is_some() && *fname == proc_name);
             #[cfg(target_os = "macos")]
@@ -739,6 +756,21 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
             if by_executable || by_app_bundle {
                 running_ids.insert(id.clone());
                 matched_pids.insert(pid_u32);
+            }
+        }
+    }
+
+    // macOS fallback: sysinfo can expose the process name even when exe() is None.
+    #[cfg(target_os = "macos")]
+    for (pid, proc_info) in sys.processes() {
+        let process_name = proc_info.name().to_string_lossy().to_ascii_lowercase();
+        if process_name.is_empty() {
+            continue;
+        }
+        for (id, _norm_exe, _fname, _app_executable_prefix, app_executable_names) in &local_exes {
+            if app_executable_names.iter().any(|name| name == &process_name) {
+                running_ids.insert(id.clone());
+                matched_pids.insert(pid.as_u32());
             }
         }
     }
@@ -898,15 +930,20 @@ pub fn stop_game(
             .file_name()
             .map(|n| n.to_string_lossy().to_ascii_lowercase());
         #[cfg(target_os = "macos")]
-        let app_executable_prefix = if Path::new(&path_str)
+        let is_app_bundle = Path::new(&path_str)
             .extension()
             .and_then(|ext| ext.to_str())
             .map(|ext| ext.eq_ignore_ascii_case("app"))
-            .unwrap_or(false)
-        {
-            Some(format!("{}\\contents\\macos\\", norm_exe.trim_end_matches('\\')))
+            .unwrap_or(false);
+        #[cfg(target_os = "macos")]
+        let app_executable_prefix = is_app_bundle.then(|| {
+            format!("{}\\contents\\macos\\", norm_exe.trim_end_matches('\\'))
+        });
+        #[cfg(target_os = "macos")]
+        let app_executable_names = if is_app_bundle {
+            macos_app_executable_names(Path::new(&path_str))
         } else {
-            None
+            Vec::new()
         };
 
         for (pid, proc_info) in sys.processes() {
@@ -925,7 +962,13 @@ pub fn stop_game(
                 .unwrap_or(false);
             #[cfg(not(target_os = "macos"))]
             let by_app_bundle = false;
-            if by_executable || by_app_bundle {
+            #[cfg(target_os = "macos")]
+            let by_app_process_name = app_executable_names
+                .iter()
+                .any(|name| name == &proc_info.name().to_string_lossy().to_ascii_lowercase());
+            #[cfg(not(target_os = "macos"))]
+            let by_app_process_name = false;
+            if by_executable || by_app_bundle || by_app_process_name {
                 target_pids.push(pid.as_u32());
             }
         }
