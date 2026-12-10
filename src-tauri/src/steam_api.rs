@@ -229,6 +229,39 @@ pub async fn fetch_steam_app_names(appids: &[String]) -> HashMap<String, String>
             names.insert(id.clone(), decode_html_entities(name));
         }
     }
+
+    // Some Steam Store responses omit one item from a multi-AppID request.
+    // Retry only those misses individually so historical/cloud-only IDs still resolve.
+    let unresolved: Vec<String> = appids.iter()
+        .filter(|appid| !names.contains_key(*appid))
+        .cloned()
+        .collect();
+    for appid in unresolved {
+        let url = format!(
+            "https://store.steampowered.com/api/appdetails/?appids={appid}&l=french"
+        );
+        let Ok(response) = client.get(url).send().await else {
+            continue;
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        let Ok(json) = response.json::<serde_json::Value>().await else {
+            continue;
+        };
+        let Some(name) = json.get(&appid)
+            .filter(|entry| entry.get("success").and_then(|v| v.as_bool()).unwrap_or(false))
+            .and_then(|entry| entry.get("data"))
+            .and_then(|data| data.get("name"))
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        names.insert(appid, decode_html_entities(name));
+    }
+
     names
 }
 
