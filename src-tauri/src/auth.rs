@@ -233,6 +233,9 @@ pub async fn handle_deep_link(app: tauri::AppHandle, raw_url: String) {
         return;
     }
     let Some(token) = params.get("access_token").cloned() else { return; };
+    let refresh_token = params.get("refresh_token").cloned().unwrap_or_default();
+    let expires_in = params.get("expires_in").and_then(|v| v.parse::<u64>().ok()).unwrap_or(3600);
+    if !refresh_token.is_empty() { let _ = persist_refresh_token(&app, &refresh_token); }
     let Ok((base, key)) = config(&app) else { return; };
     let response = reqwest::Client::new()
         .get(format!("{base}/auth/v1/user"))
@@ -245,6 +248,8 @@ pub async fn handle_deep_link(app: tauri::AppHandle, raw_url: String) {
     if let Ok(mut guard) = session().lock() {
         *guard = Some(AuthSession {
             access_token: token,
+            refresh_token,
+            expires_at: now_unix().saturating_add(expires_in),
             email: user.email,
             user_id: Some(user.id),
         });
@@ -344,11 +349,7 @@ struct CloudDeviceRow {
 
 pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> {
     let (base, key) = config(&app)?;
-    let (token, user_id) = {
-        let guard = session().lock().map_err(|_| "Session indisponible".to_string())?;
-        let current = guard.as_ref().ok_or_else(|| "Connectez-vous à votre compte Game Launcher pour synchroniser.".to_string())?;
-        (current.access_token.clone(), current.user_id.clone().ok_or_else(|| "Identifiant du compte absent.".to_string())?)
-    };
+    let (token, user_id) = ensure_valid_session(&app).await?;
 
     let mut settings = crate::storage::load_settings(&app);
     let (device_id, device_name) = crate::watcher::local_device_identity(&settings.device_name);
