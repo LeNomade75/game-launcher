@@ -68,20 +68,35 @@ function GameThumb({
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const src = resolveImageSrc(imageUrl || game?.cover_url || game?.icon_url || "");
+  const steamCoverFallback = /^\\d+$/.test(game?.id ?? "")
+    ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${game?.id}/library_600x900.jpg`
+    : "";
+  const rawSrc = imageUrl || game?.cover_url || game?.icon_url || steamCoverFallback;
+  const src = resolveImageSrc(rawSrc);
   const fallbackSrc = resolveImageSrc(fallbackImageUrl || game?.icon_url || "");
 
   useEffect(() => {
     setFailed(false);
   }, [src]);
 
+  const resolvedFallback = fallbackSrc || (game ? fallbackArt(game) : "");
+
   return (
     <div
       className={`${className} overflow-hidden bg-white/10 shrink-0 flex items-center justify-center`}
     >
-      {game || src ? (
+      {src && !failed ? (
         <img
-          src={src && !failed ? src : fallbackSrc || (game ? fallbackArt(game) : "")}
+          src={src}
+          alt={alt || game?.name || ""}
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : resolvedFallback && !failed ? (
+        <img
+          src={resolvedFallback}
           alt={alt || game?.name || ""}
           loading="lazy"
           decoding="async"
