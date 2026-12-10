@@ -34,10 +34,29 @@ export interface UpdateCheckResult {
   notes: string;
 }
 
+export interface LauncherDiagnostics {
+  text: string;
+  report: {
+    launchers: {
+      id: string;
+      name: string;
+      supported: boolean;
+      detected: boolean;
+      games: number;
+      hint: string;
+      probes: { kind: string; target: string; found: boolean }[];
+    }[];
+  };
+}
+
 export const api = {
   getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
   getSteamPath: () => invoke<string | null>("get_steam_path"),
   getEpicPath: () => invoke<string | null>("get_epic_path"),
+  getLauncherDiagnostics: () =>
+    invoke<LauncherDiagnostics>("get_launcher_diagnostics"),
+  exportLauncherDiagnostics: (path: string) =>
+    invoke<void>("export_launcher_diagnostics", { path }),
   getGames: () => invoke<Game[]>("get_games"),
   getPlaytimeAnalytics: () =>
     invoke<PlaytimeAnalytics>("get_playtime_analytics"),
