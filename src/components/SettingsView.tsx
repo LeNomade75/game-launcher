@@ -314,6 +314,8 @@ export function SettingsView({
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [cloudSyncNotice, setCloudSyncNotice] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authStatus, setAuthStatus] = useState<{ authenticated: boolean; email: string | null; user_id: string | null }>({ authenticated: false, email: null, user_id: null });
   const [selectedDeviceId, setSelectedDeviceId] = useState("all");
@@ -748,8 +750,14 @@ export function SettingsView({
                           </div>
                         </>
                       )}
+                      {authStatus.authenticated && (
+                        <div className="flex flex-col gap-2">
+                          <button type="button" disabled={cloudSyncBusy} onClick={async () => { setCloudSyncBusy(true); setCloudSyncNotice(null); try { const msg = await api.gameLauncherSyncNow(); setCloudSyncNotice(msg); } catch (e) { setCloudSyncNotice(String(e)); } finally { setCloudSyncBusy(false); } }} className="self-start rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 disabled:opacity-50">{cloudSyncBusy ? "Synchronisation…" : "Synchroniser maintenant"}</button>
+                          {cloudSyncNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{cloudSyncNotice}</div>}
+                        </div>
+                      )}
                       {authNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{authNotice}</div>}
-                      <p className="text-[11px] leading-relaxed text-white/40">La session reste en mémoire pendant l'exécution de l'application et est effacée à la fermeture. La synchronisation des données entre appareils sera branchée après la validation de l'authentification.</p>
+                      <p className="text-[11px] leading-relaxed text-white/40">La session reste en mémoire pendant l’exécution de l’application. Quand vous êtes connecté, les appareils et l’historique de jeu sont synchronisés automatiquement toutes les 30 secondes.</p>
                     </div>
                   )}
                   {syncNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{syncNotice}</div>}
