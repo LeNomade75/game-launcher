@@ -79,6 +79,22 @@ pub struct CustomGame {
     pub launch_args: Option<String>,
     #[serde(default)]
     pub working_dir: Option<String>,
+    #[serde(default)]
+    pub igdb_id: Option<u64>,
+    #[serde(default)]
+    pub igdb_summary: Option<String>,
+    #[serde(default)]
+    pub igdb_first_release_date: Option<u64>,
+    #[serde(default)]
+    pub igdb_genres: Vec<String>,
+    #[serde(default)]
+    pub igdb_platforms: Vec<String>,
+    #[serde(default)]
+    pub igdb_developers: Vec<String>,
+    #[serde(default)]
+    pub igdb_publishers: Vec<String>,
+    #[serde(default)]
+    pub igdb_url: Option<String>,
 }
 
 fn default_clip_hotkey() -> String {
