@@ -619,6 +619,25 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
                 changed = true;
             }
             if existing.duration_mins < mins { existing.duration_mins = mins; }
+            // The cloud row owns the device identity. A local legacy copy can
+            // have an empty or stale device ID until the first successful sync.
+            if !row.device_id.is_empty() && existing.device_id != row.device_id {
+                existing.device_id = row.device_id.clone();
+                changed = true;
+            }
+            if existing.date != date {
+                existing.date = date.clone();
+                changed = true;
+            }
+            let start_time = local.format("%H:%M").to_string();
+            if existing.start_time != start_time {
+                existing.start_time = start_time;
+                changed = true;
+            }
+            if existing.started_at != started_at {
+                existing.started_at = started_at;
+                changed = true;
+            }
             if !row.game_name.is_empty() && existing.game_name != row.game_name { existing.game_name = row.game_name; changed = true; }
             if !row.hero_url.is_empty() && existing.hero_url != row.hero_url { existing.hero_url = row.hero_url; changed = true; }
             if !row.logo_url.is_empty() && existing.logo_url != row.logo_url { existing.logo_url = row.logo_url; changed = true; }
