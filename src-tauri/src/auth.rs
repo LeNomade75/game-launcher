@@ -96,7 +96,11 @@ pub async fn restore_session(app: tauri::AppHandle) -> Result<AuthStatus, String
         msg: None, message: None, error_description: None, error: None,
     });
     if !status.is_success() {
-        remove_persisted_refresh_token(&app);
+        // Keep the credential on transient server/rate-limit failures; delete it
+        // only when Supabase explicitly rejects the refresh token.
+        if status == reqwest::StatusCode::BAD_REQUEST || status == reqwest::StatusCode::UNAUTHORIZED {
+            remove_persisted_refresh_token(&app);
+        }
         return Err(parse_error(status, &body));
     }
     set_session(&app, body)
