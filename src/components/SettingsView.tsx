@@ -332,6 +332,51 @@ export function SettingsView({
       }
     : analytics;
 
+  // Build a shared catalogue for the selected device/global view. Cloud sessions
+  // carry game names and artwork even when a game is not installed on this device.
+  const activityGames: Game[] = (() => {
+    const byId = new Map<string, Game>(games.map((game) => [game.id, { ...game }]));
+    for (const session of activityAnalytics.recent_sessions ?? []) {
+      const current = byId.get(session.game_id);
+      const isSteamId = /^\\d+$/.test(session.game_id);
+      const sessionName = session.game_name?.trim();
+      const resolvedName =
+        sessionName && sessionName !== `Jeu ${session.game_id}`
+          ? sessionName
+          : current?.name || session.game_id;
+      if (current) {
+        byId.set(session.game_id, {
+          ...current,
+          name: current.name && !/^Jeu \\d+$/.test(current.name) ? current.name : resolvedName,
+          hero_url: current.hero_url || session.hero_url || "",
+          logo_url: current.logo_url || session.logo_url || "",
+          cover_url: current.cover_url || session.cover_url || "",
+          icon_url: current.icon_url || session.icon_url || "",
+        });
+      } else {
+        byId.set(session.game_id, {
+          id: session.game_id,
+          appid: isSteamId ? session.game_id : null,
+          name: resolvedName,
+          source: isSteamId ? "steam" : "local",
+          size_on_disk: 0,
+          last_played: session.started_at || 0,
+          playtime_minutes: 0,
+          playtime_2weeks_minutes: 0,
+          exe_path: null,
+          install_dir: null,
+          hero_url: session.hero_url || "",
+          logo_url: session.logo_url || "",
+          cover_url: session.cover_url || "",
+          icon_url: session.icon_url || "",
+          is_favorite: false,
+          tag: "",
+        });
+      }
+    }
+    return [...byId.values()];
+  })();
+
   useEffect(() => {
     if (tab !== "account") return;
     let active = true;
@@ -638,7 +683,8 @@ export function SettingsView({
                 </div>
                 {/* 4 Editorial Mini-Chart KPI Cards (Frosted Glass + Interactive) */}
                 <ActivityKpiGrid
-                  games={games}
+                  games={activityGames}
+                  gameDailyMinutes={activityAnalytics.game_daily_minutes}
                   dailyTotals={activityAnalytics.daily_totals}
                   totalSessions={activityAnalytics.total_sessions}
                   avgSessionMins={activityAnalytics.avg_session_mins}
@@ -648,7 +694,7 @@ export function SettingsView({
                 {/* Streamlined Single-Period Interactive Per-Game Chart */}
                 <div ref={perGameChartRef}>
                   <PerGameInteractiveChart
-                    games={games}
+                    games={activityGames}
                     gameDailyMinutes={activityAnalytics.game_daily_minutes}
                     palette={settings.accent_palette ?? "mono"}
                   />
@@ -656,7 +702,7 @@ export function SettingsView({
 
                 {/* Monthly Wrapped Recap Card */}
                 <MonthlyWrappedCard
-                  games={games}
+                  games={activityGames}
                   analytics={activityAnalytics}
                   palette={settings.accent_palette ?? "mono"}
                 />
@@ -664,7 +710,7 @@ export function SettingsView({
                 {/* 52-week Real Minutes Heatmap */}
                 <div className="rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/[0.08] p-5">
                   <ActivityHeatmap
-                    games={games}
+                    games={activityGames}
                     dailyMinutes={activityAnalytics.daily_totals}
                     palette={settings.accent_palette ?? "mono"}
                   />
@@ -672,7 +718,7 @@ export function SettingsView({
 
                 {/* 180-deg Tick-Mark Activity Performance Gauge (moved below calendar) */}
                 <ActivityPerformanceGauge
-                  games={games}
+                  games={activityGames}
                   dailyTotals={activityAnalytics.daily_totals}
                   gameDailyMinutes={activityAnalytics.game_daily_minutes}
                   palette={settings.accent_palette ?? "mono"}
@@ -691,7 +737,7 @@ export function SettingsView({
                   </div>
                   <div className="lg:col-span-5">
                     <StorageBreakdownDonut
-                      games={games}
+                      games={activityGames}
                       palette={settings.accent_palette ?? "mono"}
                     />
                   </div>
@@ -700,7 +746,7 @@ export function SettingsView({
                 {/* Real Timestamped Sessions Timeline */}
                 <RecentSessionsList
                   sessions={activityAnalytics.recent_sessions}
-                  games={games}
+                  games={activityGames}
                 />
               </div>
             )}
