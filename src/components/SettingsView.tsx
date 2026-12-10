@@ -311,6 +311,11 @@ export function SettingsView({
   const [deviceName, setDeviceName] = useState(settings.device_name ?? "Mon PC");
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [authStatus, setAuthStatus] = useState<{ authenticated: boolean; email: string | null; user_id: string | null }>({ authenticated: false, email: null, user_id: null });
   const [selectedDeviceId, setSelectedDeviceId] = useState("all");
   const selectedDeviceAnalytics = analytics.device_analytics?.find((device) => device.device_id === selectedDeviceId);
   const activityAnalytics: PlaytimeAnalytics = selectedDeviceAnalytics
@@ -324,6 +329,11 @@ export function SettingsView({
         recent_sessions: selectedDeviceAnalytics.recent_sessions,
       }
     : analytics;
+
+  useEffect(() => {
+    if (tab !== "account") return;
+    void api.gameLauncherAuthStatus().then(setAuthStatus).catch(() => {});
+  }, [tab]);
 
   useEffect(() => {
     setSyncMode(settings.sync_mode ?? "local");
@@ -704,6 +714,35 @@ export function SettingsView({
                   <label className="text-xs text-white/65 flex flex-col gap-1">Nom de cet appareil
                     <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={80} placeholder="PC principal" className="h-10 rounded-xl bg-black/20 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
                   </label>
+                  {syncMode === "custom" && (
+                    <div className="rounded-xl border border-white/10 bg-black/20 p-4 flex flex-col gap-3">
+                      <div>
+                        <div className="text-sm font-semibold text-white">Compte Game Launcher</div>
+                        <div className="text-xs text-white/45 mt-1">Utilisez le même compte sur chacun de vos PC. L'inscription peut nécessiter une confirmation par e-mail selon les réglages Supabase.</div>
+                      </div>
+                      {authStatus.authenticated ? (
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="text-xs text-emerald-300">Connecté : {authStatus.email ?? "Compte Game Launcher"}</div>
+                          <button type="button" disabled={authBusy} onClick={async () => { setAuthBusy(true); setAuthNotice(null); try { await api.gameLauncherSignOut(); setAuthStatus({ authenticated: false, email: null, user_id: null }); setAuthNotice("Déconnexion effectuée."); } catch (e) { setAuthNotice(String(e)); } finally { setAuthBusy(false); } }} className="rounded-full bg-white/10 hover:bg-white/15 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">Se déconnecter</button>
+                        </div>
+                      ) : (
+                        <>
+                          <label className="text-xs text-white/65 flex flex-col gap-1">Adresse e-mail
+                            <input type="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} autoComplete="email" placeholder="vous@exemple.com" className="h-10 rounded-xl bg-black/30 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                          </label>
+                          <label className="text-xs text-white/65 flex flex-col gap-1">Mot de passe (8 caractères minimum)
+                            <input type="password" value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} autoComplete="current-password" minLength={8} maxLength={128} className="h-10 rounded-xl bg-black/30 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" disabled={authBusy || !authEmail.trim() || authPassword.length < 8} onClick={async () => { setAuthBusy(true); setAuthNotice(null); try { const msg = await api.gameLauncherSignUp(authEmail, authPassword); const status = await api.gameLauncherAuthStatus(); setAuthStatus(status); setAuthNotice(msg); setAuthPassword(""); } catch (e) { setAuthNotice(String(e)); } finally { setAuthBusy(false); } }} className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 disabled:opacity-50">{authBusy ? "Patientez…" : "Créer un compte"}</button>
+                            <button type="button" disabled={authBusy || !authEmail.trim() || authPassword.length < 8} onClick={async () => { setAuthBusy(true); setAuthNotice(null); try { const status = await api.gameLauncherSignIn(authEmail, authPassword); setAuthStatus(status); setAuthNotice("Connexion au compte réussie."); setAuthPassword(""); } catch (e) { setAuthNotice(String(e)); } finally { setAuthBusy(false); } }} className="rounded-full bg-white/10 hover:bg-white/15 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">Se connecter</button>
+                          </div>
+                        </>
+                      )}
+                      {authNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{authNotice}</div>}
+                      <p className="text-[11px] leading-relaxed text-white/40">La session reste en mémoire pendant l'exécution de l'application et est effacée à la fermeture. La synchronisation des données entre appareils sera branchée après la validation de l'authentification.</p>
+                    </div>
+                  )}
                   {syncNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{syncNotice}</div>}
                   <div className="flex flex-wrap gap-2">
                     {syncMode === "custom" && <button type="button" disabled={syncBusy} onClick={async () => { setSyncBusy(true); setSyncNotice(null); try { const msg = await api.testSupabaseConnection(supabaseUrl, supabaseKey); setSyncNotice(msg); } catch (e) { setSyncNotice(String(e)); } finally { setSyncBusy(false); } }} className="rounded-full bg-white/10 hover:bg-white/15 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{syncBusy ? "Test en cours…" : "Tester la connexion"}</button>}
