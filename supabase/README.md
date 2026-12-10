@@ -30,12 +30,26 @@ For a new project, first link the CLI to that project and place this repository'
 
 ## Session identity and synchronization contract
 
-- Generate one stable UUID per locally recorded play session and reuse it for every retry.
-- Register a stable UUID per installation/device.
-- Store durations as integer seconds in the remote table; convert to the launcher's existing minute-based display model at the UI boundary.
-- Upsert sessions using the authenticated user's ID and session UUID. The composite primary key makes retries idempotent.
+- Generate one stable opaque session identifier per locally recorded play session and reuse it for every retry.
+- Register one stable opaque device identifier per machine/user profile; the current desktop implementation derives it deterministically from the machine name and OS username.
+- The local watcher records sessions for detected games with device ID and display name. Legacy sessions without device metadata remain visible in the aggregate view but cannot be assigned retroactively to a device.
+- Store durations as integer seconds in the remote table; convert the launcher's existing minute-based session duration at the sync boundary.
+- Upsert sessions using the authenticated user's ID and session identifier. The composite primary key makes retries idempotent.
 - Never merge data from different Supabase projects automatically. A project change is a data-source change and should require an explicit confirmation/export.
 
 ## Current implementation status
 
-This migration establishes the remote schema and row-level access rules. Desktop sign-in, secure credential storage, device registration, background sync, and the Activity device selector are subsequent client integration steps; they are not enabled by this migration alone.
+Implemented on `feature/multi-device-playtime`:
+- Supabase endpoint + public key configuration in Settings → Account.
+- A connectivity test against the Supabase Auth settings endpoint.
+- Local device naming.
+- Device identity metadata on newly recorded sessions.
+- An independent device selector in Activity, with per-device daily, per-game, hourly, KPI, and recent-session views.
+
+Not yet implemented:
+- Game Launcher account sign-up/sign-in and password recovery.
+- Secure refresh-token storage in the operating system credential vault.
+- Device registration and session upload/download against Supabase.
+- Conflict/retry handling and cross-PC aggregation.
+
+The configuration screen only saves and tests the endpoint; it does not claim that remote account sync is active yet. The local-only mode and existing history remain available.
