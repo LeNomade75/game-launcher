@@ -2968,7 +2968,7 @@ export function SettingsView({
                         </label>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <button type="button" onClick={() => void openUrl("https://dev.twitch.tv/console/apps").catch((error) => { setIgdbCredentialsError(true); setIgdbCredentialsNotice(`Impossible d’ouvrir le navigateur : ${String(error)}`); })} className="inline-flex items-center gap-1.5 text-[11px] text-white/55 underline decoration-white/20 underline-offset-4 transition hover:text-white">
+                        <button type="button" onClick={() => void openUrl("https://dev.twitch.tv/console/apps").catch((error: unknown) => { setIgdbCredentialsError(true); setIgdbCredentialsNotice(`Impossible d’ouvrir le navigateur : ${String(error)}`); })} className="inline-flex items-center gap-1.5 text-[11px] text-white/55 underline decoration-white/20 underline-offset-4 transition hover:text-white">
                           {pick("Créer une application Twitch", "Create a Twitch application")}
                           <ExternalLink className="h-3 w-3" />
                         </button>
