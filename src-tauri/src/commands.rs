@@ -1815,7 +1815,9 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             total_session_mins = total_session_mins.saturating_add(sess.duration_mins as u64);
             analytics.total_sessions += 1;
         }
-        analytics.recent_sessions.push(sess);
+        if !is_steam_app_id {
+            analytics.recent_sessions.push(sess);
+        }
     }
 
     for (game_id, day_map) in settings.game_daily_playtime {
