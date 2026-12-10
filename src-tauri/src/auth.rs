@@ -36,6 +36,7 @@ struct AuthSession {
 }
 
 static SESSION: OnceLock<Mutex<Option<AuthSession>>> = OnceLock::new();
+static SESSION_REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn session() -> &'static Mutex<Option<AuthSession>> {
     SESSION.get_or_init(|| Mutex::new(None))
@@ -78,6 +79,14 @@ fn set_session(app: &tauri::AppHandle, body: AuthResponse) -> Result<AuthStatus,
 }
 
 pub async fn restore_session(app: tauri::AppHandle) -> Result<AuthStatus, String> {
+    // Supabase rotates refresh tokens. Serialize startup/background refreshes
+    // and reuse an already restored in-memory session instead of rotating twice.
+    let _refresh_guard = SESSION_REFRESH_LOCK.lock().await;
+    if let Some(status) = session().lock().ok().and_then(|guard| guard.as_ref().filter(|s| s.expires_at > now_unix().saturating_add(90)).map(|s| AuthStatus {
+        authenticated: true, email: s.email.clone(), user_id: s.user_id.clone()
+    })) {
+        return Ok(status);
+    }
     let entry = refresh_token_entry(&app)?;
     let refresh = match entry.get_password() {
         Ok(value) => value,
@@ -295,9 +304,65 @@ fn public_art_url(value: &str) -> String {
     if clean.starts_with("https://") || clean.starts_with("http://") { clean.to_string() } else { String::new() }
 }
 
-async fn steam_store_metadata(appid: &str) -> Option<(String, String, String)> {
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).build().ok()?;
-    let response = client.get(format!("https://store.steampowered.com/api/appdetails?appids={appid}&l=french")).send().await.ok()?;
+fn steam_asset_url(appid: &str, asset_path: &str) -> String {
+    let path = asset_path.trim().trim_start_matches('/');
+    if path.is_empty() { return String::new(); }
+    if path.starts_with("https://") || path.starts_with("http://") { return path.to_string(); }
+    format!("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appid}/{path}")
+}
+
+fn has_hashed_steam_asset(value: &str, appid: &str) -> bool {
+    let marker = format!("/steam/apps/{appid}/");
+    value.split_once(&marker).map(|(_, tail)| {
+        tail.split('/').next().map(|part| part.len() >= 20 && !part.contains('.')).unwrap_or(false)
+    }).unwrap_or(false)
+}
+
+async fn steam_store_metadata(appid: &str) -> Option<(String, String, String, String, String)> {
+    let app_id = appid.parse::<u32>().ok()?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent("GameLauncher/2.0")
+        .build().ok()?;
+
+    // Steam's Store Browse endpoint returns the current hash-based asset paths.
+    // Guessing /{appid}/header.jpg or /library_hero_2x.jpg breaks for newer games.
+    let input = serde_json::json!({
+        "ids": [{ "appid": app_id }],
+        "context": { "language": "french", "country_code": "FR", "steam_realm": 1 },
+        "data_request": { "include_assets": true }
+    });
+    let browse = client.get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
+        .query(&[("input_json", input.to_string())])
+        .send().await.ok()?;
+    if browse.status().is_success() {
+        if let Ok(json) = browse.json::<serde_json::Value>().await {
+            if let Some(item) = json.get("response")
+                .and_then(|v| v.get("store_items"))
+                .and_then(|v| v.as_array())
+                .and_then(|items| items.first())
+            {
+                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let assets = item.get("assets");
+                let asset = |keys: &[&str]| -> String {
+                    keys.iter().find_map(|key| assets.and_then(|a| a.get(*key)).and_then(|v| v.as_str()))
+                        .map(|path| steam_asset_url(appid, path)).unwrap_or_default()
+                };
+                let hero = asset(&["library_hero_2x", "library_hero", "page_background"]);
+                let logo = asset(&["logo", "library_logo"]);
+                let cover = asset(&["library_capsule_2x", "library_capsule", "header"]);
+                let icon = asset(&["header"]);
+                if !name.is_empty() || !hero.is_empty() || !cover.is_empty() {
+                    return Some((name, hero, logo, cover, icon));
+                }
+            }
+        }
+    }
+
+    // Fallback for older/limited Store Browse responses.
+    let response = client.get("https://store.steampowered.com/api/appdetails/")
+        .query(&[("appids", appid), ("l", "french")])
+        .send().await.ok()?;
     if !response.status().is_success() { return None; }
     let json: serde_json::Value = response.json().await.ok()?;
     let data = json.get(appid)?.get("data")?;
@@ -306,7 +371,8 @@ async fn steam_store_metadata(appid: &str) -> Option<(String, String, String)> {
     let header = data.get("header_image").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let background = data.get("background_raw").or_else(|| data.get("background"))
         .and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    if name.is_empty() { None } else { Some((name, header, background)) }
+    if name.is_empty() && header.is_empty() { None }
+    else { Some((name, background, String::new(), header.clone(), header)) }
 }
 
 #[derive(serde::Serialize)]
@@ -415,7 +481,7 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     let local_by_id: std::collections::HashMap<String, crate::models::Game> =
         local_games.into_iter().map(|game| (game.id.clone(), game)).collect();
 
-    let mut steam_metadata_cache = std::collections::HashMap::<String, (String, String, String)>::new();
+    let mut steam_metadata_cache = std::collections::HashMap::<String, (String, String, String, String, String)>::new();
     for item in &mut settings.tracked_sessions {
         if let Some(custom) = settings.custom_games.iter().find(|game| game.id == item.game_id) {
             if let Some(url) = custom.hero_url.as_deref() { item.hero_url = public_art_url(url); }
@@ -433,12 +499,11 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
             if item.icon_url.is_empty() { item.icon_url = public_art_url(&game.icon_url); }
         }
         if item.game_id.parse::<u32>().is_ok() {
-            let (hero, logo, cover, icon) = crate::steam_local::steam_cdn_urls(&item.game_id);
-            if item.hero_url.is_empty() { item.hero_url = hero; }
-            if item.logo_url.is_empty() { item.logo_url = logo; }
-            if item.cover_url.is_empty() { item.cover_url = cover; }
-            if item.icon_url.is_empty() { item.icon_url = icon; }
-            if item.game_name == item.game_id || item.game_name == format!("Jeu {}", item.game_id) {
+            let needs_steam_assets =
+                !has_hashed_steam_asset(&item.hero_url, &item.game_id)
+                && !has_hashed_steam_asset(&item.cover_url, &item.game_id)
+                && !has_hashed_steam_asset(&item.icon_url, &item.game_id);
+            if needs_steam_assets {
                 let metadata = if let Some(cached) = steam_metadata_cache.get(&item.game_id) {
                     Some(cached.clone())
                 } else {
@@ -448,12 +513,20 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
                     }
                     fetched
                 };
-                if let Some((name, header, background)) = metadata {
-                    item.game_name = name;
-                    if !header.is_empty() { item.icon_url = header; }
-                    if !background.is_empty() { item.hero_url = background; }
+                if let Some((name, hero, logo, cover, icon)) = metadata {
+                    if !name.is_empty() { item.game_name = name; }
+                    if !hero.is_empty() { item.hero_url = hero; }
+                    if !logo.is_empty() { item.logo_url = logo; }
+                    if !cover.is_empty() { item.cover_url = cover; }
+                    if !icon.is_empty() { item.icon_url = icon; }
                 }
             }
+            // Legacy CDN fallbacks are only used when Store Browse has no artwork.
+            let (hero, logo, cover, icon) = crate::steam_local::steam_cdn_urls(&item.game_id);
+            if item.hero_url.is_empty() { item.hero_url = hero; }
+            if item.logo_url.is_empty() { item.logo_url = logo; }
+            if item.cover_url.is_empty() { item.cover_url = cover; }
+            if item.icon_url.is_empty() { item.icon_url = icon; }
         }
     }
 
