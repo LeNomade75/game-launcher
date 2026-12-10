@@ -37,6 +37,7 @@ struct AuthSession {
 
 static SESSION: OnceLock<Mutex<Option<AuthSession>>> = OnceLock::new();
 static SESSION_REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static PLAYTIME_SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn session() -> &'static Mutex<Option<AuthSession>> {
     SESSION.get_or_init(|| Mutex::new(None))
@@ -701,6 +702,9 @@ fn cloud_device_identity(configured_name: &str) -> (String, String) {
 }
 
 pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> {
+    // Close-triggered, idle and manual syncs can overlap. Serialize them so older
+    // snapshots cannot overwrite a newer sync started by another trigger.
+    let _sync_guard = PLAYTIME_SYNC_LOCK.lock().await;
     let (base, key) = config(&app)?;
     let (token, user_id) = ensure_valid_session(&app).await?;
 
@@ -966,10 +970,6 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         }
         remote_sessions.push(session);
     }
-    // The full cloud pull is authoritative for remote devices. Replacing the cache
-    // also removes remote sessions that no longer exist in the cloud database.
-    settings.synced_sessions = remote_sessions;
-
     // Pull other devices' cumulative snapshots separately from their dated sessions.
     let mut remote_stats = Vec::<CloudDeviceGameStatRow>::new();
     let mut stats_offset = 0usize;
@@ -1010,7 +1010,68 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         })
         .collect();
 
-    crate::storage::save_settings_to_disk(&app, &settings)?;
+    // The watcher may have recorded another minute while the network requests
+    // were in flight. Reload the latest local settings and merge only cloud caches
+    // plus metadata/session changes from our initial sync snapshot.
+    let mut latest_settings = crate::storage::load_settings(&app);
+    for synced_local in &settings.tracked_sessions {
+        let existing_index = latest_settings.tracked_sessions.iter().position(|current| {
+            (!synced_local.session_id.is_empty() && current.session_id == synced_local.session_id)
+                || (current.device_id == device_id
+                    && current.game_id == synced_local.game_id
+                    && current.started_at == synced_local.started_at)
+        });
+
+        if let Some(index) = existing_index {
+            let existing = &mut latest_settings.tracked_sessions[index];
+            if synced_local.duration_mins > existing.duration_mins {
+                let delta = synced_local.duration_mins - existing.duration_mins;
+                existing.duration_mins = synced_local.duration_mins;
+                let days = latest_settings.game_daily_playtime
+                    .entry(synced_local.game_id.clone()).or_default();
+                let minutes = days.entry(synced_local.date.clone()).or_insert(0);
+                *minutes = minutes.saturating_add(delta);
+            }
+            if existing.session_id.is_empty() {
+                existing.session_id = synced_local.session_id.clone();
+            }
+            if existing.device_id.is_empty() {
+                existing.device_id = device_id.clone();
+            }
+            if existing.device_name.is_empty() {
+                existing.device_name = device_name.clone();
+            }
+            if existing.game_name.is_empty() || existing.game_name.starts_with("AppID ") {
+                existing.game_name = synced_local.game_name.clone();
+            }
+            if existing.hero_url.is_empty() { existing.hero_url = synced_local.hero_url.clone(); }
+            if existing.logo_url.is_empty() { existing.logo_url = synced_local.logo_url.clone(); }
+            if existing.cover_url.is_empty() { existing.cover_url = synced_local.cover_url.clone(); }
+            if existing.icon_url.is_empty() { existing.icon_url = synced_local.icon_url.clone(); }
+        } else {
+            // Recover a local row if a concurrent settings write removed it.
+            let previous_session_minutes: u64 = latest_settings.tracked_sessions.iter()
+                .filter(|current| current.game_id == synced_local.game_id
+                    && current.date == synced_local.date)
+                .map(|current| current.duration_mins as u64)
+                .sum();
+            let daily = latest_settings.game_daily_playtime
+                .entry(synced_local.game_id.clone()).or_default();
+            let daily_minutes = daily.entry(synced_local.date.clone()).or_insert(0);
+            let required_total = previous_session_minutes
+                .saturating_add(synced_local.duration_mins as u64);
+            if required_total > *daily_minutes as u64 {
+                *daily_minutes = required_total.min(u32::MAX as u64) as u32;
+            }
+            latest_settings.tracked_sessions.push(synced_local.clone());
+        }
+    }
+
+    // The complete pull is authoritative for remote devices: replace this cache
+    // instead of retaining rows deleted remotely during a previous session.
+    latest_settings.synced_sessions = remote_sessions;
+    latest_settings.synced_game_stats = settings.synced_game_stats;
+    crate::storage::save_settings_to_disk(&app, &latest_settings)?;
     let _ = app.emit("playtime-updated", ());
     let _published = snapshot_pages + uploaded_sessions;
     Ok(imported + updated)
