@@ -88,6 +88,18 @@ pub fn get_debug_log_path(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
+pub fn reset_local_playtime_data(app: AppHandle) -> Result<String, String> {
+    let mut settings = load_settings(&app);
+    let count = settings.tracked_sessions.len();
+    settings.tracked_sessions.clear();
+    settings.game_daily_playtime.clear();
+    settings.game_last_played.clear();
+    save_settings_to_disk(&app, &settings)?;
+    let _ = app.emit("playtime-updated", ());
+    Ok(format!("Données locales réinitialisées ({count} session(s) supprimée(s))."))
+}
+
+#[tauri::command]
 pub fn get_platform_info() -> crate::platform::PlatformInfo {
     crate::platform::platform_info()
 }
