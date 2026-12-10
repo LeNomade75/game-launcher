@@ -224,6 +224,9 @@ export interface ReplayStatus {
 }
 
 export interface PlaySession {
+  session_id?: string;
+  device_id?: string;
+  device_name?: string;
   game_id: string;
   game_name: string;
   date: string;
