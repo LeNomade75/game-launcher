@@ -84,3 +84,12 @@ drop trigger if exists gl_on_auth_user_created on auth.users;
 create trigger gl_on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.gl_handle_new_user();
+
+
+-- Artwork and display metadata travel with each synced session so a PC
+-- without the original game's local files can still render the correct card.
+alter table public.gl_play_sessions
+  add column if not exists hero_url text not null default '',
+  add column if not exists logo_url text not null default '',
+  add column if not exists cover_url text not null default '',
+  add column if not exists icon_url text not null default '';
