@@ -337,6 +337,7 @@ export function SettingsView({
         ...analytics,
         daily_totals: selectedDeviceAnalytics.daily_totals,
         game_daily_minutes: selectedDeviceAnalytics.game_daily_minutes,
+        game_lifetime_minutes: selectedDeviceAnalytics.game_lifetime_minutes ?? {},
         daily_session_counts: selectedDeviceAnalytics.daily_session_counts ?? {},
         longest_session_by_month: selectedDeviceAnalytics.longest_session_by_month ?? {},
         hourly_matrix: selectedDeviceAnalytics.hourly_matrix,
@@ -356,20 +357,26 @@ export function SettingsView({
     }
   }, [analytics.device_analytics, selectedDeviceId]);
 
-  // Build the catalogue from the selected analytics buckets, never from global
-  // Steam library playtime. This keeps every game chart aligned with the filter.
+  // Build the catalogue from the selected device's lifetime snapshots and dated sessions.
+  // Local library counters are never reused for a remote device.
   const activityGames: Game[] = (() => {
     const localGames = new Map(games.map((game) => [game.id, game]));
+    const gameIds = new Set([
+      ...Object.keys(activityAnalytics.game_daily_minutes ?? {}),
+      ...Object.keys(activityAnalytics.game_lifetime_minutes ?? {}),
+    ]);
     const result: Game[] = [];
-    for (const [gameId, days] of Object.entries(activityAnalytics.game_daily_minutes ?? {})) {
+    for (const gameId of gameIds) {
+      const days = activityAnalytics.game_daily_minutes?.[gameId] ?? {};
       const current = localGames.get(gameId);
       const metadata = activityAnalytics.game_metadata?.[gameId];
       const isSteamId = /^\d+$/.test(gameId);
-      const totalMinutes = Object.values(days ?? {}).reduce(
+      const sessionMinutes = Object.values(days).reduce(
         (total, minutes) => total + (Number.isFinite(minutes) ? minutes : 0),
         0
       );
-      if (totalMinutes <= 0) continue;
+      const lifetimeMinutes = activityAnalytics.game_lifetime_minutes?.[gameId] ?? sessionMinutes;
+      if (lifetimeMinutes <= 0 && sessionMinutes <= 0) continue;
 
       const session = activityAnalytics.recent_sessions?.find((item) => item.game_id === gameId);
       const sessionName = session?.game_name?.trim();
@@ -383,11 +390,11 @@ export function SettingsView({
         id: gameId,
         appid: current?.appid ?? (isSteamId ? gameId : null),
         name: resolvedName,
-        source: current?.source ?? (isSteamId ? "steam" : "local"),
+        source: current?.source ?? (metadata ? (isSteamId ? "steam" : "local") : (isSteamId ? "steam" : "local")),
         size_on_disk: current?.size_on_disk ?? 0,
-        last_played: metadata?.last_played ?? 0,
-        playtime_minutes: totalMinutes,
-        playtime_2weeks_minutes: 0,
+        last_played: metadata?.last_played ?? current?.last_played ?? 0,
+        playtime_minutes: lifetimeMinutes,
+        playtime_2weeks_minutes: current?.playtime_2weeks_minutes ?? 0,
         exe_path: current?.exe_path ?? null,
         install_dir: current?.install_dir ?? null,
         hero_url: current?.hero_url || metadata?.hero_url || session?.hero_url || "",
@@ -761,6 +768,7 @@ export function SettingsView({
                   localGames={games}
                   gameDailyMinutes={activityAnalytics.game_daily_minutes}
                   dailyTotals={activityAnalytics.daily_totals}
+                  gameLifetimeMinutes={activityAnalytics.game_lifetime_minutes ?? {}}
                   dailySessionCounts={activityAnalytics.daily_session_counts ?? {}}
                   palette={settings.accent_palette ?? "mono"}
                 />
@@ -770,6 +778,7 @@ export function SettingsView({
                   <PerGameInteractiveChart
                     games={activityGames}
                     gameDailyMinutes={activityAnalytics.game_daily_minutes}
+                    gameLifetimeMinutes={activityAnalytics.game_lifetime_minutes ?? {}}
                     palette={settings.accent_palette ?? "mono"}
                   />
                 </div>
