@@ -624,7 +624,9 @@ fn build_local_device_game_stats(
     }
 
     // Keep historical non-Steam games in the per-device snapshot even after uninstall.
-    for session in &settings.tracked_sessions {
+    let mut launcher_session_minutes = std::collections::HashMap::<String, u64>::new();
+    for session in settings.tracked_sessions.iter()
+        .filter(|session| session.session_id.starts_with("gl_")) {
         if active_game_ids.contains(&session.game_id) {
             continue;
         }
@@ -649,24 +651,25 @@ fn build_local_device_game_stats(
         entry.last_played = entry.last_played.max(
             session.started_at.saturating_add((session.duration_mins as u64).saturating_mul(60))
         );
+        let session_total = launcher_session_minutes.entry(session.game_id.clone()).or_insert(0);
+        *session_total = session_total.saturating_add(session.duration_mins as u64);
         if entry.hero_url.is_empty() { entry.hero_url = public_art_url(&session.hero_url); }
         if entry.logo_url.is_empty() { entry.logo_url = public_art_url(&session.logo_url); }
         if entry.cover_url.is_empty() { entry.cover_url = public_art_url(&session.cover_url); }
         if entry.icon_url.is_empty() { entry.icon_url = public_art_url(&session.icon_url); }
     }
 
-    for (game_id, days) in &settings.game_daily_playtime {
-        if active_game_ids.contains(game_id) {
-            continue;
-        }
-        let tracked_minutes: u64 = days.values().map(|minutes| *minutes as u64).sum();
+    // Non-Steam lifetime fallback is derived only from explicitly tracked
+    // Game Launcher sessions. Steam games keep the localconfig lifetime counter.
+    for (game_id, tracked_minutes) in launcher_session_minutes {
+        if active_game_ids.contains(&game_id) { continue; }
         let entry = stats.entry(game_id.clone()).or_insert_with(|| CloudDeviceGameStat {
             user_id: String::new(),
             device_id: device_id.to_string(),
             game_id: game_id.clone(),
-            game_name: by_id.get(game_id).map(|game| game.name.clone())
+            game_name: by_id.get(&game_id).map(|game| game.name.clone())
                 .unwrap_or_else(|| format!("Jeu {game_id}")),
-            source: "local".to_string(),
+            source: if game_id.parse::<u32>().is_ok() { "steam" } else { "local" }.to_string(),
             playtime_minutes: 0,
             playtime_2weeks_minutes: 0,
             last_played: 0,
@@ -739,64 +742,11 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         return Err(format!("Supabase gl_devices HTTP {status} : {body}"));
     }
 
-    // Load this installation's catalogue once. Steam process logs can recover sessions
-    // that the watcher missed during a launcher interruption; merge them locally before
-    // publishing so every device receives the same dated session history.
+    // Load this installation's catalogue. Only sessions explicitly created by
+    // the Game Launcher watcher are eligible for dated activity and cloud upload.
     let local_games = crate::commands::get_games(app.clone());
     let local_by_id: std::collections::HashMap<String, crate::models::Game> =
         local_games.iter().cloned().map(|game| (game.id.clone(), game)).collect();
-    let name_lookup: std::collections::HashMap<String, String> =
-        local_games.iter().map(|game| (game.id.clone(), game.name.clone())).collect();
-
-    if let Some(steam_path) = crate::steam_local::detect_steam_path() {
-        let steam_log = crate::steam_local::read_steam_playtime_analytics(&steam_path, &name_lookup);
-        for mut steam_session in steam_log.recent_sessions {
-            steam_session.device_id = device_id.clone();
-            steam_session.device_name = device_name.clone();
-
-            let existing_index = settings.tracked_sessions.iter().position(|existing| {
-                existing.game_id == steam_session.game_id
-                    && existing.started_at.abs_diff(steam_session.started_at) <= 120
-            });
-            if let Some(index) = existing_index {
-                let existing = &mut settings.tracked_sessions[index];
-                if steam_session.duration_mins > existing.duration_mins {
-                    let delta = steam_session.duration_mins - existing.duration_mins;
-                    existing.duration_mins = steam_session.duration_mins;
-                    let days = settings.game_daily_playtime
-                        .entry(existing.game_id.clone()).or_default();
-                    let minutes = days.entry(existing.date.clone()).or_insert(0);
-                    *minutes = minutes.saturating_add(delta);
-                }
-                if existing.game_name.is_empty() || existing.game_name.starts_with("AppID ") {
-                    if !steam_session.game_name.is_empty() {
-                        existing.game_name = steam_session.game_name.clone();
-                    }
-                }
-                if existing.hero_url.is_empty() { existing.hero_url = steam_session.hero_url.clone(); }
-                if existing.logo_url.is_empty() { existing.logo_url = steam_session.logo_url.clone(); }
-                if existing.cover_url.is_empty() { existing.cover_url = steam_session.cover_url.clone(); }
-                if existing.icon_url.is_empty() { existing.icon_url = steam_session.icon_url.clone(); }
-            } else {
-                steam_session.session_id = crate::watcher::local_session_identity(
-                    &device_id,
-                    &steam_session.game_id,
-                    steam_session.started_at,
-                );
-                let days = settings.game_daily_playtime
-                    .entry(steam_session.game_id.clone()).or_default();
-                let minutes = days.entry(steam_session.date.clone()).or_insert(0);
-                *minutes = minutes.saturating_add(steam_session.duration_mins);
-                settings.tracked_sessions.push(steam_session.clone());
-            }
-
-            let ended = steam_session.started_at
-                .saturating_add((steam_session.duration_mins as u64).saturating_mul(60));
-            let last_played = settings.game_last_played
-                .entry(steam_session.game_id.clone()).or_insert(0);
-            *last_played = (*last_played).max(ended);
-        }
-    }
 
     // Only closed games are eligible for a cloud publication. A different game may
     // still be running when this close-triggered sync starts.
@@ -903,6 +853,7 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
 
     // Upload only finalized local sessions. A retry is safe because session_id is stable.
     let payload: Vec<CloudSession> = settings.tracked_sessions.iter()
+        .filter(|item| item.session_id.starts_with("gl_"))
         .filter(|item| item.duration_mins > 0 && !active_game_ids.contains(&item.game_id))
         .filter_map(|item| {
             let started = chrono::DateTime::<chrono::Utc>::from_timestamp(item.started_at as i64, 0)?;
@@ -985,6 +936,9 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     let mut updated = 0usize;
     let mut remote_sessions = Vec::new();
     for row in remote_rows {
+        // Old cloud rows were previously imported from Steam logs or legacy history.
+        // Only Game Launcher watcher sessions participate in dated period statistics.
+        if !row.session_id.starts_with("gl_") { continue; }
         let Ok(started) = chrono::DateTime::parse_from_rfc3339(&row.started_at) else { continue; };
         let started_at = started.timestamp().max(0) as u64;
         let local = started.with_timezone(&chrono::Local);
