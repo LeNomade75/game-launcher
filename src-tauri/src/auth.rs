@@ -570,15 +570,31 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     let device_names: std::collections::HashMap<String, String> =
         devices.into_iter().map(|d| (d.device_id, d.device_name)).collect();
 
-    let sessions_response = headers(client.get(format!("{base}/rest/v1/gl_play_sessions?select=session_id,device_id,game_id,game_name,hero_url,logo_url,cover_url,icon_url,started_at,duration_seconds&order=started_at.desc&limit=10000")))
-        .send().await.map_err(|e| format!("Lecture de l'historique impossible : {e}"))?;
-    if !sessions_response.status().is_success() {
-        let status = sessions_response.status();
-        let body = sessions_response.text().await.unwrap_or_default();
-        return Err(format!("Lecture gl_play_sessions HTTP {status} : {body}"));
+    // PostgREST may cap responses below the requested limit. Read the full
+    // account history in deterministic pages so old sessions are not omitted.
+    const SESSION_PAGE_SIZE: usize = 1000;
+    let mut remote: Vec<CloudSessionRow> = Vec::new();
+    let mut offset = 0usize;
+    loop {
+        let url = format!(
+            "{base}/rest/v1/gl_play_sessions?select=session_id,device_id,game_id,game_name,hero_url,logo_url,cover_url,icon_url,started_at,duration_seconds&order=started_at.desc,session_id.asc&limit={SESSION_PAGE_SIZE}&offset={offset}"
+        );
+        let response = headers(client.get(url))
+            .send().await.map_err(|e| format!("Lecture de l'historique impossible : {e}"))?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(format!("Lecture gl_play_sessions HTTP {status} : {body}"));
+        }
+        let mut page: Vec<CloudSessionRow> = response.json().await
+            .map_err(|e| format!("Réponse gl_play_sessions invalide : {e}"))?;
+        let page_len = page.len();
+        remote.append(&mut page);
+        if page_len < SESSION_PAGE_SIZE {
+            break;
+        }
+        offset = offset.saturating_add(page_len);
     }
-    let remote: Vec<CloudSessionRow> = sessions_response.json().await
-        .map_err(|e| format!("Réponse gl_play_sessions invalide : {e}"))?;
 
     let mut imported = 0usize;
     let mut updated = 0usize;
