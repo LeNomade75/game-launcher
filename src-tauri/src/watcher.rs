@@ -107,7 +107,7 @@ fn stable_identity_hash(parts: &[&str]) -> String {
     format!("{hash:016x}")
 }
 
-fn local_session_identity(device_id: &str, game_id: &str, started_at: u64) -> String {
+pub(crate) fn local_session_identity(device_id: &str, game_id: &str, started_at: u64) -> String {
     stable_identity_hash(&[device_id, game_id, &started_at.to_string()])
 }
 
