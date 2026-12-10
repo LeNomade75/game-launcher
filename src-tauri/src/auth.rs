@@ -552,12 +552,19 @@ fn build_local_device_game_stats(
     device_name: &str,
 ) -> Vec<CloudDeviceGameStat> {
     let now = chrono::Utc::now().timestamp().max(0) as u64;
+    // A close event for one game may happen while another is still running.
+    // Do not publish a possibly stale Steam localconfig value for that active game.
+    let active_game_ids: std::collections::HashSet<String> =
+        crate::commands::collect_running_games_and_pids(app).0.into_iter().collect();
     let games = crate::commands::get_games(app.clone());
     let by_id: std::collections::HashMap<String, crate::models::Game> =
         games.into_iter().map(|game| (game.id.clone(), game)).collect();
     let mut stats = std::collections::HashMap::<String, CloudDeviceGameStat>::new();
 
     for game in by_id.values() {
+        if active_game_ids.contains(&game.id) {
+            continue;
+        }
         stats.insert(game.id.clone(), CloudDeviceGameStat {
             user_id: String::new(),
             device_id: device_id.to_string(),
@@ -584,6 +591,9 @@ fn build_local_device_game_stats(
         for (game_id, playtime) in
             crate::steam_local::read_local_playtime(&steam_path, account.account_id)
         {
+            if active_game_ids.contains(&game_id) {
+                continue;
+            }
             let entry = stats.entry(game_id.clone()).or_insert_with(|| CloudDeviceGameStat {
                 user_id: String::new(),
                 device_id: device_id.to_string(),
@@ -615,6 +625,9 @@ fn build_local_device_game_stats(
 
     // Keep historical non-Steam games in the per-device snapshot even after uninstall.
     for session in &settings.tracked_sessions {
+        if active_game_ids.contains(&session.game_id) {
+            continue;
+        }
         let entry = stats.entry(session.game_id.clone()).or_insert_with(|| CloudDeviceGameStat {
             user_id: String::new(),
             device_id: device_id.to_string(),
@@ -643,6 +656,9 @@ fn build_local_device_game_stats(
     }
 
     for (game_id, days) in &settings.game_daily_playtime {
+        if active_game_ids.contains(game_id) {
+            continue;
+        }
         let tracked_minutes: u64 = days.values().map(|minutes| *minutes as u64).sum();
         let entry = stats.entry(game_id.clone()).or_insert_with(|| CloudDeviceGameStat {
             user_id: String::new(),
