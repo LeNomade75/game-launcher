@@ -1878,6 +1878,11 @@ pub fn export_playtime_csv(app: AppHandle, output_path: String) -> Result<String
     Ok(output.to_string_lossy().to_string())
 }
 
+fn is_placeholder_steam_app_name(name: &str) -> bool {
+    let name = name.trim();
+    name.is_empty() || name.starts_with("AppID ") || name.starts_with("Jeu ")
+}
+
 #[tauri::command]
 pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
     let mut settings = load_settings(&app);
@@ -1895,23 +1900,59 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
 
     let games = get_games(app.clone());
     let mut name_lookup: HashMap<String, String> = HashMap::new();
+
+    // Prefer real titles from the installed catalogue, then reuse the persistent
+    // AppID cache. Generic labels such as "AppID 730" are never considered resolved.
     for game in &games {
-        name_lookup.insert(game.id.clone(), game.name.clone());
+        if !is_placeholder_steam_app_name(&game.name) {
+            name_lookup.insert(game.id.clone(), game.name.clone());
+        }
+    }
+    for (appid, name) in &settings.steam_app_name_cache {
+        if !is_placeholder_steam_app_name(name) {
+            name_lookup.entry(appid.clone()).or_insert_with(|| name.clone());
+        }
+    }
+
+    // Resolve every Steam ID present in any device's data, not just this PC's Steam
+    // logs/localconfig. This gives remote-only snapshots a proper game title as well.
+    let mut candidate_appids = HashSet::<String>::new();
+    for game in &games {
+        if game.id.parse::<u32>().is_ok() { candidate_appids.insert(game.id.clone()); }
+    }
+    for session in settings.tracked_sessions.iter().chain(settings.synced_sessions.iter()) {
+        if session.game_id.parse::<u32>().is_ok() {
+            candidate_appids.insert(session.game_id.clone());
+        }
+    }
+    for stat in &settings.synced_game_stats {
+        if stat.game_id.parse::<u32>().is_ok() {
+            candidate_appids.insert(stat.game_id.clone());
+        }
     }
 
     let steam_path = detect_steam_path();
     if let Some(path) = steam_path.as_ref() {
-        let mut missing_ids = read_steam_log_appids(path);
-        if let (Some(account), Some(_)) = (detect_active_steam_account(), steam_path.as_ref()) {
-            let local_playtime = read_local_playtime(path, account.account_id);
-            missing_ids.extend(local_playtime.keys().cloned());
+        candidate_appids.extend(read_steam_log_appids(path));
+        if let Some(account) = detect_active_steam_account() {
+            candidate_appids.extend(read_local_playtime(path, account.account_id).keys().cloned());
         }
-        missing_ids.sort();
-        missing_ids.dedup();
-        let unresolved: Vec<String> = missing_ids.into_iter()
-            .filter(|id| !name_lookup.contains_key(id)).collect();
-        if !unresolved.is_empty() {
-            name_lookup.extend(fetch_steam_app_names(&unresolved).await);
+    }
+
+    let mut unresolved: Vec<String> = candidate_appids.into_iter()
+        .filter(|appid| !name_lookup.contains_key(appid))
+        .collect();
+    unresolved.sort();
+    if !unresolved.is_empty() {
+        let fetched = fetch_steam_app_names(&unresolved).await;
+        if !fetched.is_empty() {
+            name_lookup.extend(fetched.clone());
+
+            // Persist only the lookup cache. Reload first so a watcher/settings write
+            // occurring during the HTTP request is not overwritten by this command.
+            let mut latest_settings = load_settings(&app);
+            latest_settings.steam_app_name_cache.extend(fetched);
+            let _ = save_settings_to_disk(&app, &latest_settings);
         }
     }
 
@@ -1940,7 +1981,7 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             };
         }
         if let Some(name) = name_lookup.get(&session.game_id) {
-            if session.game_name.is_empty() || session.game_name.starts_with("AppID ") {
+            if is_placeholder_steam_app_name(&session.game_name) {
                 session.game_name = name.clone();
             }
         }
@@ -2005,7 +2046,9 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         }
         device.game_lifetime_minutes.insert(stat.game_id.clone(), stat.playtime_minutes);
         let metadata = device.game_metadata.entry(stat.game_id.clone()).or_default();
-        if !stat.game_name.is_empty() {
+        if let Some(name) = name_lookup.get(&stat.game_id) {
+            metadata.game_name = name.clone();
+        } else if !stat.game_name.is_empty() {
             metadata.game_name = stat.game_name.clone();
         }
         if metadata.source.is_empty() { metadata.source = stat.source.clone(); }
@@ -2033,8 +2076,8 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             game.playtime_minutes,
         );
         let metadata = current_device.game_metadata.entry(game.id.clone()).or_default();
-        if metadata.game_name.is_empty() || metadata.game_name.starts_with("AppID ") {
-            metadata.game_name = game.name.clone();
+        if is_placeholder_steam_app_name(&metadata.game_name) {
+            metadata.game_name = name_lookup.get(&game.id).cloned().unwrap_or_else(|| game.name.clone());
         }
         if metadata.source.is_empty() { metadata.source = game.source.clone(); }
         if metadata.hero_url.is_empty() { metadata.hero_url = game.hero_url.clone(); }
@@ -2049,7 +2092,7 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         for (game_id, playtime) in read_local_playtime(path, account.account_id) {
             current_device.game_lifetime_minutes.insert(game_id.clone(), playtime.playtime_minutes);
             let metadata = current_device.game_metadata.entry(game_id.clone()).or_default();
-            if metadata.game_name.is_empty() || metadata.game_name.starts_with("AppID ") {
+            if is_placeholder_steam_app_name(&metadata.game_name) {
                 metadata.game_name = name_lookup.get(&game_id).cloned()
                     .unwrap_or_else(|| format!("AppID {game_id}"));
             }
