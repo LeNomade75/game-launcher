@@ -154,12 +154,6 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         _ => HashMap::new(),
     };
 
-    let empty_lookup = HashMap::new();
-    let log_analytics = steam_path_opt
-        .as_ref()
-        .map(|p| read_steam_playtime_analytics(p, &empty_lookup))
-        .unwrap_or_default();
-
     let cutoff_14d_ymd = (chrono::Local::now() - chrono::Duration::days(14))
         .format("%Y-%m-%d")
         .to_string();
@@ -215,39 +209,24 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         // Non-Steam launchers have no equivalent local lifetime counter, so use this
         // computer's own session-derived minutes as their cumulative fallback.
         if g.source != "steam" {
-            let tracked_total: u64 = settings
-                .game_daily_playtime
-                .get(&g.id)
-                .map(|m| m.values().map(|&v| v as u64).sum())
-                .unwrap_or(0);
+            let tracked_total: u64 = settings.tracked_sessions.iter()
+                .filter(|session| session.session_id.starts_with("gl_")
+                    && session.game_id == g.id)
+                .map(|session| session.duration_mins as u64)
+                .sum();
             if tracked_total > g.playtime_minutes {
                 g.playtime_minutes = tracked_total;
             }
         }
 
-        if g.playtime_2weeks_minutes == 0 {
-            let log_14d: u64 = log_analytics
-                .game_daily_minutes
-                .get(&g.id)
-                .map(|m| {
-                    m.iter()
-                        .filter(|(d, _)| d.as_str() >= cutoff_14d_ymd.as_str())
-                        .map(|(_, &v)| v as u64)
-                        .sum()
-                })
-                .unwrap_or(0);
-            let live_14d: u64 = settings
-                .game_daily_playtime
-                .get(&g.id)
-                .map(|m| {
-                    m.iter()
-                        .filter(|(d, _)| d.as_str() >= cutoff_14d_ymd.as_str())
-                        .map(|(_, &v)| v as u64)
-                        .sum()
-                })
-                .unwrap_or(0);
-            g.playtime_2weeks_minutes = log_14d.max(live_14d);
-        }
+        // Every recent-period value comes from Game Launcher watcher sessions,
+        // never from Steam's 14-day counter or Steam process logs.
+        g.playtime_2weeks_minutes = settings.tracked_sessions.iter()
+            .filter(|session| session.session_id.starts_with("gl_")
+                && session.game_id == g.id
+                && session.date.as_str() >= cutoff_14d_ymd.as_str())
+            .map(|session| session.duration_mins as u64)
+            .sum();
 
         if let Some(custom_hero) = settings.custom_heroes.get(&g.id) {
             if !custom_hero.trim().is_empty() {
@@ -1956,17 +1935,13 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         }
     }
 
-    // Only the current computer's Steam process logs are read from disk.
-    let steam_local = steam_path.as_ref()
-        .map(|path| read_steam_playtime_analytics(path, &name_lookup))
-        .unwrap_or_default();
-
     let mut devices: HashMap<String, DevicePlaytimeAnalytics> = HashMap::new();
 
     // Local sessions and cloud-cached sessions are intentionally different collections.
     // The local PC is authoritative for tracked_sessions; all other device IDs are pulled.
     for mut session in settings.tracked_sessions.iter()
         .chain(settings.synced_sessions.iter())
+        .filter(|session| session.session_id.starts_with("gl_"))
         .cloned()
     {
         if session.duration_mins == 0 { continue; }
@@ -2108,55 +2083,8 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         }
     }
 
-    // Reconcile Steam process logs with watcher sessions on this computer only.
-    // The watcher record wins when the same launch exists in both sources.
-    for mut session in steam_local.recent_sessions {
-        session.device_id = current_device_id.clone();
-        session.device_name = current_device_name.clone();
-        if let Some(name) = name_lookup.get(&session.game_id) {
-            session.game_name = name.clone();
-        }
-        let duplicate = current_device.recent_sessions.iter().any(|tracked| {
-            tracked.game_id == session.game_id
-                && tracked.started_at.abs_diff(session.started_at) <= 120
-        });
-        if !duplicate {
-            current_device.total_sessions += 1;
-            let count = current_device.daily_session_counts
-                .entry(session.date.clone()).or_insert(0);
-            *count = count.saturating_add(1);
-
-            let day = current_device.game_daily_minutes
-                .entry(session.game_id.clone()).or_default()
-                .entry(session.date.clone()).or_insert(0);
-            *day = day.saturating_add(session.duration_mins);
-
-            if let Some((slot, weekday)) =
-                parse_session_slot_weekday(&session.date, &session.start_time)
-            {
-                current_device.hourly_matrix[slot][weekday] =
-                    current_device.hourly_matrix[slot][weekday]
-                        .saturating_add(session.duration_mins);
-            }
-            record_longest_session_by_month(
-                &mut current_device.longest_session_by_month,
-                &session,
-            );
-            current_device.recent_sessions.push(session.clone());
-        }
-
-        let metadata = current_device.game_metadata.entry(session.game_id.clone()).or_default();
-        if metadata.game_name.is_empty() || metadata.game_name.starts_with("AppID ") {
-            metadata.game_name = session.game_name.clone();
-        }
-        if metadata.hero_url.is_empty() { metadata.hero_url = session.hero_url.clone(); }
-        if metadata.logo_url.is_empty() { metadata.logo_url = session.logo_url.clone(); }
-        if metadata.cover_url.is_empty() { metadata.cover_url = session.cover_url.clone(); }
-        if metadata.icon_url.is_empty() { metadata.icon_url = session.icon_url.clone(); }
-        metadata.last_played = metadata.last_played.max(
-            session.started_at.saturating_add((session.duration_mins as u64).saturating_mul(60))
-        );
-    }
+    // Dated analytics intentionally use only finalized Game Launcher watcher sessions.
+    // Steam localconfig contributes lifetime totals only, never historical daily activity.
 
     let mut device_analytics: Vec<DevicePlaytimeAnalytics> = devices.into_values().collect();
     for device in &mut device_analytics {
