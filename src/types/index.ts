@@ -272,6 +272,7 @@ export interface DeviceGameStat {
 
 export interface GameActivityMetadata {
   game_name: string;
+  source?: string;
   hero_url: string;
   logo_url: string;
   cover_url: string;
