@@ -1622,10 +1622,10 @@ export function StorageBreakdownDonut({
         </h3>
         <p className="text-xs text-white/45 mt-0.5">
           {pick(
-            `${formatSize(totalBytes)} utilisés · données locales, indépendantes du filtre appareil`,
-            `${formatSize(totalBytes)} used · local data, independent of the device filter`,
-            `${formatSize(totalBytes)} usados · datos locales, independientes del filtro de dispositivo`,
-            `${formatSize(totalBytes)} belegt · lokale Daten, unabhängig vom Gerätefilter`
+            `${formatSize(totalBytes)} utilisés · jeux de cette vue installés ici`,
+            `${formatSize(totalBytes)} used · games in this view installed here`,
+            `${formatSize(totalBytes)} usados · juegos de esta vista instalados aquí`,
+            `${formatSize(totalBytes)} belegt · Spiele dieser Ansicht, die hier installiert sind`
           )}
         </p>
       </div>
