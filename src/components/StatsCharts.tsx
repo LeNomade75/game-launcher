@@ -1222,6 +1222,21 @@ export function PerGameInteractiveChart({
               {formatPeriodValue(periodTotal)}
             </span>
           </p>
+          <p className="mt-1 text-[10px] text-white/35">
+            {period === "total"
+              ? pick(
+                  "Total : compteur cumulatif local Steam pour chaque PC.",
+                  "Total: local Steam lifetime counter for each PC.",
+                  "Total: contador acumulado local de Steam para cada PC.",
+                  "Gesamt: lokaler Steam-Gesamtzähler pro PC."
+                )
+              : pick(
+                  "Périodes : sessions enregistrées par Game Launcher uniquement.",
+                  "Periods: sessions recorded by Game Launcher only.",
+                  "Períodos: solo sesiones registradas por Game Launcher.",
+                  "Zeiträume: nur von Game Launcher erfasste Sitzungen."
+                )}
+          </p>
         </div>
 
         <div className="relative inline-grid auto-cols-fr grid-flow-col rounded-full bg-white/[0.07] p-[3px]">
