@@ -8,6 +8,13 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
+  Sparkles,
+  Image as ImageIcon,
+  Loader2,
+  CheckCircle2,
+  ExternalLink,
+  Gamepad2,
   Trash2,
   X,
   Zap,
@@ -25,6 +32,7 @@ import type {
   GameSource,
   GlassIntensity,
   HeroVignette,
+  IgdbGameMetadata,
   LauncherPreferences,
   LibrarySortMode,
   OverlayPosition,
@@ -243,7 +251,8 @@ interface SettingsViewProps {
     name: string,
     exePath: string,
     heroUrl?: string,
-    coverUrl?: string
+    coverUrl?: string,
+    igdbMetadata?: IgdbGameMetadata | null
   ) => Promise<void>;
   onRemoveCustomGame: (gameId: string) => Promise<void>;
   onImportPlaynite: (filePath: string) => Promise<PlayniteImportResult>;
@@ -538,11 +547,131 @@ export function SettingsView({
   const [exePath, setExePath] = useState("");
   const [heroUrl, setHeroUrl] = useState("");
   const [coverUrl, setCoverUrl] = useState("");
+  const [selectedIgdbGame, setSelectedIgdbGame] = useState<IgdbGameMetadata | null>(null);
+  const [igdbResults, setIgdbResults] = useState<IgdbGameMetadata[]>([]);
+  const [igdbSearching, setIgdbSearching] = useState(false);
+  const [igdbSearchNotice, setIgdbSearchNotice] = useState<string | null>(null);
+  const [igdbConfigured, setIgdbConfigured] = useState<boolean | null>(null);
+  const [igdbCredentialsEditing, setIgdbCredentialsEditing] = useState(false);
+  const [igdbClientId, setIgdbClientId] = useState("");
+  const [igdbClientSecret, setIgdbClientSecret] = useState("");
+  const [igdbCredentialsBusy, setIgdbCredentialsBusy] = useState(false);
+  const [igdbCredentialsNotice, setIgdbCredentialsNotice] = useState<string | null>(null);
   const [addingGame, setAddingGame] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [playniteImportBusy, setPlayniteImportBusy] = useState(false);
   const [playniteImportNotice, setPlayniteImportNotice] = useState<string | null>(null);
   const perGameChartRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (tab !== "local") return;
+    let active = true;
+    void api.getIgdbStatus()
+      .then((status) => {
+        if (active) setIgdbConfigured(status.configured);
+      })
+      .catch((error) => {
+        if (active) {
+          setIgdbConfigured(false);
+          setIgdbCredentialsNotice(String(error));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab]);
+
+  const handleSaveIgdbCredentials = async () => {
+    if (!igdbClientId.trim() || !igdbClientSecret.trim()) {
+      setIgdbCredentialsNotice(pick(
+        "Renseignez le Client ID et le Client Secret Twitch.",
+        "Enter both the Twitch Client ID and Client Secret.",
+        "Introduce el Client ID y el Client Secret de Twitch.",
+        "Gib Twitch Client ID und Client Secret ein."
+      ));
+      return;
+    }
+    setIgdbCredentialsBusy(true);
+    setIgdbCredentialsNotice(null);
+    try {
+      await api.setIgdbCredentials(igdbClientId, igdbClientSecret);
+      await api.testIgdbConnection();
+      setIgdbConfigured(true);
+      setIgdbCredentialsEditing(false);
+      setIgdbClientSecret("");
+      setIgdbCredentialsNotice(pick(
+        "Connexion IGDB vérifiée. Les identifiants sont enregistrés dans le coffre sécurisé de votre système.",
+        "IGDB connection verified. Credentials are stored in your system keychain.",
+        "Conexión IGDB verificada. Las credenciales se guardan en el almacén seguro del sistema.",
+        "IGDB-Verbindung geprüft. Die Zugangsdaten werden im sicheren Systemspeicher abgelegt."
+      ));
+    } catch (error) {
+      const status = await api.getIgdbStatus().catch(() => ({ configured: false }));
+      setIgdbConfigured(status.configured);
+      setIgdbCredentialsNotice(String(error));
+    } finally {
+      setIgdbCredentialsBusy(false);
+    }
+  };
+
+  const handleClearIgdbCredentials = async () => {
+    setIgdbCredentialsBusy(true);
+    setIgdbCredentialsNotice(null);
+    try {
+      await api.clearIgdbCredentials();
+      setIgdbConfigured(false);
+      setIgdbClientId("");
+      setIgdbClientSecret("");
+      setIgdbCredentialsEditing(true);
+      setIgdbCredentialsNotice(pick(
+        "Identifiants IGDB supprimés du coffre sécurisé.",
+        "IGDB credentials removed from the system keychain.",
+        "Credenciales IGDB eliminadas del almacén seguro.",
+        "IGDB-Zugangsdaten aus dem sicheren Systemspeicher entfernt."
+      ));
+    } catch (error) {
+      setIgdbCredentialsNotice(String(error));
+    } finally {
+      setIgdbCredentialsBusy(false);
+    }
+  };
+
+  const handleSearchIgdb = async () => {
+    const executableName = exePath.trim().split(/[/\\\\]/).pop()?.replace(/\\.exe$/i, "").replace(/[_-]+/g, " ") ?? "";
+    const query = gameName.trim() || executableName.trim();
+    if (!query) {
+      setIgdbSearchNotice(pick("Choisissez un exécutable ou saisissez un nom de jeu.", "Choose an executable or enter a game name."));
+      return;
+    }
+    if (!igdbConfigured) {
+      setIgdbSearchNotice(pick("Configurez d'abord vos identifiants IGDB ci-dessus.", "Configure your IGDB credentials above first."));
+      return;
+    }
+    setGameName(query);
+    setIgdbSearching(true);
+    setIgdbSearchNotice(null);
+    setSelectedIgdbGame(null);
+    try {
+      const results = await api.searchIgdbGames(query);
+      setIgdbResults(results);
+      if (results.length === 0) {
+        setIgdbSearchNotice(pick("Aucun résultat trouvé. Essayez un autre nom.", "No results found. Try a different name."));
+      }
+    } catch (error) {
+      setIgdbResults([]);
+      setIgdbSearchNotice(String(error));
+    } finally {
+      setIgdbSearching(false);
+    }
+  };
+
+  const handleSelectIgdbGame = (game: IgdbGameMetadata) => {
+    setSelectedIgdbGame(game);
+    setGameName(game.name);
+    if (game.coverUrl) setCoverUrl(game.coverUrl);
+    if (game.artworkUrls[0]) setHeroUrl(game.artworkUrls[0]);
+    setIgdbSearchNotice(null);
+  };
 
   const handleBrowseExe = async () => {
     const selected = await open({
@@ -609,11 +738,14 @@ export function SettingsView({
     }
     setAddingGame(true);
     try {
-      await onAddCustomGame(gameName, exePath, heroUrl, coverUrl);
+      await onAddCustomGame(gameName, exePath, heroUrl, coverUrl, selectedIgdbGame);
       setGameName("");
       setExePath("");
       setHeroUrl("");
       setCoverUrl("");
+      setSelectedIgdbGame(null);
+      setIgdbResults([]);
+      setIgdbSearchNotice(null);
     } catch (err) {
       setFormError(String(err));
     } finally {
