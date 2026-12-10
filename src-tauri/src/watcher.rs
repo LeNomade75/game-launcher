@@ -64,7 +64,16 @@ type CooldownGuard = Arc<Mutex<Option<Instant>>>;
 
 // Stable, installation-independent device label used to group sessions across restarts.
 // A machine/user rename intentionally creates a new device identity.
-pub(crate) fn local_device_identity(configured_name: &str) -> (String, String) {
+pub(crate) fn remote_art_url(value: &str) -> String {
+    let clean = value.trim();
+    if clean.starts_with("https://") || clean.starts_with("http://") {
+        clean.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn local_device_identity(configured_name: &str) -> (String, String) {
     let detected_name = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "Game Launcher PC".to_string());
