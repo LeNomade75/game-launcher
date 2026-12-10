@@ -507,20 +507,22 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
 
         if let Some(index) = existing_index {
             let existing = &mut settings.tracked_sessions[index];
+            let mut changed = false;
             let delta = mins.saturating_sub(existing.duration_mins);
             if delta > 0 {
                 let daily = settings.game_daily_playtime.entry(game_id.clone()).or_default();
                 let day_minutes = daily.entry(date.clone()).or_insert(0);
                 *day_minutes = day_minutes.saturating_add(delta);
+                changed = true;
             }
-            existing.duration_mins = existing.duration_mins.max(mins);
-            if !row.game_name.is_empty() { existing.game_name = row.game_name; }
-            if !row.hero_url.is_empty() { existing.hero_url = row.hero_url; }
-            if !row.logo_url.is_empty() { existing.logo_url = row.logo_url; }
-            if !row.cover_url.is_empty() { existing.cover_url = row.cover_url; }
-            if !row.icon_url.is_empty() { existing.icon_url = row.icon_url; }
-            if !device_name.is_empty() { existing.device_name = device_name; }
-            updated += 1;
+            if existing.duration_mins < mins { existing.duration_mins = mins; }
+            if !row.game_name.is_empty() && existing.game_name != row.game_name { existing.game_name = row.game_name; changed = true; }
+            if !row.hero_url.is_empty() && existing.hero_url != row.hero_url { existing.hero_url = row.hero_url; changed = true; }
+            if !row.logo_url.is_empty() && existing.logo_url != row.logo_url { existing.logo_url = row.logo_url; changed = true; }
+            if !row.cover_url.is_empty() && existing.cover_url != row.cover_url { existing.cover_url = row.cover_url; changed = true; }
+            if !row.icon_url.is_empty() && existing.icon_url != row.icon_url { existing.icon_url = row.icon_url; changed = true; }
+            if !device_name.is_empty() && existing.device_name != device_name { existing.device_name = device_name; changed = true; }
+            if changed { updated += 1; }
         } else {
             let daily = settings.game_daily_playtime.entry(game_id.clone()).or_default();
             let day_minutes = daily.entry(date.clone()).or_insert(0);
