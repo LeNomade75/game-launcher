@@ -41,6 +41,10 @@ fn default_boost_profile() -> String {
     "competitive".to_string()
 }
 
+fn default_sync_mode() -> String {
+    "local".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Game {
     pub id: String,
@@ -244,6 +248,14 @@ pub struct AppSettings {
     pub game_last_played: HashMap<String, u64>,
     #[serde(default)]
     pub tracked_sessions: Vec<PlaySession>,
+    #[serde(default = "default_sync_mode")]
+    pub sync_mode: String,
+    #[serde(default)]
+    pub supabase_url: String,
+    #[serde(default)]
+    pub supabase_anon_key: String,
+    #[serde(default)]
+    pub device_name: String,
     #[serde(default)]
     pub profile_custom: ProfileCustomization,
     #[serde(default = "default_false")]
@@ -303,6 +315,10 @@ impl Default for AppSettings {
             game_daily_playtime: HashMap::new(),
             game_last_played: HashMap::new(),
             tracked_sessions: Vec::new(),
+            sync_mode: default_sync_mode(),
+            supabase_url: String::new(),
+            supabase_anon_key: String::new(),
+            device_name: String::new(),
             profile_custom: ProfileCustomization::default(),
             discord_rpc_enabled: false,
             discord_client_id: String::new(),
