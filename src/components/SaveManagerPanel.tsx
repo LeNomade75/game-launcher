@@ -159,8 +159,7 @@ export default function SaveManagerPanel() {
     setNotice(null);
     try {
       for (const name of selected) {
-        const action = preview ? (mode === "backup" ? "preview-backup" : "preview-restore") : mode;
-        const response = await api.saveManagerRun(action, name);
+        const response = await api.saveManagerRun(mode, name);
         setResult(response);
         if (!response.success) throw new Error(`${name}: ${response.stderr || "Ludusavi command failed"}`);
       }
