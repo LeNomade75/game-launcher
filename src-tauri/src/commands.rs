@@ -7,6 +7,7 @@ use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 
 use crate::capture;
 use crate::discord_rpc;
@@ -94,6 +95,31 @@ pub fn reset_local_playtime_data(app: AppHandle) -> Result<String, String> {
 #[tauri::command]
 pub fn get_platform_info() -> crate::platform::PlatformInfo {
     crate::platform::platform_info()
+}
+
+#[tauri::command]
+pub fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|error| format!("Impossible de lire le démarrage automatique : {error}"))
+}
+
+#[tauri::command]
+pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let manager = app.autolaunch();
+    if enabled {
+        manager
+            .enable()
+            .map_err(|error| format!("Impossible d'activer le démarrage automatique : {error}"))?;
+    } else {
+        manager
+            .disable()
+            .map_err(|error| format!("Impossible de désactiver le démarrage automatique : {error}"))?;
+    }
+
+    manager
+        .is_enabled()
+        .map_err(|error| format!("Impossible de vérifier le démarrage automatique : {error}"))
 }
 
 #[tauri::command]
