@@ -2606,7 +2606,7 @@ pub async fn download_and_install_update(app: AppHandle, url: String, filename: 
 
     let app_to_exit = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(std::time::Duration::from_millis(450));
         app_to_exit.exit(0);
     });
 
