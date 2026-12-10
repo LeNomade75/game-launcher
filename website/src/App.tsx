@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { MotionConfig } from "framer-motion";
-import { PALETTES, type PaletteId } from "./data/kuroData";
-import type { ArticleId } from "./data/kuroBlog";
+import { PALETTES, type PaletteId } from "./data/gameLauncherData";
+import type { ArticleId } from "./data/gameLauncherBlog";
 import {
   getArticleHref,
   getBlogHref,

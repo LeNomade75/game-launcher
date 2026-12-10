@@ -7,7 +7,7 @@ import {
   Maximize2,
   Sparkles,
 } from "lucide-react";
-import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
+import { GAME_LAUNCHER_LINKS, type PaletteConfig } from "../data/gameLauncherData";
 import { AppleIcon, WindowsIcon } from "./BrandIcons";
 import type { LightboxImage } from "./ImageLightbox";
 
@@ -58,7 +58,7 @@ export function HeroSection({
             </span>
             <span className="inline-flex items-center gap-1.5 pr-1">
               <Sparkles className="w-3.5 h-3.5" style={{ color: palette.accentHex }} />
-              <span>Introducing Kuro Desktop</span>
+              <span>Introducing Game Launcher Desktop</span>
             </span>
           </motion.a>
 
@@ -70,7 +70,7 @@ export function HeroSection({
             className="font-semibold text-[#f5f5f5] text-[48px] sm:text-[68px] lg:text-[92px] leading-[0.96] tracking-[-0.052em]"
             style={{ textWrap: "balance" }}
           >
-            Meet Kuro Desktop
+            Meet Game Launcher Desktop
           </motion.h1>
 
           {/* 2-line subtitle */}
@@ -104,10 +104,10 @@ export function HeroSection({
                 <button
                   type="button"
                   onClick={onOpenDownload}
-                  className="kuro-press inline-flex items-center gap-2.5 pl-[22px] pr-3 min-h-[58px] text-[15px] font-semibold leading-none tracking-[0.01em] hover:opacity-90"
+                  className="game-launcher-press inline-flex items-center gap-2.5 pl-[22px] pr-3 min-h-[58px] text-[15px] font-semibold leading-none tracking-[0.01em] hover:opacity-90"
                 >
                   <WindowsIcon className="w-[18px] h-[18px]" />
-                  <span>Download Kuro</span>
+                  <span>Download Game Launcher</span>
                 </button>
                 <button
                   type="button"
@@ -139,7 +139,7 @@ export function HeroSection({
                     </div>
 
                     <a
-                      href={KURO_LINKS.release}
+                      href={GAME_LAUNCHER_LINKS.release}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => setDropdownOpen(false)}
@@ -162,7 +162,7 @@ export function HeroSection({
                     </a>
 
                     <a
-                      href={KURO_LINKS.release}
+                      href={GAME_LAUNCHER_LINKS.release}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => setDropdownOpen(false)}
@@ -212,14 +212,14 @@ export function HeroSection({
 
             <a
               href="#library"
-              className="kuro-press inline-flex items-center justify-center min-h-[58px] px-6 rounded-full text-[15px] font-semibold bg-[#383838] hover:bg-[#484848] text-[#f5f5f5]"
+              className="game-launcher-press inline-flex items-center justify-center min-h-[58px] px-6 rounded-full text-[15px] font-semibold bg-[#383838] hover:bg-[#484848] text-[#f5f5f5]"
             >
               Explore features
             </a>
           </motion.div>
         </div>
 
-        {/* Real Kuro Desktop App Screenshot inside Luminous Studio Frame */}
+        {/* Real Game Launcher Desktop App Screenshot inside Luminous Studio Frame */}
         <motion.div
           initial={{ opacity: 0, y: 22 }}
           animate={{ opacity: 1, y: 0 }}
@@ -230,18 +230,18 @@ export function HeroSection({
             type="button"
             onClick={() =>
               onOpenLightbox({
-                src: `${import.meta.env.BASE_URL}screenshots/kuro-hero.png`,
-                alt: "Kuro Desktop home screen featuring ELDEN RING",
+                src: `${import.meta.env.BASE_URL}screenshots/game-launcher-hero.png`,
+                alt: "Game Launcher Desktop home screen featuring ELDEN RING",
                 caption:
-                  "Kuro Desktop — Home screen, HD artwork slideshow, favorites bar, and active Kuro Boost",
+                  "Game Launcher Desktop — Home screen, HD artwork slideshow, favorites bar, and active Game Launcher Boost",
               })
             }
             className="group relative block w-full rounded-[24px] p-3 sm:p-6 md:p-8 overflow-hidden text-left cursor-zoom-in"
             style={{ background: palette.studioMesh }}
           >
             <img
-              src={`${import.meta.env.BASE_URL}screenshots/kuro-hero.png`}
-              alt="Kuro Desktop home screen screenshot"
+              src={`${import.meta.env.BASE_URL}screenshots/game-launcher-hero.png`}
+              alt="Game Launcher Desktop home screen screenshot"
               width={1360}
               height={820}
               {...({ fetchpriority: "high" } as Record<string, string>)}

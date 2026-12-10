@@ -1,6 +1,6 @@
 import { Maximize2 } from "lucide-react";
-import type { PaletteConfig } from "../data/kuroData";
-import type { ArticleId } from "../data/kuroBlog";
+import type { PaletteConfig } from "../data/gameLauncherData";
+import type { ArticleId } from "../data/gameLauncherBlog";
 import { getArticleHref } from "../data/seo";
 import type { LightboxImage } from "./ImageLightbox";
 
@@ -33,8 +33,8 @@ const FEATURES: FeatureItem[] = [
       "1-click launching, real-time running game detection, clean process termination, up to 16 quick favorites in the top bar, randomized HD backdrop slideshows, and full Game Dossiers with Metacritic scores and global Steam achievement rarity.",
     ],
     ctaLabel: "Read the Library guide",
-    screenshot: `${import.meta.env.BASE_URL}screenshots/kuro-library.png`,
-    alt: "Kuro unified multi-launcher library grid screenshot",
+    screenshot: `${import.meta.env.BASE_URL}screenshots/game-launcher-library.png`,
+    alt: "Game Launcher unified multi-launcher library grid screenshot",
     caption: "Unified PC Library — Multi-store filters, instant sorting, and favorites",
     reverse: false,
     altMesh: false,
@@ -42,15 +42,15 @@ const FEATURES: FeatureItem[] = [
   {
     id: "boost",
     articleId: "boost",
-    title: "Automatic Kuro Boost",
+    title: "Automatic Game Launcher Boost",
     paragraphs: [
       "High Performance / Ultimate Performance power plan enabled automatically on game launch and restored when you exit. High CPU priority (HIGH_PRIORITY_CLASS) applied to the active game process alongside real-time Working Set Trim RAM cleanup displaying exact MB freed.",
       "Focus Mode lowers the priority of background apps (Chrome, Edge, third-party launchers, Spotify) during your session and restores everything upon exit. Includes Windows Game Mode & HAGS checks, Xbox Game DVR toggle, and a 1-click DirectX shader & temp cache cleaner.",
     ],
-    ctaLabel: "Read the Kuro Boost guide",
-    screenshot: `${import.meta.env.BASE_URL}screenshots/kuro-boost.png`,
-    alt: "Kuro Boost real-time optimization panel screenshot",
-    caption: "Kuro Boost — Working Set Trim, HIGH_PRIORITY_CLASS, and Focus Mode",
+    ctaLabel: "Read the Game Launcher Boost guide",
+    screenshot: `${import.meta.env.BASE_URL}screenshots/game-launcher-boost.png`,
+    alt: "Game Launcher Boost real-time optimization panel screenshot",
+    caption: "Game Launcher Boost — Working Set Trim, HIGH_PRIORITY_CLASS, and Focus Mode",
     reverse: true,
     altMesh: true,
   },
@@ -63,8 +63,8 @@ const FEATURES: FeatureItem[] = [
       "Smart Auto-Clips trigger automatically on highlights: unlocked Steam achievements, CS2 & Dota 2 Game State Integration, League of Legends Live Client API, and native Windows OCR (WinRT) across games (kills, aces, victories). Includes a minimalist gallery and 1-click Discord Webhook sharing.",
     ],
     ctaLabel: "Read the Instant Replay guide",
-    screenshot: `${import.meta.env.BASE_URL}screenshots/kuro-replay.png`,
-    alt: "Kuro GPU Instant Replay NVENC AV1 settings screenshot",
+    screenshot: `${import.meta.env.BASE_URL}screenshots/game-launcher-replay.png`,
+    alt: "Game Launcher GPU Instant Replay NVENC AV1 settings screenshot",
     caption: "GPU Instant Replay — Circular AV1 60 FPS buffer and smart Auto-Clips",
     reverse: false,
     altMesh: false,
@@ -78,8 +78,8 @@ const FEATURES: FeatureItem[] = [
       "Interactive charts: activity heatmap, game and platform breakdowns, session records, streaks, and a Monthly Recap ('Wrapped') card highlighting your #1 game, month-over-month delta, animated Top 3 podium, favorite time slot, and longest session.",
     ],
     ctaLabel: "Read the Stats guide",
-    screenshot: `${import.meta.env.BASE_URL}screenshots/kuro-wrapped.png`,
-    alt: "Kuro Monthly Wrapped recap and activity heatmap screenshot",
+    screenshot: `${import.meta.env.BASE_URL}screenshots/game-launcher-wrapped.png`,
+    alt: "Game Launcher Monthly Wrapped recap and activity heatmap screenshot",
     caption: "Advanced Stats — Monthly Wrapped recap and annual activity heatmap",
     reverse: true,
     altMesh: true,
@@ -89,12 +89,12 @@ const FEATURES: FeatureItem[] = [
     articleId: "social",
     title: "Discord Rich Presence & Social",
     paragraphs: [
-      "Native Discord Rich Presence built over local IPC with zero external dependencies: automatically shows 'Playing Kuro · In Kuro' in the launcher, then switches to 'Playing <Game Name>' with a live session timer as soon as a game runs.",
+      "Native Discord Rich Presence built over local IPC with zero external dependencies: automatically shows 'Playing Game Launcher · In Game Launcher' in the launcher, then switches to 'Playing <Game Name>' with a live session timer as soon as a game runs.",
       "Keep an eye on your real-time online Steam friends dock and customize your profile via a clean pop-up: display name, avatar, banner, accent ring color, and custom status.",
     ],
     ctaLabel: "Read the Discord RPC guide",
-    screenshot: `${import.meta.env.BASE_URL}screenshots/kuro-social.png`,
-    alt: "Kuro profile customization pop-up and Steam friends dock screenshot",
+    screenshot: `${import.meta.env.BASE_URL}screenshots/game-launcher-social.png`,
+    alt: "Game Launcher profile customization pop-up and Steam friends dock screenshot",
     caption: "Native Discord RPC & Social — Profile customization and live Steam friends",
     reverse: false,
     altMesh: false,
@@ -145,14 +145,14 @@ export function FeatureZigZag({
                       e.preventDefault();
                       onOpenArticle(feat.articleId);
                     }}
-                    className="kuro-press inline-flex items-center justify-center min-h-[50px] px-6 rounded-full bg-[#383838] hover:bg-[#484848] text-[14px] font-semibold text-[#f5f5f5]"
+                    className="game-launcher-press inline-flex items-center justify-center min-h-[50px] px-6 rounded-full bg-[#383838] hover:bg-[#484848] text-[14px] font-semibold text-[#f5f5f5]"
                   >
                     {feat.ctaLabel}
                   </a>
                 </div>
               </div>
 
-              {/* Real Kuro Screenshot inside Luminous Studio Frame */}
+              {/* Real Game Launcher Screenshot inside Luminous Studio Frame */}
               <button
                 type="button"
                 onClick={() =>

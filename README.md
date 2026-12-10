@@ -1,15 +1,15 @@
 <div align="center">
-  <img src="website/public/kuro-logo.png" alt="Kuro Logo" width="84" />
-  <h1>Kuro</h1>
+  <img src="website/public/game-launcher-logo.png" alt="Game Launcher Logo" width="84" />
+  <h1>Game Launcher</h1>
   <p><strong>Minimalist, ultra-fast Windows PC game launcher, real-time optimizer, and GPU replay studio.</strong></p>
 
   <p>
-    <a href="https://blasteur1916.github.io/kuro-launcher/"><strong>Website</strong></a> ·
+    <a href="https://lenomade75.github.io/game-launcher/"><strong>Website</strong></a> ·
     <a href="https://discord.gg/mnvFkqQ7j"><strong>Join the Discord</strong></a> ·
-    <a href="https://github.com/blasteur1916/kuro-launcher/releases"><strong>Releases</strong></a>
+    <a href="https://github.com/LeNomade75/game-launcher/releases"><strong>Releases</strong></a>
   </p>
 
-  <img src="website/public/screenshots/kuro-hero.png" alt="Kuro Launcher Preview" width="100%" />
+  <img src="website/public/screenshots/game-launcher-hero.png" alt="Game Launcher Launcher Preview" width="100%" />
 </div>
 
 ---
@@ -17,7 +17,7 @@
 ## Features
 
 - **Unified Multi-Platform Library** — Automatically detects installed games across **Steam**, **Epic Games**, **Riot Games**, **Battle.net**, **Ubisoft Connect**, **EA App**, **GOG Galaxy**, **Xbox / Microsoft Store**, and custom local `.exe` games.
-- **Kuro HyperBoost Engine** — Real-time Windows performance optimizer (100% anti-cheat safe):
+- **Game Launcher HyperBoost Engine** — Real-time Windows performance optimizer (100% anti-cheat safe):
   - Dynamic **ProBalance** CPU governor & **Windows 11 EcoQoS** background containment
   - Hybrid **P-Cores / CCD0 CPU Sets** affinity
   - **0.50 ms** high-resolution timer & High Performance power plan
@@ -37,7 +37,7 @@
 
 | Library | HyperBoost Engine | Replay & Captures |
 | :---: | :---: | :---: |
-| ![Library](website/public/screenshots/kuro-library.png) | ![HyperBoost](website/public/screenshots/kuro-boost.png) | ![Replay](website/public/screenshots/kuro-replay.png) |
+| ![Library](website/public/screenshots/game-launcher-library.png) | ![HyperBoost](website/public/screenshots/game-launcher-boost.png) | ![Replay](website/public/screenshots/game-launcher-replay.png) |
 
 ---
 
@@ -45,7 +45,7 @@
 
 - **Desktop Shell & Backend**: [Tauri v2](https://v2.tauri.app/) + **Rust** (`windows` Win32 APIs, `sysinfo`, `reqwest`, local Discord IPC, WinRT OCR)
 - **Frontend**: **React 18**, **TypeScript**, **Tailwind CSS**, **Framer Motion**, **Lucide Icons**
-- **Website** (`website/`): **Vite + React + Tailwind CSS**, hosted on [GitHub Pages](https://blasteur1916.github.io/kuro-launcher/)
+- **Website** (`website/`): **Vite + React + Tailwind CSS**, hosted on [GitHub Pages](https://lenomade75.github.io/game-launcher/)
 
 ---
 
@@ -66,7 +66,7 @@
 ```bash
 npm install
 npm run tauri dev      # Development
-npm run tauri build    # Production build (src-tauri/target/release/Kuro.exe)
+npm run tauri build    # Production build (src-tauri/target/release/game-launcher.exe)
 ```
 
 ### Website
@@ -82,4 +82,4 @@ npm run build          # Production bundle
 ## Community
 
 - **Discord**: https://discord.gg/mnvFkqQ7j
-- **Website**: https://blasteur1916.github.io/kuro-launcher/
+- **Website**: https://lenomade75.github.io/game-launcher/

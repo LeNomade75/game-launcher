@@ -1,0 +1,31 @@
+name: Feature branch checks
+
+on:
+  push:
+    branches:
+      - feature/multi-device-playtime
+      - intergration-ludusavi
+      - feature/playnite-import
+      - fix-statistiques-synchronisation
+  pull_request:
+    branches:
+      - game-launcher-v2.0.0
+
+jobs:
+  frontend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo check --manifest-path src-tauri/Cargo.toml

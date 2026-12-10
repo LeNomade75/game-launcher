@@ -5,8 +5,8 @@ import {
   BLOG_FILTERS,
   type ArticleId,
   type BlogCategory,
-} from "../data/kuroBlog";
-import type { PaletteConfig } from "../data/kuroData";
+} from "../data/gameLauncherBlog";
+import type { PaletteConfig } from "../data/gameLauncherData";
 import { getArticleHref } from "../data/seo";
 import { ArticleCover } from "./ArticleCover";
 
@@ -85,8 +85,8 @@ export function BlogPage({ palette, onSelectArticle }: BlogPageProps) {
         <label className="relative w-full lg:w-[280px]">
           <Search className="w-4 h-4 text-[#8c8c8c] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            id="kuro-blog-search"
-            name="kuroBlogSearch"
+            id="game-launcher-blog-search"
+            name="gameLauncherBlogSearch"
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

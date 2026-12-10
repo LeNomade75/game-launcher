@@ -3,9 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
+use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::capture;
 use crate::discord_rpc;
@@ -20,17 +21,19 @@ use crate::launchers_local::{
 };
 use crate::models::{
     AppSettings, BoostSettings, BoostStatus, CacheCleanResult, CaptureItem, CaptureSettings,
-    CustomGame, DiscordRpcStatus, Game, GameAchievementsSummary, GameDetails, PlaytimeAnalytics,
-    PreferencesPayload, ProfileCustomization, ReplayStatus, ShareLinkResult, SteamSocialData,
+    CustomGame, DevicePlaytimeAnalytics, DiscordRpcStatus, Game, GameAchievementsSummary,
+    GameDetails, PlaySession, PlaytimeAnalytics, PreferencesPayload,
+    ProfileCustomization, ReplayStatus, ShareLinkResult, SteamSocialData,
 };
 use crate::optimizer;
 use crate::overlay::{self, OverlayToastPayload};
 use crate::steam_api::{
     fetch_auto_steam_social, fetch_game_achievements, fetch_game_details, fetch_hd_backdrop,
+    fetch_steam_app_names,
 };
 use crate::steam_local::{
     detect_active_steam_account, detect_running_steam_appid, detect_steam_path,
-    read_local_playtime, read_steam_playtime_analytics, scan_steam_games,
+    read_local_playtime, read_steam_log_appids, scan_steam_games,
 };
 use crate::storage::{load_settings, save_settings_to_disk};
 use crate::watcher;
@@ -43,18 +46,7 @@ fn now_unix() -> u64 {
 }
 
 pub fn today_ymd() -> String {
-    let days = (now_unix() / 86_400) as i64;
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    format!("{year:04}-{m:02}-{d:02}")
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 fn normalize_win_path(p: &str) -> String {
@@ -88,6 +80,18 @@ pub fn get_debug_log_path(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
+pub fn reset_local_playtime_data(app: AppHandle) -> Result<String, String> {
+    let mut settings = load_settings(&app);
+    let count = settings.tracked_sessions.len();
+    settings.tracked_sessions.clear();
+    settings.game_daily_playtime.clear();
+    settings.game_last_played.clear();
+    save_settings_to_disk(&app, &settings)?;
+    let _ = app.emit("playtime-updated", ());
+    Ok(format!("Données locales réinitialisées ({count} session(s) supprimée(s))."))
+}
+
+#[tauri::command]
 pub fn get_platform_info() -> crate::platform::PlatformInfo {
     crate::platform::platform_info()
 }
@@ -107,6 +111,14 @@ fn normalize_game_title(name: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
         .collect()
+}
+
+fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
+    game_id.parse::<u32>().is_ok()
+        || game_id.starts_with("playnite_")
+        || source.map(|value| {
+            value.eq_ignore_ascii_case("steam") || value.eq_ignore_ascii_case("playnite")
+        }).unwrap_or(false)
 }
 
 #[tauri::command]
@@ -150,40 +162,26 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         _ => HashMap::new(),
     };
 
-    let empty_lookup = HashMap::new();
-    let log_analytics = steam_path_opt
-        .as_ref()
-        .map(|p| read_steam_playtime_analytics(p, &empty_lookup))
-        .unwrap_or_default();
-
-    let cutoff_14d_secs = now_unix().saturating_sub(14 * 86_400);
-    let cutoff_14d_ymd = {
-        let days = (cutoff_14d_secs / 86_400) as i64;
-        let z = days + 719_468;
-        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-        let doe = (z - era * 146_097) as u64;
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let y = (yoe as i64) + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let year = if m <= 2 { y + 1 } else { y };
-        format!("{year:04}-{m:02}-{d:02}")
-    };
+    let cutoff_14d_ymd = (chrono::Local::now() - chrono::Duration::days(14))
+        .format("%Y-%m-%d")
+        .to_string();
 
     for custom in settings.custom_games {
         let size_on_disk = fs::metadata(&custom.exe_path).map(|m| m.len()).unwrap_or(0);
         let hero_url = custom.hero_url.unwrap_or_default();
         let cover_url = custom.cover_url.unwrap_or_default();
+        // Capture the source before moving the stable custom-game ID into Game.
+        let is_playnite_import = custom.id.starts_with("playnite_");
         games.push(Game {
             id: custom.id,
             appid: None,
             name: custom.name,
-            source: "local".to_string(),
+            // Playnite imports keep their stable Playnite UUID so totals can be
+            // deduplicated across PCs just like account-synchronized Steam totals.
+            source: if is_playnite_import { "playnite".to_string() } else { "local".to_string() },
             size_on_disk,
             last_played: custom.last_played,
-            playtime_minutes: 0,
+            playtime_minutes: custom.playtime_minutes,
             playtime_2weeks_minutes: 0,
             exe_path: Some(custom.exe_path),
             install_dir: None,
@@ -205,7 +203,6 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         if g.source == "steam" {
             if let Some(pt) = playtime_map.get(&g.id) {
                 g.playtime_minutes = pt.playtime_minutes;
-                g.playtime_2weeks_minutes = pt.playtime_2weeks_minutes;
                 if pt.last_played > g.last_played {
                     g.last_played = pt.last_played;
                 }
@@ -218,38 +215,29 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             }
         }
 
-        let tracked_total: u64 = settings
-            .game_daily_playtime
-            .get(&g.id)
-            .map(|m| m.values().map(|&v| v as u64).sum())
-            .unwrap_or(0);
-        if tracked_total > g.playtime_minutes {
-            g.playtime_minutes = tracked_total;
+        // Steam's localconfig is the cumulative lifetime counter for this installation.
+        // Dated sessions feed recent-period charts and must not be added on top of it.
+        // Non-Steam launchers have no equivalent local lifetime counter, so use this
+        // computer's own session-derived minutes as their cumulative fallback.
+        if g.source != "steam" && g.source != "playnite" {
+            let tracked_total: u64 = settings.tracked_sessions.iter()
+                .filter(|session| session.session_id.starts_with("gl_")
+                    && session.game_id == g.id)
+                .map(|session| session.duration_mins as u64)
+                .sum();
+            if tracked_total > g.playtime_minutes {
+                g.playtime_minutes = tracked_total;
+            }
         }
 
-        if g.playtime_2weeks_minutes == 0 {
-            let log_14d: u64 = log_analytics
-                .game_daily_minutes
-                .get(&g.id)
-                .map(|m| {
-                    m.iter()
-                        .filter(|(d, _)| d.as_str() >= cutoff_14d_ymd.as_str())
-                        .map(|(_, &v)| v as u64)
-                        .sum()
-                })
-                .unwrap_or(0);
-            let live_14d: u64 = settings
-                .game_daily_playtime
-                .get(&g.id)
-                .map(|m| {
-                    m.iter()
-                        .filter(|(d, _)| d.as_str() >= cutoff_14d_ymd.as_str())
-                        .map(|(_, &v)| v as u64)
-                        .sum()
-                })
-                .unwrap_or(0);
-            g.playtime_2weeks_minutes = log_14d.max(live_14d);
-        }
+        // Every recent-period value comes from Game Launcher watcher sessions,
+        // never from Steam's 14-day counter or Steam process logs.
+        g.playtime_2weeks_minutes = settings.tracked_sessions.iter()
+            .filter(|session| session.session_id.starts_with("gl_")
+                && session.game_id == g.id
+                && session.date.as_str() >= cutoff_14d_ymd.as_str())
+            .map(|session| session.duration_mins as u64)
+            .sum();
 
         if let Some(custom_hero) = settings.custom_heroes.get(&g.id) {
             if !custom_hero.trim().is_empty() {
@@ -454,8 +442,14 @@ pub fn launch_game(
     };
     #[cfg(not(target_os = "linux"))]
     let mut cmd = Command::new(path);
-    if let Some(parent) = path.parent() {
-        cmd.current_dir(parent);
+    let working_dir = settings.custom_games.iter()
+        .find(|g| g.id == id)
+        .and_then(|g| g.working_dir.as_deref())
+        .filter(|dir| Path::new(dir).is_dir())
+        .map(PathBuf::from)
+        .or_else(|| path.parent().map(PathBuf::from));
+    if let Some(dir) = working_dir {
+        cmd.current_dir(dir);
     }
     if let Some(ref extra) = custom_args {
         cmd.args(extra.split_whitespace());
@@ -901,6 +895,80 @@ pub fn update_preferences(
     Ok(settings)
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CloudSyncSettingsPayload {
+    pub sync_mode: String,
+    pub supabase_url: String,
+    pub supabase_anon_key: String,
+    pub device_name: String,
+}
+
+#[tauri::command]
+pub fn update_cloud_sync_settings(
+    app: AppHandle,
+    config: CloudSyncSettingsPayload,
+) -> Result<AppSettings, String> {
+    let mode = config.sync_mode.trim();
+    if !matches!(mode, "local" | "custom") {
+        return Err("Mode de synchronisation invalide".to_string());
+    }
+
+    let url = config.supabase_url.trim().trim_end_matches('/').to_string();
+    let key = config.supabase_anon_key.trim().to_string();
+    if mode == "custom" {
+        let parsed = reqwest::Url::parse(&url)
+            .map_err(|_| "URL Supabase invalide".to_string())?;
+        if parsed.scheme() != "https"
+            && parsed.host_str() != Some("localhost")
+            && parsed.host_str() != Some("127.0.0.1")
+        {
+            return Err("Utilisez une URL HTTPS (sauf pour un serveur local)".to_string());
+        }
+        if key.is_empty() || key.len() > 4096 {
+            return Err("La clé publique Supabase est requise".to_string());
+        }
+    }
+
+    if config.device_name.trim().is_empty() || config.device_name.trim().len() > 80 {
+        return Err("Le nom de cet appareil doit contenir entre 1 et 80 caractères".to_string());
+    }
+
+    let mut settings = load_settings(&app);
+    settings.sync_mode = mode.to_string();
+    settings.supabase_url = url;
+    settings.supabase_anon_key = key;
+    settings.device_name = config.device_name.trim().to_string();
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub async fn test_supabase_connection(url: String, anon_key: String) -> Result<String, String> {
+    let base = url.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(base).map_err(|_| "URL Supabase invalide".to_string())?;
+    if parsed.scheme() != "https"
+        && parsed.host_str() != Some("localhost")
+        && parsed.host_str() != Some("127.0.0.1")
+    {
+        return Err("L'URL doit utiliser HTTPS".to_string());
+    }
+    if anon_key.trim().is_empty() {
+        return Err("La clé publique est vide".to_string());
+    }
+
+    let response = reqwest::Client::new()
+        .get(format!("{base}/auth/v1/settings"))
+        .header("apikey", anon_key.trim())
+        .send()
+        .await
+        .map_err(|e| format!("Connexion impossible : {e}"))?;
+    if response.status().is_success() {
+        Ok("Connexion au serveur Supabase réussie".to_string())
+    } else {
+        Err(format!("Supabase a répondu avec le statut HTTP {}", response.status()))
+    }
+}
+
 #[tauri::command]
 pub fn update_profile_customization(
     app: AppHandle,
@@ -966,7 +1034,9 @@ pub fn uninstall_app(app: AppHandle) -> Result<(), String> {
                 for key_name in root.enum_keys().flatten() {
                     if let Ok(entry) = root.open_subkey(&key_name) {
                         let display_name: String = entry.get_value("DisplayName").unwrap_or_default();
-                        if display_name.eq_ignore_ascii_case("Kuro")
+                        if display_name.eq_ignore_ascii_case("Game Launcher")
+                            || display_name.eq_ignore_ascii_case("game-launcher")
+                            || display_name.eq_ignore_ascii_case("Kuro")
                             || display_name.eq_ignore_ascii_case("steam-launcher")
                         {
                             let uninstall_cmd: String =
@@ -1000,7 +1070,7 @@ pub fn uninstall_app(app: AppHandle) -> Result<(), String> {
         if let Ok(exe_path) = std::env::current_exe() {
             #[cfg(target_os = "macos")]
             {
-                // Remove entire Kuro.app bundle if running from *.app/Contents/MacOS/*
+                // Remove legacy Kuro.app bundle if running from *.app/Contents/MacOS/*
                 if let Some(app_bundle) = exe_path
                     .parent()
                     .and_then(|p| p.parent())
@@ -1078,12 +1148,196 @@ pub fn add_custom_game(
         hero_url: hero_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         cover_url: cover_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         last_played: 0,
+        playtime_minutes: 0,
+        launch_args: None,
+        working_dir: None,
     };
 
     let mut settings = load_settings(&app);
     settings.custom_games.push(custom.clone());
     save_settings_to_disk(&app, &settings)?;
     Ok(custom)
+}
+
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayniteExportPayload { schema_version: u32, source: String, games: Vec<PlayniteExportGame> }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayniteExportGame {
+    id: String, name: String, is_custom_game: bool, executable_path: String,
+    #[serde(default)] arguments: Option<String>,
+    #[serde(default)] working_directory: Option<String>,
+    #[serde(default)] cover_path: Option<String>,
+    #[serde(default)] background_path: Option<String>,
+    #[serde(default)] playtime_seconds: u64,
+    #[serde(default)] last_activity: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PlayniteImportResult {
+    pub imported: usize, pub enriched: usize, pub skipped_duplicates: usize,
+    pub skipped_invalid: usize, pub already_completed: bool,
+}
+
+fn normalized_import_path(value: &str) -> String {
+    value.trim().replace('\\', "/").to_ascii_lowercase()
+}
+
+// When a Playnite entry matches a manually-created local custom game, migrate
+// its references to Playnite's stable UUID-derived ID so other PCs deduplicate it.
+fn migrate_custom_game_id_references(
+    settings: &mut crate::models::AppSettings,
+    old_id: &str,
+    new_id: &str,
+) {
+    if old_id == new_id { return; }
+
+    for favorite in &mut settings.favorites {
+        if favorite == old_id { *favorite = new_id.to_string(); }
+    }
+    let mut seen = HashSet::new();
+    settings.favorites.retain(|favorite| seen.insert(favorite.clone()));
+
+    if let Some(old_count) = settings.activity_log.remove(old_id) {
+        let current = settings.activity_log.entry(new_id.to_string()).or_insert(0);
+        *current = current.saturating_add(old_count);
+    }
+    if let Some(old_last) = settings.game_last_played.remove(old_id) {
+        let current = settings.game_last_played.entry(new_id.to_string()).or_insert(0);
+        *current = (*current).max(old_last);
+    }
+    if let Some(old_days) = settings.game_daily_playtime.remove(old_id) {
+        let target = settings.game_daily_playtime.entry(new_id.to_string()).or_default();
+        for (date, minutes) in old_days {
+            let current = target.entry(date).or_insert(0);
+            *current = current.saturating_add(minutes);
+        }
+    }
+
+    for session in settings.tracked_sessions.iter_mut().chain(settings.synced_sessions.iter_mut()) {
+        if session.game_id == old_id { session.game_id = new_id.to_string(); }
+    }
+
+    if let Some(value) = settings.custom_heroes.remove(old_id) {
+        settings.custom_heroes.entry(new_id.to_string()).or_insert(value);
+    }
+    if let Some(value) = settings.game_boost_profiles.remove(old_id) {
+        settings.game_boost_profiles.entry(new_id.to_string()).or_insert(value);
+    }
+    if let Some(value) = settings.game_launch_args.remove(old_id) {
+        settings.game_launch_args.entry(new_id.to_string()).or_insert(value);
+    }
+}
+
+fn copy_playnite_art(value: Option<String>, import_dir: &Path, app_data_dir: &Path, game_id: &str, kind: &str) -> Option<String> {
+    let value = value?.trim().to_string();
+    if value.is_empty() { return None; }
+    if value.starts_with("https://") || value.starts_with("http://") { return Some(value); }
+    let source = PathBuf::from(&value);
+    let source = if source.is_absolute() { source } else { import_dir.join(source) };
+    if !source.is_file() { return None; }
+    let extension = source.extension().and_then(|v| v.to_str()).unwrap_or("img");
+    let safe_id: String = game_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
+    let target_dir = app_data_dir.join("playnite-import-media");
+    fs::create_dir_all(&target_dir).ok()?;
+    let target = target_dir.join(format!("{safe_id}_{kind}.{extension}"));
+    fs::copy(&source, &target).ok()?;
+    Some(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result<PlayniteImportResult, String> {
+    let mut settings = load_settings(&app);
+    if settings.playnite_import_completed {
+        return Ok(PlayniteImportResult { imported: 0, enriched: 0, skipped_duplicates: 0, skipped_invalid: 0, already_completed: true });
+    }
+    let json_path = PathBuf::from(file_path.trim());
+    if !json_path.is_file() { return Err("Fichier d'export Playnite introuvable.".to_string()); }
+    let size = fs::metadata(&json_path).map_err(|e| e.to_string())?.len();
+    if size > 50 * 1024 * 1024 { return Err("Le fichier d'export dépasse la limite de 50 Mo.".to_string()); }
+    let raw = fs::read_to_string(&json_path).map_err(|e| format!("Impossible de lire l'export Playnite: {e}"))?;
+    let payload: PlayniteExportPayload = serde_json::from_str(&raw).map_err(|e| format!("Export Playnite invalide: {e}"))?;
+    if payload.schema_version != 1 || payload.source != "playnite" { return Err("Format d'export Playnite non pris en charge.".to_string()); }
+    if payload.games.len() > 20_000 { return Err("L'export contient trop d'entrées (maximum 20 000).".to_string()); }
+
+    let import_dir = json_path.parent().unwrap_or_else(|| Path::new("."));
+    let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let existing_library = get_games(app.clone());
+    let mut known_paths: HashSet<String> = existing_library.iter().filter_map(|g| g.exe_path.as_deref()).map(normalized_import_path).collect();
+    let mut known_titles: HashSet<String> = existing_library.iter().map(|g| normalize_game_title(&g.name)).filter(|s| !s.is_empty()).collect();
+    let mut result = PlayniteImportResult { imported: 0, enriched: 0, skipped_duplicates: 0, skipped_invalid: 0, already_completed: false };
+
+    for game in payload.games {
+        if !game.is_custom_game || game.name.trim().is_empty() || game.executable_path.trim().is_empty() {
+            result.skipped_invalid += 1; continue;
+        }
+        let exe_path = game.executable_path.trim().to_string();
+        if !Path::new(&exe_path).exists() { result.skipped_invalid += 1; continue; }
+        let path_key = normalized_import_path(&exe_path);
+        let title_key = normalize_game_title(&game.name);
+        let suffix = game.id.trim().replace('-', "");
+        let id = format!("playnite_{}", if suffix.is_empty() { now_unix().to_string() } else { suffix });
+        if known_paths.contains(&path_key) || (!title_key.is_empty() && known_titles.contains(&title_key)) {
+            // Prefer an existing stable Playnite identity; otherwise promote the
+            // matching manually-created custom game to the UUID from this export.
+            let existing_index = settings.custom_games.iter().position(|g| g.id == id)
+                .or_else(|| settings.custom_games.iter().position(|g| normalized_import_path(&g.exe_path) == path_key));
+            if let Some(index) = existing_index {
+                let old_id = settings.custom_games[index].id.clone();
+                let mut changed = false;
+                if old_id != id {
+                    migrate_custom_game_id_references(&mut settings, &old_id, &id);
+                    settings.custom_games[index].id = id.clone();
+                    changed = true;
+                }
+                let existing = &mut settings.custom_games[index];
+                if existing.hero_url.as_deref().unwrap_or("").is_empty() {
+                    existing.hero_url = copy_playnite_art(game.background_path.clone(), import_dir, &app_data_dir, &id, "background");
+                    changed |= existing.hero_url.is_some();
+                }
+                if existing.cover_url.as_deref().unwrap_or("").is_empty() {
+                    existing.cover_url = copy_playnite_art(game.cover_path.clone(), import_dir, &app_data_dir, &id, "cover");
+                    changed |= existing.cover_url.is_some();
+                }
+                let minutes = game.playtime_seconds / 60;
+                if minutes > existing.playtime_minutes { existing.playtime_minutes = minutes; changed = true; }
+                if let Some(last) = game.last_activity.as_deref().and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok()).map(|v| v.timestamp().max(0) as u64) {
+                    if last > existing.last_played { existing.last_played = last; changed = true; }
+                }
+                if existing.launch_args.as_deref().unwrap_or("").is_empty() {
+                    existing.launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
+                    changed |= existing.launch_args.is_some();
+                }
+                if existing.working_dir.as_deref().unwrap_or("").is_empty() {
+                    existing.working_dir = game.working_directory.clone().filter(|v| !v.trim().is_empty());
+                    changed |= existing.working_dir.is_some();
+                }
+                if changed { result.enriched += 1; } else { result.skipped_duplicates += 1; }
+            } else { result.skipped_duplicates += 1; }
+            continue;
+        }
+        let hero_url = copy_playnite_art(game.background_path, import_dir, &app_data_dir, &id, "background");
+        let cover_url = copy_playnite_art(game.cover_path, import_dir, &app_data_dir, &id, "cover");
+        let last_played = game.last_activity.as_deref().and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok()).map(|v| v.timestamp().max(0) as u64).unwrap_or(0);
+        let launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
+        if let Some(args) = launch_args.clone() { settings.game_launch_args.insert(id.clone(), args); }
+        settings.custom_games.push(CustomGame {
+            id: id.clone(), name: game.name.trim().to_string(), exe_path, hero_url, cover_url,
+            last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
+            working_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()),
+        });
+        known_paths.insert(path_key);
+        if !title_key.is_empty() { known_titles.insert(title_key); }
+        result.imported += 1;
+    }
+    // Keep the one-time action available if some entries could not be imported (for example,
+    // because their executable path no longer exists on this machine).
+    settings.playnite_import_completed = result.skipped_invalid == 0;
+    save_settings_to_disk(&app, &settings)?;
+    Ok(result)
 }
 
 #[tauri::command]
@@ -1259,7 +1513,7 @@ pub fn update_boost_settings(
 #[tauri::command]
 pub fn run_manual_boost(app: AppHandle) -> BoostStatus {
     let settings = load_settings(&app);
-    let label = detect_active_game_name(&app).unwrap_or_else(|| "Kuro".to_string());
+    let label = detect_active_game_name(&app).unwrap_or_else(|| "Game Launcher".to_string());
     optimizer::activate_boost_for_launch(&settings.boost, &label, None)
 }
 
@@ -1572,6 +1826,17 @@ pub fn install_dota2_gsi() -> Result<String, String> {
     watcher::install_dota2_gsi_config()
 }
 
+fn record_longest_session_by_month(
+    sessions: &mut HashMap<String, PlaySession>,
+    session: &PlaySession,
+) {
+    let Some(month) = session.date.get(0..7) else { return; };
+    let entry = sessions.entry(month.to_string()).or_insert_with(|| session.clone());
+    if session.duration_mins > entry.duration_mins {
+        *entry = session.clone();
+    }
+}
+
 fn parse_session_slot_weekday(date: &str, start_time: &str) -> Option<(usize, usize)> {
     let mut dp = date.trim().split('-');
     let y: i64 = dp.next()?.parse().ok()?;
@@ -1617,7 +1882,19 @@ pub fn export_playtime_csv(app: AppHandle, output_path: String) -> Result<String
         "type,game_id,game_name,date,start_time,duration_minutes,started_at_unix\r\n",
     );
 
-    for (game_id, days) in &settings.game_daily_playtime {
+    let mut session_daily = HashMap::<String, HashMap<String, u32>>::new();
+    let mut sessions: Vec<_> = settings.tracked_sessions.into_iter()
+        .filter(|session| session.session_id.starts_with("gl_") && session.duration_mins > 0)
+        .collect();
+    sessions.sort_by_key(|session| session.started_at);
+
+    // Export daily totals reconstructed from Game Launcher watcher sessions only.
+    for session in &sessions {
+        let minutes = session_daily.entry(session.game_id.clone()).or_default()
+            .entry(session.date.clone()).or_insert(0);
+        *minutes = minutes.saturating_add(session.duration_mins);
+    }
+    for (game_id, days) in &session_daily {
         let game_name = names.get(game_id).map(String::as_str).unwrap_or("");
         for (date, minutes) in days {
             csv.push_str(&format!(
@@ -1630,8 +1907,6 @@ pub fn export_playtime_csv(app: AppHandle, output_path: String) -> Result<String
         }
     }
 
-    let mut sessions = settings.tracked_sessions;
-    sessions.sort_by_key(|session| session.started_at);
     for session in sessions {
         if session.duration_mins == 0 {
             continue;
@@ -1660,81 +1935,380 @@ pub fn export_playtime_csv(app: AppHandle, output_path: String) -> Result<String
     Ok(output.to_string_lossy().to_string())
 }
 
+fn is_placeholder_steam_app_name(name: &str) -> bool {
+    let name = name.trim();
+    name.is_empty() || name.starts_with("AppID ") || name.starts_with("Jeu ")
+}
+
 #[tauri::command]
-pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
-    let settings = load_settings(&app);
-    let games = get_games(app);
+pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
+    let mut settings = load_settings(&app);
+    let (current_device_id, current_device_name) =
+        watcher::local_device_identity(&settings.device_name);
+
+    // One-time cleanup of the previous mixed local/cloud session store.
+    if crate::auth::migrate_legacy_session_ownership(
+        &mut settings,
+        &current_device_id,
+        &current_device_name,
+    ) {
+        let _ = save_settings_to_disk(&app, &settings);
+    }
+
+    let games = get_games(app.clone());
     let mut name_lookup: HashMap<String, String> = HashMap::new();
-    for g in &games {
-        name_lookup.insert(g.id.clone(), g.name.clone());
+
+    // Prefer real titles from the installed catalogue, then reuse the persistent
+    // AppID cache. Generic labels such as "AppID 730" are never considered resolved.
+    for game in &games {
+        if !is_placeholder_steam_app_name(&game.name) {
+            name_lookup.insert(game.id.clone(), game.name.clone());
+        }
+    }
+    for (appid, name) in &settings.steam_app_name_cache {
+        if !is_placeholder_steam_app_name(name) {
+            name_lookup.entry(appid.clone()).or_insert_with(|| name.clone());
+        }
     }
 
-    let mut analytics = detect_steam_path()
-        .map(|p| read_steam_playtime_analytics(&p, &name_lookup))
-        .unwrap_or_default();
-
-    // Sum hourly_matrix for exact Steam total session minutes before merging non-Steam sessions
-    let mut total_session_mins: u64 = analytics
-        .hourly_matrix
-        .iter()
-        .flat_map(|row| row.iter())
-        .map(|&m| m as u64)
-        .sum();
-
-    // Merge tracked Epic & Local sessions into hourly matrix, counts, and recent timeline
-    for mut sess in settings.tracked_sessions {
-        if sess.duration_mins == 0 {
-            continue;
+    // Resolve every Steam ID present in any device's data, not just this PC's Steam
+    // logs/localconfig. This gives remote-only snapshots a proper game title as well.
+    let mut candidate_appids = HashSet::<String>::new();
+    for game in &games {
+        if game.id.parse::<u32>().is_ok() { candidate_appids.insert(game.id.clone()); }
+    }
+    for session in settings.tracked_sessions.iter().chain(settings.synced_sessions.iter()) {
+        if session.game_id.parse::<u32>().is_ok() {
+            candidate_appids.insert(session.game_id.clone());
         }
-        if let Some(resolved_name) = name_lookup.get(&sess.game_id) {
-            sess.game_name = resolved_name.clone();
+    }
+    for stat in &settings.synced_game_stats {
+        if stat.game_id.parse::<u32>().is_ok() {
+            candidate_appids.insert(stat.game_id.clone());
         }
-        if let Some((slot, weekday)) = parse_session_slot_weekday(&sess.date, &sess.start_time) {
-            analytics.hourly_matrix[slot][weekday] =
-                analytics.hourly_matrix[slot][weekday].saturating_add(sess.duration_mins);
-        }
-        let day_entry = analytics
-            .game_daily_minutes
-            .entry(sess.game_id.clone())
-            .or_default()
-            .entry(sess.date.clone())
-            .or_insert(0);
-        if sess.duration_mins > *day_entry {
-            *day_entry = sess.duration_mins;
-        }
-        total_session_mins = total_session_mins.saturating_add(sess.duration_mins as u64);
-        analytics.total_sessions += 1;
-        analytics.recent_sessions.push(sess);
     }
 
-    // Merge live tracked minutes (max per game+date so active/non-Steam sessions appear too)
-    for (game_id, day_map) in settings.game_daily_playtime {
-        let entry = analytics.game_daily_minutes.entry(game_id).or_default();
-        for (date, mins) in day_map {
-            let cur = entry.entry(date).or_insert(0);
-            if mins > *cur {
-                *cur = mins;
+    let steam_path = detect_steam_path();
+    if let Some(path) = steam_path.as_ref() {
+        candidate_appids.extend(read_steam_log_appids(path));
+        if let Some(account) = detect_active_steam_account() {
+            candidate_appids.extend(read_local_playtime(path, account.account_id).keys().cloned());
+        }
+    }
+
+    let mut unresolved: Vec<String> = candidate_appids.into_iter()
+        .filter(|appid| !name_lookup.contains_key(appid))
+        .collect();
+    unresolved.sort();
+    if !unresolved.is_empty() {
+        let fetched = fetch_steam_app_names(&unresolved).await;
+        if !fetched.is_empty() {
+            name_lookup.extend(fetched.clone());
+
+            // Persist only the lookup cache. Reload first so a watcher/settings write
+            // occurring during the HTTP request is not overwritten by this command.
+            let mut latest_settings = load_settings(&app);
+            latest_settings.steam_app_name_cache.extend(fetched);
+            let _ = save_settings_to_disk(&app, &latest_settings);
+        }
+    }
+
+    let mut devices: HashMap<String, DevicePlaytimeAnalytics> = HashMap::new();
+
+    // Local sessions and cloud-cached sessions are intentionally different collections.
+    // The local PC is authoritative for tracked_sessions; all other device IDs are pulled.
+    for mut session in settings.tracked_sessions.iter()
+        .chain(settings.synced_sessions.iter())
+        .filter(|session| session.session_id.starts_with("gl_"))
+        .cloned()
+    {
+        if session.duration_mins == 0 { continue; }
+        if session.device_id.trim().is_empty() {
+            session.device_id = current_device_id.clone();
+        }
+        if session.device_name.trim().is_empty() {
+            session.device_name = if session.device_id == current_device_id {
+                current_device_name.clone()
+            } else {
+                session.device_id.clone()
+            };
+        }
+        if let Some(name) = name_lookup.get(&session.game_id) {
+            if is_placeholder_steam_app_name(&session.game_name) {
+                session.game_name = name.clone();
+            }
+        }
+
+        let device = devices.entry(session.device_id.clone())
+            .or_insert_with(|| DevicePlaytimeAnalytics {
+                device_id: session.device_id.clone(),
+                device_name: session.device_name.clone(),
+                ..Default::default()
+            });
+        if !session.device_name.trim().is_empty() {
+            device.device_name = session.device_name.clone();
+        }
+        device.total_sessions += 1;
+        let session_count = device.daily_session_counts
+            .entry(session.date.clone()).or_insert(0);
+        *session_count = session_count.saturating_add(1);
+
+        let metadata = device.game_metadata.entry(session.game_id.clone()).or_default();
+        let name = session.game_name.trim();
+        if !name.is_empty() && (metadata.game_name.is_empty()
+            || metadata.game_name.starts_with("Jeu ")
+            || metadata.game_name.starts_with("AppID ")) {
+            metadata.game_name = name.to_string();
+        }
+        if metadata.source.is_empty() {
+            metadata.source = if session.game_id.parse::<u32>().is_ok() {
+                "steam".to_string()
+            } else if session.game_id.starts_with("playnite_") {
+                "playnite".to_string()
+            } else {
+                "local".to_string()
+            };
+        }
+        if metadata.hero_url.is_empty() { metadata.hero_url = session.hero_url.clone(); }
+        if metadata.logo_url.is_empty() { metadata.logo_url = session.logo_url.clone(); }
+        if metadata.cover_url.is_empty() { metadata.cover_url = session.cover_url.clone(); }
+        if metadata.icon_url.is_empty() { metadata.icon_url = session.icon_url.clone(); }
+        metadata.last_played = metadata.last_played.max(
+            session.started_at.saturating_add((session.duration_mins as u64).saturating_mul(60))
+        );
+
+        let day = device.game_daily_minutes.entry(session.game_id.clone())
+            .or_default().entry(session.date.clone()).or_insert(0);
+        *day = day.saturating_add(session.duration_mins);
+
+        if let Some((slot, weekday)) =
+            parse_session_slot_weekday(&session.date, &session.start_time)
+        {
+            device.hourly_matrix[slot][weekday] =
+                device.hourly_matrix[slot][weekday].saturating_add(session.duration_mins);
+        }
+        record_longest_session_by_month(&mut device.longest_session_by_month, &session);
+        device.recent_sessions.push(session);
+    }
+
+    // Other computers' lifetime counters come exclusively from their cloud snapshots.
+    for stat in &settings.synced_game_stats {
+        if stat.device_id == current_device_id { continue; }
+        let device = devices.entry(stat.device_id.clone())
+            .or_insert_with(|| DevicePlaytimeAnalytics {
+                device_id: stat.device_id.clone(),
+                device_name: stat.device_name.clone(),
+                ..Default::default()
+            });
+        if !stat.device_name.trim().is_empty() {
+            device.device_name = stat.device_name.clone();
+        }
+        device.game_lifetime_minutes.insert(stat.game_id.clone(), stat.playtime_minutes);
+        let metadata = device.game_metadata.entry(stat.game_id.clone()).or_default();
+        if let Some(name) = name_lookup.get(&stat.game_id) {
+            metadata.game_name = name.clone();
+        } else if !stat.game_name.is_empty() {
+            metadata.game_name = stat.game_name.clone();
+        }
+        if metadata.source.is_empty() { metadata.source = stat.source.clone(); }
+        if metadata.hero_url.is_empty() { metadata.hero_url = stat.hero_url.clone(); }
+        if metadata.logo_url.is_empty() { metadata.logo_url = stat.logo_url.clone(); }
+        if metadata.cover_url.is_empty() { metadata.cover_url = stat.cover_url.clone(); }
+        if metadata.icon_url.is_empty() { metadata.icon_url = stat.icon_url.clone(); }
+        metadata.last_played = metadata.last_played.max(stat.last_played);
+    }
+
+    // Always include this machine, including before its first tracked session.
+    let current_device = devices.entry(current_device_id.clone())
+        .or_insert_with(|| DevicePlaytimeAnalytics {
+            device_id: current_device_id.clone(),
+            device_name: current_device_name.clone(),
+            ..Default::default()
+        });
+    current_device.device_name = current_device_name.clone();
+
+    // Lifetime counters are snapshots owned by one device. For the current device,
+    // get_games reads this installation's Steam localconfig and local non-Steam history.
+    for game in &games {
+        current_device.game_lifetime_minutes.insert(
+            game.id.clone(),
+            game.playtime_minutes,
+        );
+        let metadata = current_device.game_metadata.entry(game.id.clone()).or_default();
+        if is_placeholder_steam_app_name(&metadata.game_name) {
+            metadata.game_name = name_lookup.get(&game.id).cloned().unwrap_or_else(|| game.name.clone());
+        }
+        // The game catalogue is the authoritative platform source; a watcher
+        // session for a Playnite game would otherwise have labelled it "local".
+        metadata.source = game.source.clone();
+        if metadata.hero_url.is_empty() { metadata.hero_url = game.hero_url.clone(); }
+        if metadata.logo_url.is_empty() { metadata.logo_url = game.logo_url.clone(); }
+        if metadata.cover_url.is_empty() { metadata.cover_url = game.cover_url.clone(); }
+        if metadata.icon_url.is_empty() { metadata.icon_url = game.icon_url.clone(); }
+        metadata.last_played = metadata.last_played.max(game.last_played);
+    }
+
+    // Include Steam localconfig entries even when the games are no longer installed.
+    if let (Some(path), Some(account)) = (steam_path.as_ref(), detect_active_steam_account()) {
+        for (game_id, playtime) in read_local_playtime(path, account.account_id) {
+            current_device.game_lifetime_minutes.insert(game_id.clone(), playtime.playtime_minutes);
+            let metadata = current_device.game_metadata.entry(game_id.clone()).or_default();
+            if is_placeholder_steam_app_name(&metadata.game_name) {
+                metadata.game_name = name_lookup.get(&game_id).cloned()
+                    .unwrap_or_else(|| format!("AppID {game_id}"));
+            }
+            if metadata.source.is_empty() { metadata.source = "steam".to_string(); }
+            metadata.last_played = metadata.last_played.max(playtime.last_played);
+            if game_id.parse::<u32>().is_ok() {
+                let (hero, logo, cover, icon) = crate::steam_local::steam_cdn_urls(&game_id);
+                if metadata.hero_url.is_empty() { metadata.hero_url = hero; }
+                if metadata.logo_url.is_empty() { metadata.logo_url = logo; }
+                if metadata.cover_url.is_empty() { metadata.cover_url = cover; }
+                if metadata.icon_url.is_empty() { metadata.icon_url = icon; }
             }
         }
     }
 
-    if analytics.total_sessions > 0 {
-        analytics.avg_session_mins =
-            (total_session_mins / analytics.total_sessions as u64) as u32;
+    // Dated analytics intentionally use only finalized Game Launcher watcher sessions.
+    // Steam localconfig contributes lifetime totals only, never historical daily activity.
+
+    let mut device_analytics: Vec<DevicePlaytimeAnalytics> = devices.into_values().collect();
+    for device in &mut device_analytics {
+        // Device totals and heatmaps use dated sessions; lifetime counters use snapshots.
+        device.daily_totals.clear();
+        let mut session_minutes_by_game = HashMap::<String, u64>::new();
+        let mut total_session_minutes = 0u64;
+        for (game_id, days) in &device.game_daily_minutes {
+            for (date, minutes) in days {
+                let day = device.daily_totals.entry(date.clone()).or_insert(0);
+                *day = day.saturating_add(*minutes);
+                let game_total = session_minutes_by_game.entry(game_id.clone()).or_insert(0);
+                *game_total = game_total.saturating_add(*minutes as u64);
+                total_session_minutes = total_session_minutes.saturating_add(*minutes as u64);
+            }
+        }
+        for (game_id, minutes) in session_minutes_by_game {
+            // Steam lifetime totals must remain the localconfig/cloud snapshot value.
+            // Session totals are a lifetime fallback only for non-Steam launchers.
+            let is_shared_total = is_shared_lifetime_total(
+                &game_id,
+                device.game_metadata.get(&game_id).map(|metadata| metadata.source.as_str()),
+            );
+            if !is_shared_total {
+                let lifetime = device.game_lifetime_minutes.entry(game_id).or_insert(0);
+                *lifetime = (*lifetime).max(minutes);
+            }
+        }
+        if device.total_sessions > 0 {
+            device.avg_session_mins =
+                (total_session_minutes / device.total_sessions as u64) as u32;
+        }
+
+        let ids: Vec<String> = device.game_lifetime_minutes.keys().cloned().collect();
+        for game_id in ids {
+            let metadata = device.game_metadata.entry(game_id.clone()).or_default();
+            if metadata.game_name.is_empty() {
+                metadata.game_name = name_lookup.get(&game_id).cloned()
+                    .unwrap_or_else(|| format!("Jeu {game_id}"));
+            }
+            if game_id.parse::<u32>().is_ok() {
+                let (hero, logo, cover, icon) = crate::steam_local::steam_cdn_urls(&game_id);
+                if metadata.hero_url.is_empty() { metadata.hero_url = hero; }
+                if metadata.logo_url.is_empty() { metadata.logo_url = logo; }
+                if metadata.cover_url.is_empty() { metadata.cover_url = cover; }
+                if metadata.icon_url.is_empty() { metadata.icon_url = icon; }
+            }
+        }
+
+        device.recent_sessions.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        device.recent_sessions.truncate(100);
     }
+    device_analytics.sort_by(|a, b| a.device_name.to_lowercase().cmp(&b.device_name.to_lowercase()));
 
-    analytics
-        .recent_sessions
-        .sort_by(|a, b| b.started_at.cmp(&a.started_at));
-    analytics.recent_sessions.truncate(20);
+    // Global dated activity is the sum of each device's Game Launcher sessions.
+    // Lifetime Steam counters are account-wide and are deduplicated per AppID below.
+    let mut analytics = PlaytimeAnalytics {
+        current_device_id,
+        current_device_name,
+        device_analytics,
+        ..Default::default()
+    };
+    for device in &analytics.device_analytics {
+        analytics.total_sessions = analytics.total_sessions.saturating_add(device.total_sessions);
+        for (game_id, days) in &device.game_daily_minutes {
+            let target = analytics.game_daily_minutes.entry(game_id.clone()).or_default();
+            for (date, minutes) in days {
+                let current = target.entry(date.clone()).or_insert(0);
+                *current = (*current).saturating_add(*minutes);
+            }
+        }
+        for (game_id, minutes) in &device.game_lifetime_minutes {
+            let current = analytics.game_lifetime_minutes.entry(game_id.clone()).or_insert(0);
+            let is_shared_total = is_shared_lifetime_total(
+                game_id,
+                device.game_metadata.get(game_id).map(|metadata| metadata.source.as_str()),
+            );
 
-    let mut recomputed_daily: HashMap<String, u32> = HashMap::new();
-    for day_map in analytics.game_daily_minutes.values() {
-        for (date, mins) in day_map {
-            *recomputed_daily.entry(date.clone()).or_insert(0) += *mins;
+            if is_shared_total {
+                // Steam counters and imported Playnite library totals are already
+                // synchronized between PCs. Keep one cumulative value per shared game ID.
+                *current = (*current).max(*minutes);
+            } else {
+                // Device-owned local launchers add up; Steam and Playnite do not.
+                *current = current.saturating_add(*minutes);
+            }
+        }
+        for (date, count) in &device.daily_session_counts {
+            let current = analytics.daily_session_counts.entry(date.clone()).or_insert(0);
+            *current = current.saturating_add(*count);
+        }
+        for row in 0..4 {
+            for col in 0..7 {
+                analytics.hourly_matrix[row][col] =
+                    analytics.hourly_matrix[row][col].saturating_add(device.hourly_matrix[row][col]);
+            }
+        }
+        analytics.recent_sessions.extend(device.recent_sessions.iter().cloned());
+
+        for (month, session) in &device.longest_session_by_month {
+            let current = analytics.longest_session_by_month.entry(month.clone())
+                .or_insert_with(|| session.clone());
+            if session.duration_mins > current.duration_mins {
+                *current = session.clone();
+            }
+        }
+        for (game_id, metadata) in &device.game_metadata {
+            let target = analytics.game_metadata.entry(game_id.clone())
+                .or_insert_with(|| metadata.clone());
+            if (target.game_name.is_empty() || target.game_name.starts_with("Jeu ")
+                || target.game_name.starts_with("AppID ")) && !metadata.game_name.is_empty() {
+                target.game_name = metadata.game_name.clone();
+            }
+            if target.source.is_empty() { target.source = metadata.source.clone(); }
+            if target.hero_url.is_empty() { target.hero_url = metadata.hero_url.clone(); }
+            if target.logo_url.is_empty() { target.logo_url = metadata.logo_url.clone(); }
+            if target.cover_url.is_empty() { target.cover_url = metadata.cover_url.clone(); }
+            if target.icon_url.is_empty() { target.icon_url = metadata.icon_url.clone(); }
+            target.last_played = target.last_played.max(metadata.last_played);
         }
     }
-    analytics.daily_totals = recomputed_daily;
+
+    for days in analytics.game_daily_minutes.values() {
+        for (date, minutes) in days {
+            let day = analytics.daily_totals.entry(date.clone()).or_insert(0);
+            *day = day.saturating_add(*minutes);
+        }
+    }
+
+    let total_session_minutes: u64 = analytics.game_daily_minutes.values()
+        .flat_map(|days| days.values()).map(|minutes| *minutes as u64).sum();
+    if analytics.total_sessions > 0 {
+        analytics.avg_session_mins =
+            (total_session_minutes / analytics.total_sessions as u64) as u32;
+    }
+
+    analytics.recent_sessions.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    analytics.recent_sessions.truncate(100);
     analytics
 }
 
@@ -1810,7 +2384,7 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
 
     let resp = client
         .get("https://api.github.com/repos/LeNomade75/game-launcher/releases/latest")
-        .header("User-Agent", format!("Kuro-Launcher/{current_version}"))
+        .header("User-Agent", format!("Game-Launcher/{current_version}"))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -1854,7 +2428,7 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
         && parsed_url.host_str() == Some("github.com")
         && parsed_url.path().starts_with("/LeNomade75/game-launcher/releases/download/");
     if !allowed_initial_url {
-        return Err("La mise à jour doit provenir des releases HTTPS officielles de Kuro.".to_string());
+        return Err("La mise à jour doit provenir des releases HTTPS officielles de Game Launcher.".to_string());
     }
 
     let safe_name: String = filename
@@ -1868,12 +2442,12 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
         })
         .collect();
     let safe_name = if safe_name.trim_matches('.').is_empty() {
-        "Kuro-Update.exe".to_string()
+        "Game-Launcher-Update.exe".to_string()
     } else {
         safe_name
     };
 
-    let update_dir = std::env::temp_dir().join("kuro-updates");
+    let update_dir = std::env::temp_dir().join("game-launcher-updates");
     fs::create_dir_all(&update_dir).map_err(|e| format!("Dossier temp erreur: {e}"))?;
     let target_path = update_dir.join(&safe_name);
 
@@ -1899,7 +2473,7 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
 
     let resp = client
         .get(&url)
-        .header("User-Agent", "Kuro-Launcher-Updater")
+        .header("User-Agent", "Game-Launcher-Updater")
         .send()
         .await
         .map_err(|e| format!("Téléchargement échoué: {e}"))?;

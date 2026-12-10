@@ -1,0 +1,7 @@
+Id: 7f4e3b2a-9d8c-4a6b-bf51-2c3d4e5f6071
+Name: Game Launcher Custom Games Exporter
+Author: LeNomade75
+Version: 1.0
+Module: PlayniteGameLauncherExporter.dll
+Type: GenericPlugin
+ApiVersion: 6.0

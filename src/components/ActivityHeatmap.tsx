@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AccentPalette, Game } from "../types";
+import type { AccentPalette } from "../types";
 import { formatMinutesShort } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 
@@ -29,22 +29,16 @@ const PALETTE_STEPS: Record<AccentPalette, [string, string, string, string]> = {
   amber: ["#664410", "#9c6818", "#d69429", "#f6c96c"],
 };
 
-function toUtcYmd(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
 function weekStart(t: number): number {
   return t - new Date(t).getUTCDay() * DAY_MS;
 }
 
 interface ActivityHeatmapProps {
-  games: Game[];
   dailyMinutes: Record<string, number>;
   palette: AccentPalette;
 }
 
 export function ActivityHeatmap({
-  games,
   dailyMinutes,
   palette,
 }: ActivityHeatmapProps) {
@@ -74,6 +68,10 @@ export function ActivityHeatmap({
   const [hovered, setHovered] = useState<ActivityDay | null>(null);
 
   useEffect(() => {
+    setHovered(null);
+  }, [dailyMinutes]);
+
+  useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
     const ro = new ResizeObserver((entries) => {
@@ -86,45 +84,33 @@ export function ActivityHeatmap({
 
   const data = useMemo<ActivityDay[]>(() => {
     const minutesMap = new Map<string, number>();
-    const estimatedDates = new Set<string>();
-
     for (const [dateStr, mins] of Object.entries(dailyMinutes)) {
       if (mins > 0) {
         minutesMap.set(dateStr, (minutesMap.get(dateStr) ?? 0) + mins);
       }
     }
 
-    // Mark older Steam LastPlayed dates that precede log retention
-    for (const g of games) {
-      if (g.last_played > 0) {
-        const ymd = toUtcYmd(g.last_played * 1000);
-        if (!minutesMap.has(ymd)) {
-          estimatedDates.add(ymd);
-        }
-      }
-    }
-
     const now = new Date();
     const endUtc = Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate()
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
     );
     const totalDays = 371;
     const out: ActivityDay[] = [];
 
     for (let i = totalDays - 1; i >= 0; i -= 1) {
       const t = endUtc - i * DAY_MS;
-      const ymd = toUtcYmd(t);
+      const ymd = new Date(t).toISOString().slice(0, 10);
       const mins = minutesMap.get(ymd) ?? 0;
       out.push({
         t,
         minutes: mins,
-        hasEstimatedSession: mins === 0 && estimatedDates.has(ymd),
+        hasEstimatedSession: false,
       });
     }
     return out;
-  }, [games, dailyMinutes]);
+  }, [dailyMinutes]);
 
   const byDay = useMemo(() => {
     const map = new Map<number, ActivityDay>();

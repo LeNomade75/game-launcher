@@ -1,12 +1,12 @@
 [package]
-name = "steam-launcher"
-version = "1.6.0"
-description = "Kuro — Minimalist PC Game Launcher, Optimizer & GPU Replay Studio"
+name = "game-launcher"
+version = "2.0.0"
+description = "Game Launcher — PC game library, optimizer & GPU replay studio"
 authors = ["blasteur1916"]
 edition = "2021"
 
 [[bin]]
-name = "Kuro"
+name = "game-launcher"
 path = "src/main.rs"
 
 [lib]
@@ -19,9 +19,14 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-deep-link = "2"
 tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+tokio = { version = "1", features = ["sync"] }
+url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 sysinfo = "0.33"
 

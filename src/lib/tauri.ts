@@ -33,8 +33,36 @@ export interface UpdateCheckResult {
   notes: string;
 }
 
+export interface SaveManagerStatus {
+  ludusavi_path: string | null;
+  ludusavi_version: string | null;
+  rclone_path: string | null;
+  rclone_version: string | null;
+}
+
+export interface SaveManagerCommandResult {
+  success: boolean;
+  exit_code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+export interface PlayniteImportResult {
+  imported: number;
+  enriched: number;
+  skipped_duplicates: number;
+  skipped_invalid: number;
+  already_completed: boolean;
+}
+
 export const api = {
   getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
+  saveManagerStatus: () => invoke<SaveManagerStatus>("save_manager_status"),
+  saveManagerSetLudusaviPath: (path: string) =>
+    invoke<SaveManagerStatus>("save_manager_set_ludusavi_path", { path }),
+  saveManagerLaunchGui: () => invoke<void>("save_manager_launch_gui"),
+  saveManagerRun: (action: string, gameName?: string) =>
+    invoke<SaveManagerCommandResult>("save_manager_run", { action, gameName: gameName ?? null }),
   getSteamPath: () => invoke<string | null>("get_steam_path"),
   getEpicPath: () => invoke<string | null>("get_epic_path"),
   getGames: () => invoke<Game[]>("get_games"),
@@ -48,6 +76,30 @@ export const api = {
   stopGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("stop_game", { id, source, exePath }),
   getSettings: () => invoke<AppSettings>("get_settings"),
+  updateCloudSyncSettings: (config: import("../types").CloudSyncSettings) =>
+    invoke<AppSettings>("update_cloud_sync_settings", { config }),
+  testSupabaseConnection: (url: string, anonKey: string) =>
+    invoke<string>("test_supabase_connection", { url, anonKey }),
+  gameLauncherSignUp: (email: string, password: string) =>
+    invoke<string>("game_launcher_sign_up", { email, password }),
+  gameLauncherResendConfirmation: (email: string) =>
+    invoke<string>("game_launcher_resend_confirmation", { email }),
+  gameLauncherSignIn: (email: string, password: string) =>
+    invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
+      "game_launcher_sign_in", { email, password }
+    ),
+  gameLauncherRestoreSession: () =>
+    invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
+      "game_launcher_restore_session"
+    ),
+  gameLauncherAuthStatus: () =>
+    invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
+      "game_launcher_auth_status"
+    ),
+  gameLauncherSyncNow: () => invoke<string>("game_launcher_sync_now"),
+  resetLocalPlaytimeData: () => invoke<string>("reset_local_playtime_data"),
+  resetCloudPlaytimeData: () => invoke<string>("game_launcher_reset_cloud_playtime_data"),
+  gameLauncherSignOut: () => invoke<void>("game_launcher_sign_out"),
   updatePreferences: (preferences: LauncherPreferences) =>
     invoke<AppSettings>("update_preferences", { preferences }),
   updateProfileCustomization: (profile: ProfileCustomization) =>
@@ -92,6 +144,8 @@ export const api = {
     }),
   removeCustomGame: (gameId: string) =>
     invoke<void>("remove_custom_game", { gameId }),
+  importPlayniteCustomGames: (filePath: string) =>
+    invoke<PlayniteImportResult>("import_playnite_custom_games", { filePath }),
   getSteamSocial: () => invoke<SteamSocialData | null>("get_steam_social"),
   getHdBackdrop: (appid: string) =>
     invoke<string | null>("get_hd_backdrop", { appid }),

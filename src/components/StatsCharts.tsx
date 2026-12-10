@@ -56,29 +56,50 @@ export function AnimatedCount({
 
 function GameThumb({
   game,
+  imageUrl,
+  fallbackImageUrl,
+  steamAppId,
+  alt,
   className = "w-9 h-9 rounded-xl",
 }: {
   game: Game | undefined;
+  imageUrl?: string;
+  fallbackImageUrl?: string;
+  steamAppId?: string;
+  alt?: string;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  const src = game ? resolveImageSrc(game.cover_url || game.icon_url) : "";
+  const [imageStage, setImageStage] = useState(0);
+  const appId = steamAppId || (/^\d+$/.test(game?.id ?? "") ? game?.id : "");
+  const candidates = [
+    imageUrl,
+    game?.cover_url,
+    game?.icon_url,
+    appId ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/library_600x900.jpg` : "",
+    appId ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/header.jpg` : "",
+    fallbackImageUrl,
+    game ? fallbackArt(game) : "",
+  ]
+    .map((url) => resolveImageSrc(url || ""))
+    .filter((url, index, all) => Boolean(url) && all.indexOf(url) === index);
 
   useEffect(() => {
-    setFailed(false);
-  }, [src]);
+    setImageStage(0);
+  }, [candidates.join("|")]);
+
+  const src = candidates[imageStage];
 
   return (
     <div
       className={`${className} overflow-hidden bg-white/10 shrink-0 flex items-center justify-center`}
     >
-      {game ? (
+      {src ? (
         <img
-          src={src && !failed ? src : fallbackArt(game)}
-          alt={game.name}
+          src={src}
+          alt={alt || game?.name || ""}
           loading="lazy"
           decoding="async"
-          onError={() => setFailed(true)}
+          onError={() => setImageStage((stage) => stage + 1)}
           className="w-full h-full object-cover"
         />
       ) : (
@@ -88,21 +109,28 @@ function GameThumb({
   );
 }
 
+function ymdToDayNumber(ymd: string): number {
+  const [year, month, day] = ymd.split("-").map(Number);
+  if (!year || !month || !day) return Number.NaN;
+  return Date.UTC(year, month - 1, day);
+}
+
+function localTodayDayNumber(): number {
+  const now = new Date();
+  return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
 export function sumDaysInWindow(
   dailyMap: Record<string, number> | undefined,
   daysBack: number
 ): number {
-  if (!dailyMap) return 0;
-  const now = new Date();
-  const cutoffMs =
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) -
-    (daysBack - 1) * 86_400_000;
+  if (!dailyMap || daysBack <= 0) return 0;
+  const today = localTodayDayNumber();
+  const cutoff = today - (daysBack - 1) * 86_400_000;
   let total = 0;
   for (const [ymd, mins] of Object.entries(dailyMap)) {
-    const t = Date.parse(`${ymd}T00:00:00Z`);
-    if (!Number.isNaN(t) && t >= cutoffMs) {
-      total += mins;
-    }
+    const day = ymdToDayNumber(ymd);
+    if (Number.isFinite(day) && day >= cutoff && day <= today) total += mins;
   }
   return total;
 }
@@ -113,20 +141,29 @@ export function sumDaysRange(
   endDaysAgo: number
 ): number {
   if (!dailyMap) return 0;
-  const now = new Date();
-  const todayUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate()
-  );
-  const startMs = todayUtc - startDaysAgo * 86_400_000;
-  const endMs = todayUtc - endDaysAgo * 86_400_000;
+  const today = localTodayDayNumber();
+  const start = today - startDaysAgo * 86_400_000;
+  const end = today - endDaysAgo * 86_400_000;
   let total = 0;
   for (const [ymd, mins] of Object.entries(dailyMap)) {
-    const t = Date.parse(`${ymd}T00:00:00Z`);
-    if (!Number.isNaN(t) && t >= startMs && t <= endMs) {
-      total += mins;
-    }
+    const day = ymdToDayNumber(ymd);
+    if (Number.isFinite(day) && day >= start && day <= end) total += mins;
+  }
+  return total;
+}
+
+/** Sum only Game Launcher sessions from January 1 through today (local calendar year). */
+export function sumDaysInCurrentYear(
+  dailyMap: Record<string, number> | undefined
+): number {
+  if (!dailyMap) return 0;
+  const now = new Date();
+  const firstDay = Date.UTC(now.getFullYear(), 0, 1);
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  let total = 0;
+  for (const [ymd, mins] of Object.entries(dailyMap)) {
+    const day = ymdToDayNumber(ymd);
+    if (Number.isFinite(day) && day >= firstDay && day <= today) total += mins;
   }
   return total;
 }
@@ -135,15 +172,10 @@ export function getDailySeries(
   dailyMap: Record<string, number> | undefined,
   daysBack: number
 ): number[] {
-  const now = new Date();
-  const todayUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate()
-  );
+  const today = localTodayDayNumber();
   const out: number[] = [];
   for (let i = daysBack - 1; i >= 0; i -= 1) {
-    const ymd = new Date(todayUtc - i * 86_400_000).toISOString().slice(0, 10);
+    const ymd = new Date(today - i * 86_400_000).toISOString().slice(0, 10);
     out.push(dailyMap?.[ymd] ?? 0);
   }
   return out;
@@ -177,15 +209,19 @@ function DeltaBadge({ pct }: { pct: number | null }) {
    ------------------------------------------------------------------------- */
 export function ActivityKpiGrid({
   games,
+  localGames,
   dailyTotals,
-  totalSessions,
-  avgSessionMins,
+  gameDailyMinutes,
+  gameLifetimeMinutes,
+  dailySessionCounts,
   palette,
 }: {
   games: Game[];
+  localGames: Game[];
   dailyTotals: Record<string, number>;
-  totalSessions: number;
-  avgSessionMins: number;
+  gameDailyMinutes: Record<string, Record<string, number>>;
+  gameLifetimeMinutes: Record<string, number>;
+  dailySessionCounts: Record<string, number>;
   palette: AccentPalette;
 }) {
   const { pick, lang } = useI18n();
@@ -196,6 +232,13 @@ export function ActivityKpiGrid({
   const [hoveredDay7, setHoveredDay7] = useState<number | null>(null);
   const [hoveredRing30, setHoveredRing30] = useState(false);
   const [hoveredTopGame, setHoveredTopGame] = useState<number | null>(null);
+
+  useEffect(() => {
+    setHoveredBar3(null);
+    setHoveredDay7(null);
+    setHoveredRing30(false);
+    setHoveredTopGame(null);
+  }, [dailyTotals, gameDailyMinutes]);
 
   const series7 = useMemo(() => getDailySeries(dailyTotals, 7), [dailyTotals]);
   const last3 = series7.slice(-3);
@@ -240,18 +283,24 @@ export function ActivityKpiGrid({
 
   const series30 = useMemo(() => getDailySeries(dailyTotals, 30), [dailyTotals]);
   const monthMins = series30.reduce((s, v) => s + v, 0);
+  const monthSessions = sumDaysInWindow(dailySessionCounts, 30);
+  const avgSessionMins30 =
+    monthSessions > 0 ? Math.round(monthMins / monthSessions) : 0;
+  const weekSessions = sumDaysInWindow(dailySessionCounts, 7);
   const activeDays30 = series30.filter((v) => v > 0).length;
   const activePct30 = Math.round((activeDays30 / 30) * 100);
   const avgActiveDay30 =
     activeDays30 > 0 ? Math.round(monthMins / activeDays30) : 0;
 
+  // Lifetime playtime is a per-device snapshot; recent periods remain session-based.
   const totalPlaytimeMins = useMemo(
-    () => games.reduce((sum, g) => sum + (g.playtime_minutes || 0), 0),
-    [games]
+    () => games.reduce((sum, game) => sum + (gameLifetimeMinutes?.[game.id] ?? 0), 0),
+    [games, gameLifetimeMinutes]
   );
+  // Disk usage belongs to this installation, not to the selected remote device.
   const totalStorageBytes = useMemo(
-    () => games.reduce((sum, g) => sum + (g.size_on_disk || 0), 0),
-    [games]
+    () => localGames.reduce((sum, game) => sum + (game.size_on_disk || 0), 0),
+    [localGames]
   );
   const platformSummary = useMemo(() => {
     const counts = new Map<GameSource, number>();
@@ -267,9 +316,12 @@ export function ActivityKpiGrid({
 
   const top8Games = useMemo(() => {
     const items: Array<{ name: string; minutes: number }> = [...games]
-      .sort((a, b) => b.playtime_minutes - a.playtime_minutes)
-      .slice(0, 8)
-      .map((g) => ({ name: g.name, minutes: g.playtime_minutes }));
+      .map((game) => ({
+        name: game.name,
+        minutes: gameLifetimeMinutes?.[game.id] ?? 0,
+      }))
+      .sort((a, b) => b.minutes - a.minutes)
+      .slice(0, 8);
     while (items.length < 8) {
       items.push({
         name: pick("Aucun jeu", "No game", "Sin juego", "Kein Spiel"),
@@ -277,7 +329,7 @@ export function ActivityKpiGrid({
       });
     }
     return items;
-  }, [games, pick]);
+  }, [games, gameLifetimeMinutes, pick]);
   const maxTop8 = Math.max(1, ...top8Games.map((g) => g.minutes));
 
   // Build 7-day SVG sparkline path (92 x 40 viewBox)
@@ -400,7 +452,7 @@ export function ActivityKpiGrid({
           <span className="text-[10px] font-mono text-white/40">
             {hoveredDay7 !== null
               ? days7Meta[hoveredDay7]?.short
-              : `${totalSessions} ${pick("sess.", "sess.", "ses.", "Sitz.")}`}
+              : `${weekSessions} ${pick("sess.", "sess.", "ses.", "Sitz.")}`}
           </span>
         </div>
 
@@ -539,7 +591,7 @@ export function ActivityKpiGrid({
                 <span>
                   {pick("Moy.", "Avg", "Prom.", "Ø")}{" "}
                   <span className="text-white/80 font-mono">
-                    {formatMinutesShort(avgSessionMins)}
+                    {formatMinutesShort(avgSessionMins30)}
                   </span>{" "}
                   / {pick("session", "session", "sesión", "Sitzung")}
                 </span>
@@ -590,14 +642,19 @@ export function ActivityKpiGrid({
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-medium text-white/60">
             {pick(
-              "Temps de jeu total",
-              "Total playtime",
-              "Tiempo total de juego",
-              "Gesamtspielzeit"
+              "Temps de jeu suivi",
+              "Tracked playtime",
+              "Tiempo de juego registrado",
+              "Erfasste Spielzeit"
             )}
           </span>
           <span className="text-[10px] font-mono text-white/40">
-            {formatSize(totalStorageBytes)}
+            {pick(
+              `${formatSize(totalStorageBytes)} · local`,
+              `${formatSize(totalStorageBytes)} · local`,
+              `${formatSize(totalStorageBytes)} · local`,
+              `${formatSize(totalStorageBytes)} · lokal`
+            )}
           </span>
         </div>
 
@@ -698,6 +755,10 @@ export function ActivityPerformanceGauge({
     "all"
   );
   const [hoveredTick, setHoveredTick] = useState<number | null>(null);
+
+  useEffect(() => {
+    setHoveredTick(null);
+  }, [dailyTotals, gameDailyMinutes]);
 
   const stats = useMemo(() => {
     const last7 = getDailySeries(dailyTotals, 7);
@@ -1056,15 +1117,17 @@ export function ActivityPerformanceGauge({
 /* -------------------------------------------------------------------------
    1. Streamlined Single-Period Interactive Per-Game Chart
    ------------------------------------------------------------------------- */
-type PlayPeriod = "day" | "week" | "month" | "total";
+type PlayPeriod = "day" | "week" | "month" | "year" | "total";
 
 export function PerGameInteractiveChart({
   games,
   gameDailyMinutes,
+  gameLifetimeMinutes,
   palette,
 }: {
   games: Game[];
   gameDailyMinutes: Record<string, Record<string, number>>;
+  gameLifetimeMinutes: Record<string, number>;
   palette: AccentPalette;
 }) {
   const { pick } = useI18n();
@@ -1086,22 +1149,22 @@ export function PerGameInteractiveChart({
               ? sumDaysInWindow(daily, 7)
               : period === "month"
                 ? sumDaysInWindow(daily, 30)
-                : Math.max(
-                    g.playtime_minutes,
-                    Object.values(daily ?? {}).reduce((a, b) => a + b, 0)
-                  );
+                : period === "year"
+                  ? sumDaysInCurrentYear(daily)
+                  : (gameLifetimeMinutes?.[g.id] ?? 0);
         return { game: g, activeValue };
       })
       .filter((r) => r.activeValue > 0)
-      .sort((a, b) => b.activeValue - a.activeValue || b.game.playtime_minutes - a.game.playtime_minutes);
-  }, [games, gameDailyMinutes, period]);
+      // Non-total periods must not use lifetime (Steam) data even as a tie-breaker.
+      .sort((a, b) => b.activeValue - a.activeValue || a.game.name.localeCompare(b.game.name));
+  }, [games, gameDailyMinutes, gameLifetimeMinutes, period]);
 
   const topChartRows = useMemo(() => rows.slice(0, 8), [rows]);
 
   useEffect(() => {
     setPinnedIdx(0);
     setHoveredIdx(null);
-  }, [period]);
+  }, [period, gameDailyMinutes]);
 
   const activeIdx =
     hoveredIdx !== null && hoveredIdx < topChartRows.length
@@ -1127,6 +1190,7 @@ export function PerGameInteractiveChart({
     day: pick("Aujourd'hui", "Today", "Hoy", "Heute"),
     week: pick("7 derniers jours", "Last 7 days", "Últimos 7 días", "Letzte 7 Tage"),
     month: pick("30 derniers jours", "Last 30 days", "Últimos 30 días", "Letzte 30 Tage"),
+    year: pick("Année en cours", "Current year", "Año actual", "Aktuelles Jahr"),
     total: pick("Total cumulé", "All-time total", "Total acumulado", "Gesamtzeit"),
   };
 
@@ -1134,6 +1198,7 @@ export function PerGameInteractiveChart({
     { id: "day", label: pick("Jour", "Day", "Día", "Tag") },
     { id: "week", label: pick("Semaine", "Week", "Semana", "Woche") },
     { id: "month", label: pick("Mois", "Month", "Mes", "Monat") },
+    { id: "year", label: pick("Année", "Year", "Año", "Jahr") },
     { id: "total", label: pick("Total", "Total", "Total", "Gesamt") },
   ];
   const periodIdx = periods.findIndex((p) => p.id === period);
@@ -1156,6 +1221,21 @@ export function PerGameInteractiveChart({
             <span className="text-white font-semibold tabular-nums">
               {formatPeriodValue(periodTotal)}
             </span>
+          </p>
+          <p className="mt-1 text-[10px] text-white/35">
+            {period === "total"
+              ? pick(
+                  "Total : compteur cumulatif local Steam pour chaque PC.",
+                  "Total: local Steam lifetime counter for each PC.",
+                  "Total: contador acumulado local de Steam para cada PC.",
+                  "Gesamt: lokaler Steam-Gesamtzähler pro PC."
+                )
+              : pick(
+                  "Périodes : sessions enregistrées par Game Launcher uniquement.",
+                  "Periods: sessions recorded by Game Launcher only.",
+                  "Períodos: solo sesiones registradas por Game Launcher.",
+                  "Zeiträume: nur von Game Launcher erfasste Sitzungen."
+                )}
           </p>
         </div>
 
@@ -1416,6 +1496,10 @@ export function PlaytimeByHourHeatmap({
     mins: number;
   } | null>(null);
 
+  useEffect(() => {
+    setHovered(null);
+  }, [hourlyMatrix]);
+
   const maxVal = useMemo(() => {
     let m = 1;
     for (const row of hourlyMatrix) {
@@ -1572,18 +1656,18 @@ export function StorageBreakdownDonut({
       <div className="mb-3">
         <h3 className="text-sm font-semibold text-white">
           {pick(
-            "Répartition du stockage",
-            "Storage breakdown",
-            "Distribución de almacenamiento",
-            "Speicherverteilung"
+            "Stockage installé sur cet ordinateur",
+            "Storage installed on this computer",
+            "Almacenamiento instalado en este equipo",
+            "Auf diesem PC installierter Speicher"
           )}
         </h3>
         <p className="text-xs text-white/45 mt-0.5">
           {pick(
-            `${formatSize(totalBytes)} occupés au total`,
-            `${formatSize(totalBytes)} used in total`,
-            `${formatSize(totalBytes)} ocupados en total`,
-            `${formatSize(totalBytes)} insgesamt belegt`
+            `${formatSize(totalBytes)} utilisés · données locales, indépendantes du filtre`,
+            `${formatSize(totalBytes)} used · local data, independent of the filter`,
+            `${formatSize(totalBytes)} usados · datos locales, independientes del filtro`,
+            `${formatSize(totalBytes)} belegt · lokale Daten, unabhängig vom Filter`
           )}
         </p>
       </div>
@@ -1743,10 +1827,12 @@ export function RecentSessionsList({
               className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.03] px-3 py-2.5"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <GameThumb game={g} className="w-9 h-9 rounded-lg" />
+                <GameThumb game={g} imageUrl={s.cover_url} fallbackImageUrl={s.icon_url} alt={s.game_name} className="w-9 h-9 rounded-lg" />
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-white truncate">
-                    {g?.name ?? s.game_name}
+                    {s.game_name && !/^\d+$/.test(s.game_name) && s.game_name !== `Jeu ${s.game_id}`
+                      ? s.game_name
+                      : g?.name ?? s.game_name}
                   </div>
                   <div className="text-[11px] text-white/45 flex items-center gap-1">
                     <Clock3 className="w-3 h-3" />
@@ -1850,8 +1936,15 @@ export function MonthlyWrappedCard({
       }
     }
 
-    const perGame: { game: Game | undefined; id: string; name: string; mins: number }[] =
-      [];
+    const perGame: {
+      game: Game | undefined;
+      id: string;
+      name: string;
+      mins: number;
+      heroUrl: string;
+      coverUrl: string;
+      iconUrl: string;
+    }[] = [];
     for (const [gameId, dayMap] of Object.entries(
       analytics.game_daily_minutes ?? {}
     )) {
@@ -1861,11 +1954,19 @@ export function MonthlyWrappedCard({
       }
       if (gm > 0) {
         const g = gameById.get(gameId);
+        const gameMetadata = analytics.game_metadata?.[gameId];
+        const sessionMeta = analytics.recent_sessions.find((session) => session.game_id === gameId);
         perGame.push({
           game: g,
           id: gameId,
-          name: g?.name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`,
+          name: gameMetadata?.game_name
+            || (sessionMeta?.game_name && !/^\d+$/.test(sessionMeta.game_name) && sessionMeta.game_name !== `Jeu ${gameId}`
+              ? sessionMeta.game_name
+              : g?.name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`),
           mins: gm,
+          heroUrl: gameMetadata?.hero_url || sessionMeta?.hero_url || "",
+          coverUrl: gameMetadata?.cover_url || sessionMeta?.cover_url || "",
+          iconUrl: gameMetadata?.icon_url || sessionMeta?.icon_url || "",
         });
       }
     }
@@ -1883,10 +1984,11 @@ export function MonthlyWrappedCard({
     const monthSessions = (analytics.recent_sessions ?? []).filter((s) =>
       s.date.startsWith(ym)
     );
-    const longestSess = monthSessions.reduce<PlaySession | null>(
-      (best, cur) => (!best || cur.duration_mins > best.duration_mins ? cur : best),
-      null
-    );
+    const longestSess = analytics.longest_session_by_month?.[ym]
+      ?? monthSessions.reduce<PlaySession | null>(
+        (best, cur) => (!best || cur.duration_mins > best.duration_mins ? cur : best),
+        null
+      );
 
     // Peak hour slot + weekday from hourly_matrix
     let peakSlot = 3;
@@ -1927,7 +2029,7 @@ export function MonthlyWrappedCard({
   }, [analytics, currentMonth, prevMonth, gameById, lang, pick]);
 
   const topBackdrop = resolveImageSrc(
-    wrapped.topGame?.game?.hero_url || wrapped.topGame?.game?.icon_url
+    wrapped.topGame?.game?.hero_url || wrapped.topGame?.heroUrl || wrapped.topGame?.game?.icon_url
   );
 
   return (
@@ -2024,6 +2126,9 @@ export function MonthlyWrappedCard({
                 <div className="flex items-center gap-3">
                   <GameThumb
                     game={wrapped.topGame.game}
+                    steamAppId={wrapped.topGame.id}
+                    imageUrl={wrapped.topGame.coverUrl}
+                    fallbackImageUrl={wrapped.topGame.iconUrl}
                     className="w-12 h-12 rounded-xl ring-1 ring-white/15 shrink-0"
                   />
                   <div className="min-w-0 flex-1">
@@ -2112,6 +2217,9 @@ export function MonthlyWrappedCard({
                     </span>
                     <GameThumb
                       game={item.game}
+                      steamAppId={item.id}
+                      imageUrl={item.coverUrl}
+                      fallbackImageUrl={item.iconUrl}
                       className="w-8 h-8 rounded-lg shrink-0"
                     />
                     <div className="min-w-0 flex-1">

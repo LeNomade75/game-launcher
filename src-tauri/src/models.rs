@@ -41,6 +41,10 @@ fn default_boost_profile() -> String {
     "competitive".to_string()
 }
 
+fn default_sync_mode() -> String {
+    "local".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Game {
     pub id: String,
@@ -69,6 +73,12 @@ pub struct CustomGame {
     pub hero_url: Option<String>,
     pub cover_url: Option<String>,
     pub last_played: u64,
+    #[serde(default)]
+    pub playtime_minutes: u64,
+    #[serde(default)]
+    pub launch_args: Option<String>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
 }
 
 fn default_clip_hotkey() -> String {
@@ -237,6 +247,8 @@ pub struct AppSettings {
     pub steam_id: String,
     pub favorites: Vec<String>,
     pub custom_games: Vec<CustomGame>,
+    #[serde(default)]
+    pub playnite_import_completed: bool,
     pub activity_log: HashMap<String, u32>,
     #[serde(default)]
     pub game_daily_playtime: HashMap<String, HashMap<String, u32>>,
@@ -244,6 +256,24 @@ pub struct AppSettings {
     pub game_last_played: HashMap<String, u64>,
     #[serde(default)]
     pub tracked_sessions: Vec<PlaySession>,
+    // Remote device data is cached separately and never contaminates this PC's local history.
+    #[serde(default)]
+    pub synced_sessions: Vec<PlaySession>,
+    #[serde(default)]
+    pub synced_game_stats: Vec<DeviceGameStat>,
+    // Persistent lookup cache for Steam AppIDs found in local and remote playtime data.
+    #[serde(default)]
+    pub steam_app_name_cache: HashMap<String, String>,
+    #[serde(default)]
+    pub session_ownership_migrated: bool,
+    #[serde(default = "default_sync_mode")]
+    pub sync_mode: String,
+    #[serde(default)]
+    pub supabase_url: String,
+    #[serde(default)]
+    pub supabase_anon_key: String,
+    #[serde(default)]
+    pub device_name: String,
     #[serde(default)]
     pub profile_custom: ProfileCustomization,
     #[serde(default = "default_false")]
@@ -299,10 +329,19 @@ impl Default for AppSettings {
             steam_id: String::new(),
             favorites: Vec::new(),
             custom_games: Vec::new(),
+            playnite_import_completed: false,
             activity_log: HashMap::new(),
             game_daily_playtime: HashMap::new(),
             game_last_played: HashMap::new(),
             tracked_sessions: Vec::new(),
+            synced_sessions: Vec::new(),
+            synced_game_stats: Vec::new(),
+            steam_app_name_cache: HashMap::new(),
+            session_ownership_migrated: false,
+            sync_mode: default_sync_mode(),
+            supabase_url: String::new(),
+            supabase_anon_key: String::new(),
+            device_name: String::new(),
             profile_custom: ProfileCustomization::default(),
             discord_rpc_enabled: false,
             discord_client_id: String::new(),
@@ -448,8 +487,22 @@ pub struct ReplayStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaySession {
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub device_id: String,
+    #[serde(default)]
+    pub device_name: String,
     pub game_id: String,
     pub game_name: String,
+    #[serde(default)]
+    pub hero_url: String,
+    #[serde(default)]
+    pub logo_url: String,
+    #[serde(default)]
+    pub cover_url: String,
+    #[serde(default)]
+    pub icon_url: String,
     pub date: String,
     pub start_time: String,
     pub duration_mins: u32,
@@ -457,13 +510,75 @@ pub struct PlaySession {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct PlaytimeAnalytics {
+pub struct DeviceGameStat {
+    pub device_id: String,
+    pub device_name: String,
+    pub game_id: String,
+    pub game_name: String,
+    pub source: String,
+    pub playtime_minutes: u64,
+    pub playtime_2weeks_minutes: u64,
+    pub last_played: u64,
+    pub hero_url: String,
+    pub logo_url: String,
+    pub cover_url: String,
+    pub icon_url: String,
+    pub captured_at: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GameActivityMetadata {
+    pub game_name: String,
+    pub source: String,
+    pub hero_url: String,
+    pub logo_url: String,
+    pub cover_url: String,
+    pub icon_url: String,
+    pub last_played: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DevicePlaytimeAnalytics {
+    pub device_id: String,
+    pub device_name: String,
     pub daily_totals: HashMap<String, u32>,
     pub game_daily_minutes: HashMap<String, HashMap<String, u32>>,
+    #[serde(default)]
+    pub game_lifetime_minutes: HashMap<String, u64>,
+    #[serde(default)]
+    pub daily_session_counts: HashMap<String, u32>,
     pub hourly_matrix: [[u32; 7]; 4],
     pub total_sessions: usize,
     pub avg_session_mins: u32,
     pub recent_sessions: Vec<PlaySession>,
+    #[serde(default)]
+    pub longest_session_by_month: HashMap<String, PlaySession>,
+    #[serde(default)]
+    pub game_metadata: HashMap<String, GameActivityMetadata>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlaytimeAnalytics {
+    pub daily_totals: HashMap<String, u32>,
+    pub game_daily_minutes: HashMap<String, HashMap<String, u32>>,
+    #[serde(default)]
+    pub game_lifetime_minutes: HashMap<String, u64>,
+    #[serde(default)]
+    pub daily_session_counts: HashMap<String, u32>,
+    pub hourly_matrix: [[u32; 7]; 4],
+    pub total_sessions: usize,
+    pub avg_session_mins: u32,
+    pub recent_sessions: Vec<PlaySession>,
+    #[serde(default)]
+    pub longest_session_by_month: HashMap<String, PlaySession>,
+    #[serde(default)]
+    pub device_analytics: Vec<DevicePlaytimeAnalytics>,
+    #[serde(default)]
+    pub game_metadata: HashMap<String, GameActivityMetadata>,
+    #[serde(default)]
+    pub current_device_id: String,
+    #[serde(default)]
+    pub current_device_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

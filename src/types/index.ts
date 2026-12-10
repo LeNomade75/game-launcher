@@ -12,6 +12,7 @@ export type GameSource =
   | "ea"
   | "gog"
   | "xbox"
+  | "playnite"
   | "local";
 export type ProfileStatusMode = "auto" | "online" | "busy" | "away" | "offline";
 export type ProfileAccentRing =
@@ -57,6 +58,9 @@ export interface CustomGame {
   hero_url: string | null;
   cover_url: string | null;
   last_played: number;
+  playtime_minutes?: number;
+  launch_args?: string | null;
+  working_dir?: string | null;
 }
 
 export interface GameDetails {
@@ -119,11 +123,23 @@ export interface LauncherPreferences {
   language?: AppLanguage;
 }
 
+export interface CloudSyncSettings {
+  sync_mode: "local" | "custom";
+  supabase_url: string;
+  supabase_anon_key: string;
+  device_name: string;
+}
+
 export interface AppSettings {
+  sync_mode?: "local" | "custom";
+  supabase_url?: string;
+  supabase_anon_key?: string;
+  device_name?: string;
   steam_api_key: string;
   steam_id: string;
   favorites: string[];
   custom_games: CustomGame[];
+  playnite_import_completed?: boolean;
   activity_log: Record<string, number>;
   game_daily_playtime: Record<string, Record<string, number>>;
   game_last_played?: Record<string, number>;
@@ -224,21 +240,76 @@ export interface ReplayStatus {
 }
 
 export interface PlaySession {
+  session_id?: string;
+  device_id?: string;
+  device_name?: string;
   game_id: string;
   game_name: string;
+  hero_url?: string;
+  logo_url?: string;
+  cover_url?: string;
+  icon_url?: string;
   date: string;
   start_time: string;
   duration_mins: number;
   started_at: number;
 }
 
-export interface PlaytimeAnalytics {
+export interface DeviceGameStat {
+  device_id: string;
+  device_name: string;
+  game_id: string;
+  game_name: string;
+  source: string;
+  playtime_minutes: number;
+  playtime_2weeks_minutes: number;
+  last_played: number;
+  hero_url: string;
+  logo_url: string;
+  cover_url: string;
+  icon_url: string;
+  captured_at: number;
+}
+
+export interface GameActivityMetadata {
+  game_name: string;
+  source?: string;
+  hero_url: string;
+  logo_url: string;
+  cover_url: string;
+  icon_url: string;
+  last_played: number;
+}
+
+export interface DevicePlaytimeAnalytics {
+  device_id: string;
+  device_name: string;
   daily_totals: Record<string, number>;
   game_daily_minutes: Record<string, Record<string, number>>;
+  game_lifetime_minutes?: Record<string, number>;
+  daily_session_counts?: Record<string, number>;
   hourly_matrix: number[][];
   total_sessions: number;
   avg_session_mins: number;
   recent_sessions: PlaySession[];
+  longest_session_by_month?: Record<string, PlaySession>;
+  game_metadata?: Record<string, GameActivityMetadata>;
+}
+
+export interface PlaytimeAnalytics {
+  daily_totals: Record<string, number>;
+  game_daily_minutes: Record<string, Record<string, number>>;
+  game_lifetime_minutes?: Record<string, number>;
+  daily_session_counts?: Record<string, number>;
+  hourly_matrix: number[][];
+  total_sessions: number;
+  avg_session_mins: number;
+  recent_sessions: PlaySession[];
+  longest_session_by_month?: Record<string, PlaySession>;
+  device_analytics?: DevicePlaytimeAnalytics[];
+  game_metadata?: Record<string, GameActivityMetadata>;
+  current_device_id?: string;
+  current_device_name?: string;
 }
 
 export interface DiscordRpcStatus {

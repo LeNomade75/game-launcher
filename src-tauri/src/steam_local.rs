@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use chrono::TimeZone;
 #[cfg(target_os = "windows")]
 use winreg::enums::HKEY_CURRENT_USER;
 #[cfg(target_os = "windows")]
@@ -117,11 +118,13 @@ fn is_excluded_tool(appid: &str, name: &str) -> bool {
 }
 
 pub fn steam_cdn_urls(appid: &str) -> (String, String, String, String) {
-    let base = format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}");
+    // Legacy, unhashed CDN paths are fallbacks only. Newer Steam assets
+    // require the hash returned by IStoreBrowseService (resolved during cloud sync).
+    let base = format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}");
     (
-        format!("{base}/library_hero_2x.jpg"),
-        format!("{base}/logo.png"),
-        format!("{base}/library_600x900_2x.jpg"),
+        format!("{base}/library_hero.jpg"),
+        format!("{base}/library_logo.png"),
+        format!("{base}/library_600x900.jpg"),
         format!("{base}/header.jpg"),
     )
 }
@@ -606,7 +609,22 @@ fn parse_log_timestamp(line: &str) -> Option<(String, String, u32, usize, u64)> 
     }
     // 1970-01-01 was Thursday (index 3 in Mon=0..Sun=6)
     let weekday_mon0 = ((days + 3).rem_euclid(7)) as usize;
-    let unix_secs = (days as u64) * 86_400 + (hh as u64) * 3600 + (mm as u64) * 60 + (ss as u64);
+
+    // Steam log timestamps are written in the machine's local timezone. Convert
+    // them as local wall-clock values so they match watcher timestamps and cloud sessions.
+    let local_date = chrono::NaiveDate::from_ymd_opt(y as i32, m as u32, d as u32)?;
+    let local_time = local_date.and_hms_opt(hh, mm, ss)?;
+    let unix_secs = match chrono::Local.from_local_datetime(&local_time) {
+        chrono::LocalResult::Single(value) => value.timestamp(),
+        chrono::LocalResult::Ambiguous(first, second) => {
+            first.timestamp().min(second.timestamp())
+        }
+        chrono::LocalResult::None => return None,
+    };
+    if unix_secs < 0 {
+        return None;
+    }
+    let unix_secs = unix_secs as u64;
 
     Some((
         ts[0..10].to_string(),
@@ -617,6 +635,15 @@ fn parse_log_timestamp(line: &str) -> Option<(String, String, u32, usize, u64)> 
     ))
 }
 
+fn steam_app_fallback_name(appid: &str) -> Option<&'static str> {
+    // Names for games that may appear in Steam's logs even when they are not
+    // currently installed and therefore absent from scan_steam_games().
+    match appid {
+        "1091500" => Some("Cyberpunk 2077"),
+        _ => None,
+    }
+}
+
 pub fn parse_gameprocess_log(
     content: &str,
     name_lookup: &HashMap<String, String>,
@@ -624,9 +651,15 @@ pub fn parse_gameprocess_log(
     let mut analytics = PlaytimeAnalytics::default();
     let mut active_starts: HashMap<String, (String, String, u32, usize, u64)> = HashMap::new();
     let mut total_session_mins: u64 = 0;
+    // Steam may copy overlapping events into both gameprocess_log files during rotation.
+    // Ignore identical log records so the same start/stop pair cannot be counted twice.
+    let mut seen_log_lines: HashSet<String> = HashSet::new();
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
+        if line.is_empty() || !seen_log_lines.insert(line.to_string()) {
+            continue;
+        }
         let Some((date, hh_mm, hour, weekday, unix_ts)) = parse_log_timestamp(line) else {
             continue;
         };
@@ -674,11 +707,24 @@ pub fn parse_gameprocess_log(
                             let game_name = name_lookup
                                 .get(&appid)
                                 .cloned()
+                                .or_else(|| steam_app_fallback_name(&appid).map(str::to_string))
                                 .unwrap_or_else(|| format!("AppID {appid}"));
 
+                            // Steam CDN artwork is keyed by AppID, so it can also
+                            // provide fallback covers for games no longer installed locally.
+                            let (hero_url, logo_url, cover_url, icon_url) = steam_cdn_urls(&appid);
                             analytics.recent_sessions.push(PlaySession {
+                                // Steam log imports predate device-aware tracking. Keep their
+                                // device identity empty rather than inventing a session ID.
+                                session_id: String::new(),
+                                device_id: String::new(),
+                                device_name: String::new(),
                                 game_id: appid,
                                 game_name,
+                                hero_url,
+                                logo_url,
+                                cover_url,
+                                icon_url,
                                 date: s_date,
                                 start_time: s_time,
                                 duration_mins: mins,
@@ -694,12 +740,38 @@ pub fn parse_gameprocess_log(
     if analytics.total_sessions > 0 {
         analytics.avg_session_mins = (total_session_mins / analytics.total_sessions as u64) as u32;
     }
+    // Keep every session from Steam's retained process logs so the caller can
+    // reconcile them against watcher sessions before applying display limits.
     analytics
         .recent_sessions
         .sort_by(|a, b| b.started_at.cmp(&a.started_at));
-    analytics.recent_sessions.truncate(20);
 
     analytics
+}
+
+pub fn read_steam_log_appids(steam_path: &Path) -> Vec<String> {
+    let logs_dir = steam_path.join("logs");
+    let mut ids = HashSet::new();
+    for file in ["gameprocess_log.previous.txt", "gameprocess_log.txt"] {
+        let Ok(content) = fs::read_to_string(logs_dir.join(file)) else {
+            continue;
+        };
+        for line in content.lines() {
+            let Some((_, rest)) = line.trim().split_once("] ") else {
+                continue;
+            };
+            let appid = rest
+                .strip_prefix("AppID ")
+                .and_then(|s| s.split_whitespace().next())
+                .or_else(|| rest.strip_prefix("Remove ").and_then(|s| s.split_whitespace().next()));
+            if let Some(id) = appid.filter(|id| id.parse::<u32>().is_ok()) {
+                ids.insert(id.to_string());
+            }
+        }
+    }
+    let mut result: Vec<String> = ids.into_iter().collect();
+    result.sort();
+    result
 }
 
 pub fn read_steam_playtime_analytics(
@@ -726,7 +798,7 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_library_folders_keep_unix_paths_and_dedupe() {
-        let root = std::env::temp_dir().join(format!("kuro_steam_test_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("game_launcher_steam_test_{}", std::process::id()));
         let steam = root.join("Steam");
         let extra = root.join("mnt/SteamLibrary");
         fs::create_dir_all(steam.join("steamapps")).unwrap();
@@ -847,6 +919,31 @@ mod tests {
         // 2026-12-05 is Saturday (index 5 in Mon=0..Sun=6), hour 21/22 -> slot 3 (18h-00h)
         assert_eq!(analytics.hourly_matrix[3][5], 44);
         assert_eq!(analytics.recent_sessions[0].game_name, "Dead as Disco");
+    }
+
+    #[test]
+    fn test_parse_gameprocess_log_resolves_uninstalled_steam_game_name() {
+        let log = r#"
+[2026-12-05 21:53:07] AppID 1091500 adding PID 28668 as a tracked process "Cyberpunk2077.exe"
+[2026-12-05 21:57:07] Remove 1091500 from running list
+"#;
+        let analytics = parse_gameprocess_log(log, &HashMap::new());
+        assert_eq!(analytics.recent_sessions[0].game_name, "Cyberpunk 2077");
+    }
+
+    #[test]
+    fn test_parse_gameprocess_log_deduplicates_overlapping_log_files() {
+        let log = r#"
+[2026-12-05 21:53:07] AppID 3404260 adding PID 28668 as a tracked process "Pagoda.exe"
+[2026-12-05 22:16:08] Remove 3404260 from running list
+"#;
+        let duplicated_logs = format!("{log}\n{log}");
+        let mut names = HashMap::new();
+        names.insert("3404260".to_string(), "Dead as Disco".to_string());
+
+        let analytics = parse_gameprocess_log(&duplicated_logs, &names);
+        assert_eq!(analytics.total_sessions, 1);
+        assert_eq!(analytics.daily_totals.get("2026-12-05"), Some(&23));
     }
 
     #[test]

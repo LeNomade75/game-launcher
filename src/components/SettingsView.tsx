@@ -32,13 +32,14 @@ import type {
   SteamProfile,
   VideoCodec,
 } from "../types";
-import { api } from "../lib/tauri";
+import { api, type PlayniteImportResult } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { usePlatformInfo } from "../lib/platformInfo";
 import { ActivityHeatmap } from "./ActivityHeatmap";
+import SaveManagerPanel from "./SaveManagerPanel";
 import {
   ActivityKpiGrid,
   ActivityPerformanceGauge,
@@ -51,17 +52,21 @@ import {
 
 export type SettingsTab =
   | "activity"
+  | "account"
   | "captures"
   | "boost"
   | "local"
+  | "saves"
   | "appearance"
   | "system";
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: "activity", label: "Activité" },
+  { id: "account", label: "Compte" },
   { id: "captures", label: "Captures" },
   { id: "boost", label: "Performance" },
   { id: "local", label: "Jeux locaux" },
+  { id: "saves", label: "Sauvegardes" },
   { id: "appearance", label: "Apparence" },
   { id: "system", label: "Système" },
 ];
@@ -238,6 +243,7 @@ interface SettingsViewProps {
     coverUrl?: string
   ) => Promise<void>;
   onRemoveCustomGame: (gameId: string) => Promise<void>;
+  onImportPlaynite: (filePath: string) => Promise<PlayniteImportResult>;
   onRescanSteam: () => void;
   onClose: () => void;
 }
@@ -260,6 +266,7 @@ export function SettingsView({
   onRefreshBoostStatus,
   onAddCustomGame,
   onRemoveCustomGame,
+  onImportPlaynite,
   onRescanSteam,
   onClose,
 }: SettingsViewProps) {
@@ -273,12 +280,16 @@ export function SettingsView({
     switch (id) {
       case "activity":
         return pick("Activité", "Activity", "Actividad", "Aktivität");
+      case "account":
+        return pick("Compte", "Account", "Cuenta", "Konto");
       case "captures":
         return pick("Captures", "Captures", "Capturas", "Aufnahmen");
       case "boost":
         return pick("Performance", "Performance", "Rendimiento", "Leistung");
       case "local":
         return pick("Jeux locaux", "Local games", "Juegos locales", "Lokale Spiele");
+      case "saves":
+        return pick("Sauvegardes", "Game saves", "Partidas guardadas", "Spielstände");
       case "appearance":
         return pick("Apparence", "Appearance", "Apariencia", "Darstellung");
       default:
@@ -301,6 +312,134 @@ export function SettingsView({
   const [cleaningCache, setCleaningCache] = useState(false);
   const [cleanResult, setCleanResult] = useState<CacheCleanResult | null>(null);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const [syncMode, setSyncMode] = useState<"local" | "custom">(settings.sync_mode ?? "local");
+  const [supabaseUrl, setSupabaseUrl] = useState(settings.supabase_url ?? "");
+  const [supabaseKey, setSupabaseKey] = useState(settings.supabase_anon_key ?? "");
+  const [deviceName, setDeviceName] = useState(settings.device_name ?? "Mon PC");
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [cloudSyncNotice, setCloudSyncNotice] = useState<string | null>(null);
+  const [resetLocalBusy, setResetLocalBusy] = useState(false);
+  const [resetCloudBusy, setResetCloudBusy] = useState(false);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [authStatus, setAuthStatus] = useState<{ authenticated: boolean; email: string | null; user_id: string | null }>({ authenticated: false, email: null, user_id: null });
+  const [selectedDeviceId, setSelectedDeviceId] = useState("all");
+  const selectedDeviceAnalytics = selectedDeviceId === "all"
+    ? undefined
+    : analytics.device_analytics?.find((device) => device.device_id === selectedDeviceId);
+  const activityAnalytics: PlaytimeAnalytics = selectedDeviceAnalytics
+    ? {
+        ...analytics,
+        daily_totals: selectedDeviceAnalytics.daily_totals,
+        game_daily_minutes: selectedDeviceAnalytics.game_daily_minutes,
+        game_lifetime_minutes: selectedDeviceAnalytics.game_lifetime_minutes ?? {},
+        daily_session_counts: selectedDeviceAnalytics.daily_session_counts ?? {},
+        longest_session_by_month: selectedDeviceAnalytics.longest_session_by_month ?? {},
+        hourly_matrix: selectedDeviceAnalytics.hourly_matrix,
+        total_sessions: selectedDeviceAnalytics.total_sessions,
+        avg_session_mins: selectedDeviceAnalytics.avg_session_mins,
+        recent_sessions: selectedDeviceAnalytics.recent_sessions,
+        game_metadata: selectedDeviceAnalytics.game_metadata ?? {},
+      }
+    : analytics;
+
+  useEffect(() => {
+    if (
+      selectedDeviceId !== "all"
+      && !analytics.device_analytics?.some((device) => device.device_id === selectedDeviceId)
+    ) {
+      setSelectedDeviceId("all");
+    }
+  }, [analytics.device_analytics, selectedDeviceId]);
+
+  // Build the catalogue from the selected device's lifetime snapshots and dated sessions.
+  // Local library counters are never reused for a remote device.
+  const activityGames: Game[] = (() => {
+    const localGames = new Map(games.map((game) => [game.id, game]));
+    const gameIds = new Set([
+      ...Object.keys(activityAnalytics.game_daily_minutes ?? {}),
+      ...Object.keys(activityAnalytics.game_lifetime_minutes ?? {}),
+    ]);
+    const result: Game[] = [];
+    for (const gameId of gameIds) {
+      const days = activityAnalytics.game_daily_minutes?.[gameId] ?? {};
+      const current = localGames.get(gameId);
+      const metadata = activityAnalytics.game_metadata?.[gameId];
+      const isSteamId = /^\d+$/.test(gameId);
+      const sessionMinutes = Object.values(days).reduce(
+        (total, minutes) => total + (Number.isFinite(minutes) ? minutes : 0),
+        0
+      );
+      const lifetimeMinutes = activityAnalytics.game_lifetime_minutes?.[gameId] ?? sessionMinutes;
+      if (lifetimeMinutes <= 0 && sessionMinutes <= 0) continue;
+
+      const session = activityAnalytics.recent_sessions?.find((item) => item.game_id === gameId);
+      const sessionName = session?.game_name?.trim();
+      const resolvedName =
+        metadata?.game_name
+        || (sessionName && sessionName !== `Jeu ${gameId}` ? sessionName : "")
+        || current?.name
+        || `Jeu ${gameId}`;
+
+      result.push({
+        id: gameId,
+        appid: current?.appid ?? (isSteamId ? gameId : null),
+        name: resolvedName,
+        source: current?.source ?? (metadata?.source as Game["source"] | undefined) ?? (isSteamId ? "steam" : "local"),
+        size_on_disk: current?.size_on_disk ?? 0,
+        // These catalogue fields are not period sources in the activity view.
+        // Period charts read only the selected device's Game Launcher session buckets.
+        last_played: 0,
+        playtime_minutes: lifetimeMinutes,
+        playtime_2weeks_minutes: 0,
+        exe_path: current?.exe_path ?? null,
+        install_dir: current?.install_dir ?? null,
+        hero_url: current?.hero_url || metadata?.hero_url || session?.hero_url || "",
+        logo_url: current?.logo_url || metadata?.logo_url || session?.logo_url || "",
+        cover_url: current?.cover_url || metadata?.cover_url || session?.cover_url || "",
+        icon_url: current?.icon_url || metadata?.icon_url || session?.icon_url || "",
+        is_favorite: current?.is_favorite ?? false,
+        tag: current?.tag ?? "",
+      });
+    }
+    return result;
+  })();
+
+  useEffect(() => {
+    if (tab !== "account") return;
+    let active = true;
+    // Explicitly restore the OS-vault session when opening Account settings;
+    // the status-only command cannot restore a session after a process restart.
+    void api.gameLauncherRestoreSession()
+      .then((status) => {
+        if (active) {
+          setAuthStatus(status);
+          setAuthNotice(null);
+        }
+      })
+      .catch((error) => {
+        if (active) setAuthNotice(String(error));
+      });
+    const refresh = () => {
+      void api.gameLauncherAuthStatus().then((status) => {
+        if (active) setAuthStatus(status);
+      }).catch(() => {});
+    };
+    const timer = window.setInterval(refresh, 1500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [tab]);
+
+  useEffect(() => {
+    setSyncMode(settings.sync_mode ?? "local");
+    setSupabaseUrl(settings.supabase_url ?? "");
+    setSupabaseKey(settings.supabase_anon_key ?? "");
+    setDeviceName(settings.device_name ?? "Mon PC");
+  }, [settings.sync_mode, settings.supabase_url, settings.supabase_anon_key, settings.device_name]);
 
   useEffect(() => {
     setWebhookUrl(settings.discord_webhook_url ?? "");
@@ -373,6 +512,8 @@ export function SettingsView({
   const [coverUrl, setCoverUrl] = useState("");
   const [addingGame, setAddingGame] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [playniteImportBusy, setPlayniteImportBusy] = useState(false);
+  const [playniteImportNotice, setPlayniteImportNotice] = useState<string | null>(null);
   const perGameChartRef = useRef<HTMLDivElement>(null);
 
   const handleBrowseExe = async () => {
@@ -386,6 +527,29 @@ export function SettingsView({
         const base = selected.split(/[/\\]/).pop() ?? "";
         setGameName(base.replace(/\.exe$/i, ""));
       }
+    }
+  };
+
+  const handleImportPlaynite = async () => {
+    setPlayniteImportNotice(null);
+    const selected = await open({
+      multiple: false,
+      title: "Sélectionner l'export Playnite",
+      filters: [{ name: "Export Playnite", extensions: ["json"] }],
+    });
+    if (typeof selected !== "string" || !selected) return;
+    setPlayniteImportBusy(true);
+    try {
+      const result = await onImportPlaynite(selected);
+      setPlayniteImportNotice(
+        result.already_completed
+          ? "L'import Playnite a déjà été effectué sur cette installation."
+          : `Import terminé : ${result.imported} ajouté(s), ${result.enriched} complété(s), ${result.skipped_duplicates} doublon(s) ignoré(s), ${result.skipped_invalid} entrée(s) invalide(s).`
+      );
+    } catch (error) {
+      setPlayniteImportNotice(`Échec de l'import Playnite : ${String(error)}`);
+    } finally {
+      setPlayniteImportBusy(false);
     }
   };
 
@@ -533,6 +697,8 @@ export function SettingsView({
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             className="w-full"
           >
+            {tab === "saves" && <SaveManagerPanel />}
+
             {tab === "activity" && (
               <div className="flex flex-col gap-5 pb-6">
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white/[0.05] border border-white/[0.08] p-4">
@@ -549,12 +715,10 @@ export function SettingsView({
                     onClick={async () => {
                       try {
                         const path = await save({
-                          defaultPath: "kuro-playtime-history.csv",
+                          defaultPath: "game-launcher-playtime-history.csv",
                           filters: [{ name: "CSV", extensions: ["csv"] }],
                         });
-                        if (typeof path === "string" && path) {
-                          await api.exportPlaytimeCsv(path);
-                        }
+                        if (path) await api.exportPlaytimeCsv(path);
                       } catch (error) {
                         dlog("Playtime CSV export failed", String(error));
                       }
@@ -565,45 +729,82 @@ export function SettingsView({
                     {pick("Exporter CSV", "Export CSV", "Exportar CSV", "CSV exportieren")}
                   </button>
                 </div>
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white/[0.05] border border-white/[0.08] p-3">
+                  <span className="text-xs font-semibold text-white/55 mr-1">Appareil</span>
+                  <button type="button" aria-pressed={selectedDeviceId === "all"} onClick={() => setSelectedDeviceId("all")} className={`rounded-full px-3.5 py-2 text-xs font-semibold transition ${selectedDeviceId === "all" ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/65 hover:text-white"}`}>Tous les appareils</button>
+                  {(analytics.device_analytics ?? []).map((device) => {
+                    const isCurrentDevice = device.device_id === analytics.current_device_id;
+                    const isSelected = selectedDeviceId === device.device_id;
+                    return (
+                      <button
+                        key={device.device_id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedDeviceId(device.device_id)}
+                        className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-semibold transition ${isSelected ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/65 hover:text-white"}`}
+                      >
+                        <span>{device.device_name}</span>
+                        {isCurrentDevice && (
+                          <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${isSelected ? "bg-zinc-950/10 text-zinc-700" : "bg-emerald-400/15 text-emerald-300"}`}>
+                            {pick("Cet appareil", "This device", "Este dispositivo", "Dieses Gerät")}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {(!analytics.device_analytics || analytics.device_analytics.length === 0) && (
+                    <span className="text-xs text-white/35">Les appareils apparaîtront après l'enregistrement de nouvelles sessions.</span>
+                  )}
+                </div>
+                <p className="px-1 text-[11px] leading-relaxed text-white/35">
+                  {pick(
+                    "Les compteurs Steam et sessions du PC courant sont lus localement. Les autres appareils sont récupérés depuis le cloud.",
+                    "Steam counters and sessions for this PC are read locally. Other devices are pulled from the cloud.",
+                    "Los contadores de Steam y las sesiones de este PC se leen localmente. Los demás dispositivos se obtienen de la nube.",
+                    "Steam-Zähler und Sitzungen dieses PCs werden lokal gelesen. Andere Geräte werden aus der Cloud geladen."
+                  )}
+                </p>
                 {/* 4 Editorial Mini-Chart KPI Cards (Frosted Glass + Interactive) */}
                 <ActivityKpiGrid
-                  games={games}
-                  dailyTotals={analytics.daily_totals}
-                  totalSessions={analytics.total_sessions}
-                  avgSessionMins={analytics.avg_session_mins}
+                  games={activityGames}
+                  localGames={games}
+                  gameDailyMinutes={activityAnalytics.game_daily_minutes}
+                  dailyTotals={activityAnalytics.daily_totals}
+                  gameLifetimeMinutes={activityAnalytics.game_lifetime_minutes ?? {}}
+                  dailySessionCounts={activityAnalytics.daily_session_counts ?? {}}
                   palette={settings.accent_palette ?? "mono"}
                 />
 
                 {/* Streamlined Single-Period Interactive Per-Game Chart */}
                 <div ref={perGameChartRef}>
                   <PerGameInteractiveChart
-                    games={games}
-                    gameDailyMinutes={analytics.game_daily_minutes}
+                    games={activityGames}
+                    gameDailyMinutes={activityAnalytics.game_daily_minutes}
+                    gameLifetimeMinutes={activityAnalytics.game_lifetime_minutes ?? {}}
                     palette={settings.accent_palette ?? "mono"}
                   />
                 </div>
 
                 {/* Monthly Wrapped Recap Card */}
                 <MonthlyWrappedCard
-                  games={games}
-                  analytics={analytics}
+                  games={activityGames}
+                  analytics={activityAnalytics}
                   palette={settings.accent_palette ?? "mono"}
                 />
 
                 {/* 52-week Real Minutes Heatmap */}
                 <div className="rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/[0.08] p-5">
                   <ActivityHeatmap
-                    games={games}
-                    dailyMinutes={analytics.daily_totals}
+                    dailyMinutes={activityAnalytics.daily_totals}
                     palette={settings.accent_palette ?? "mono"}
                   />
                 </div>
 
                 {/* 180-deg Tick-Mark Activity Performance Gauge (moved below calendar) */}
                 <ActivityPerformanceGauge
-                  games={games}
-                  dailyTotals={analytics.daily_totals}
-                  gameDailyMinutes={analytics.game_daily_minutes}
+                  games={activityGames}
+                  dailyTotals={activityAnalytics.daily_totals}
+                  gameDailyMinutes={activityAnalytics.game_daily_minutes}
                   palette={settings.accent_palette ?? "mono"}
                   onSeeDetails={() =>
                     perGameChartRef.current?.scrollIntoView({ behavior: "smooth" })
@@ -614,7 +815,7 @@ export function SettingsView({
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                   <div className="lg:col-span-7">
                     <PlaytimeByHourHeatmap
-                      hourlyMatrix={analytics.hourly_matrix}
+                      hourlyMatrix={activityAnalytics.hourly_matrix}
                       palette={settings.accent_palette ?? "mono"}
                     />
                   </div>
@@ -628,9 +829,90 @@ export function SettingsView({
 
                 {/* Real Timestamped Sessions Timeline */}
                 <RecentSessionsList
-                  sessions={analytics.recent_sessions}
-                  games={games}
+                  sessions={activityAnalytics.recent_sessions}
+                  games={activityGames}
                 />
+              </div>
+            )}
+
+            {tab === "account" && (
+              <div className="flex flex-col gap-5 pb-6">
+                <div className="rounded-2xl bg-white/[0.05] border border-white/[0.08] p-5 flex flex-col gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Compte Game Launcher & synchronisation</div>
+                    <div className="text-xs text-white/50 mt-1">Configurez le serveur qui accueillera votre compte et l'historique partagé entre vos appareils. Le mode local continue de fonctionner sans Internet.</div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button type="button" onClick={() => setSyncMode("local")} className={`rounded-xl border p-3 text-left transition ${syncMode === "local" ? "border-white/60 bg-white/10" : "border-white/10 bg-black/10"}`}>
+                      <div className="text-sm font-semibold text-white">Local uniquement</div>
+                      <div className="text-xs text-white/45 mt-1">Aucun compte distant ni synchronisation.</div>
+                    </button>
+                    <button type="button" onClick={() => setSyncMode("custom")} className={`rounded-xl border p-3 text-left transition ${syncMode === "custom" ? "border-white/60 bg-white/10" : "border-white/10 bg-black/10"}`}>
+                      <div className="text-sm font-semibold text-white">Mon serveur Supabase</div>
+                      <div className="text-xs text-white/45 mt-1">Votre projet hébergé ou auto-hébergé.</div>
+                    </button>
+                  </div>
+                  {syncMode === "custom" && (
+                    <div className="flex flex-col gap-3">
+                      <label className="text-xs text-white/65 flex flex-col gap-1">URL du projet Supabase
+                        <input value={supabaseUrl} onChange={(e) => setSupabaseUrl(e.target.value)} placeholder="https://xxxx.supabase.co" className="h-10 rounded-xl bg-black/20 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                      </label>
+                      <label className="text-xs text-white/65 flex flex-col gap-1">Clé publique (publishable / anon)
+                        <input value={supabaseKey} onChange={(e) => setSupabaseKey(e.target.value)} placeholder="sb_publishable_..." autoComplete="off" className="h-10 rounded-xl bg-black/20 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                      </label>
+                    </div>
+                  )}
+                  <label className="text-xs text-white/65 flex flex-col gap-1">Nom de cet appareil
+                    <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={80} placeholder="PC principal" className="h-10 rounded-xl bg-black/20 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                  </label>
+                  {syncMode === "custom" && (
+                    <div className="rounded-xl border border-white/10 bg-black/20 p-4 flex flex-col gap-3">
+                      <div>
+                        <div className="text-sm font-semibold text-white">Compte Game Launcher</div>
+                        <div className="text-xs text-white/45 mt-1">Utilisez le même compte sur chacun de vos PC. L'inscription peut nécessiter une confirmation par e-mail selon les réglages Supabase.</div>
+                      </div>
+                      {authStatus.authenticated ? (
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="text-xs text-emerald-300">Connecté : {authStatus.email ?? "Compte Game Launcher"}</div>
+                          <button type="button" disabled={authBusy} onClick={async () => { setAuthBusy(true); setAuthNotice(null); try { await api.gameLauncherSignOut(); setAuthStatus({ authenticated: false, email: null, user_id: null }); setAuthNotice("Déconnexion effectuée."); } catch (e) { setAuthNotice(String(e)); } finally { setAuthBusy(false); } }} className="rounded-full bg-white/10 hover:bg-white/15 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">Se déconnecter</button>
+                        </div>
+                      ) : (
+                        <>
+                          <label className="text-xs text-white/65 flex flex-col gap-1">Adresse e-mail
+                            <input type="email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} autoComplete="email" placeholder="vous@exemple.com" className="h-10 rounded-xl bg-black/30 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                          </label>
+                          <label className="text-xs text-white/65 flex flex-col gap-1">Mot de passe (8 caractères minimum)
+                            <input type="password" value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} autoComplete="current-password" minLength={8} maxLength={128} className="h-10 rounded-xl bg-black/30 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" disabled={authBusy || !authEmail.trim() || authPassword.length < 8} onClick={async () => { setAuthBusy(true); setAuthNotice(null); try { const msg = await api.gameLauncherSignUp(authEmail, authPassword); const status = await api.gameLauncherAuthStatus(); setAuthStatus(status); setAuthNotice(msg); setAuthPassword(""); } catch (e) { setAuthNotice(String(e)); } finally { setAuthBusy(false); } }} className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 disabled:opacity-50">{authBusy ? "Patientez…" : "Créer un compte"}</button>
+                            <button type="button" disabled={authBusy || !authEmail.trim() || authPassword.length < 8} onClick={async () => { setAuthBusy(true); setAuthNotice(null); try { const status = await api.gameLauncherSignIn(authEmail, authPassword); setAuthStatus(status); setAuthNotice("Connexion au compte réussie."); setAuthPassword(""); } catch (e) { setAuthNotice(String(e)); } finally { setAuthBusy(false); } }} className="rounded-full bg-white/10 hover:bg-white/15 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">Se connecter</button>
+                            <button type="button" disabled={authBusy || !authEmail.trim()} onClick={async () => { setAuthBusy(true); setAuthNotice(null); try { const msg = await api.gameLauncherResendConfirmation(authEmail); setAuthNotice(msg); } catch (e) { setAuthNotice(String(e)); } finally { setAuthBusy(false); } }} className="rounded-full bg-white/5 hover:bg-white/10 px-4 py-2 text-xs font-semibold text-white/75 disabled:opacity-50">Renvoyer l'e-mail</button>
+                          </div>
+                        </>
+                      )}
+                      {authStatus.authenticated && (
+                        <div className="flex flex-col gap-2">
+                          <button type="button" disabled={cloudSyncBusy} onClick={async () => { setCloudSyncBusy(true); setCloudSyncNotice(null); try { const msg = await api.gameLauncherSyncNow(); setCloudSyncNotice(msg); } catch (e) { setCloudSyncNotice(String(e)); } finally { setCloudSyncBusy(false); } }} className="self-start rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 disabled:opacity-50">{cloudSyncBusy ? "Synchronisation…" : "Synchroniser maintenant"}</button>
+                          {cloudSyncNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{cloudSyncNotice}</div>}
+                        </div>
+                      )}
+                      <div className="mt-4 border-t border-white/10 pt-4 flex flex-col gap-3">
+<div><div className="text-xs font-semibold text-white">Réinitialisation des données</div><p className="mt-1 text-[11px] leading-relaxed text-white/45">Les actions sont indépendantes. Le reset cloud concerne tous les appareils de ce compte.</p></div>
+<div className="flex flex-wrap gap-2">
+<button type="button" disabled={resetLocalBusy || resetCloudBusy} onClick={async () => { if (!window.confirm("Effacer les sessions et statistiques locales de cet appareil ? Les données cloud ne seront pas touchées.")) return; setResetLocalBusy(true); setResetNotice(null); try { setResetNotice(await api.resetLocalPlaytimeData()); } catch(e) { setResetNotice(String(e)); } finally { setResetLocalBusy(false); } }} className="rounded-full border border-red-400/30 bg-red-500/10 hover:bg-red-500/20 px-4 py-2 text-xs font-semibold text-red-200 disabled:opacity-50">{resetLocalBusy ? "Réinitialisation…" : "Réinitialiser les données locales"}</button>
+<button type="button" disabled={!authStatus.authenticated || resetLocalBusy || resetCloudBusy} onClick={async () => { if (!window.confirm("ATTENTION : supprimer définitivement toutes les sessions et tous les appareils synchronisés de ce compte, sur Windows, macOS et les autres appareils ? Action irréversible.")) return; setResetCloudBusy(true); setResetNotice(null); try { setResetNotice(await api.resetCloudPlaytimeData()); } catch(e) { setResetNotice(String(e)); } finally { setResetCloudBusy(false); } }} className="rounded-full border border-red-400/30 bg-red-500/10 hover:bg-red-500/20 px-4 py-2 text-xs font-semibold text-red-200 disabled:opacity-50">{resetCloudBusy ? "Suppression…" : "Réinitialiser les données cloud"}</button>
+</div>{resetNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{resetNotice}</div>}</div>{authNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{authNotice}</div>}
+                      <p className="text-[11px] leading-relaxed text-white/40">La session est conservée dans le coffre sécurisé du système et renouvelée automatiquement. Les appareils et l’historique de jeu se synchronisent toutes les 30 secondes.</p>
+                    </div>
+                  )}
+                  {syncNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{syncNotice}</div>}
+                  <div className="flex flex-wrap gap-2">
+                    {syncMode === "custom" && <button type="button" disabled={syncBusy} onClick={async () => { setSyncBusy(true); setSyncNotice(null); try { const msg = await api.testSupabaseConnection(supabaseUrl, supabaseKey); setSyncNotice(msg); } catch (e) { setSyncNotice(String(e)); } finally { setSyncBusy(false); } }} className="rounded-full bg-white/10 hover:bg-white/15 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{syncBusy ? "Test en cours…" : "Tester la connexion"}</button>}
+                    <button type="button" disabled={syncBusy} onClick={async () => { setSyncBusy(true); setSyncNotice(null); try { await api.updateCloudSyncSettings({ sync_mode: syncMode, supabase_url: supabaseUrl, supabase_anon_key: supabaseKey, device_name: deviceName }); setSyncNotice("Configuration enregistrée."); } catch (e) { setSyncNotice(String(e)); } finally { setSyncBusy(false); } }} className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 disabled:opacity-50">Enregistrer la configuration</button>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-white/40">La clé publique Supabase n'est pas un secret administrateur. N'utilisez jamais une clé service_role ici. Cette étape configure et teste le serveur ; la connexion au compte et la synchronisation automatique seront activées par l'intégration suivante.</p>
+                </div>
               </div>
             )}
 
@@ -1747,7 +2029,7 @@ export function SettingsView({
                       <div>
                         <div className="flex items-center gap-2.5">
                           <h3 className="text-base font-semibold tracking-tight text-white">
-                            Kuro HyperBoost
+                            Game Launcher Boost
                           </h3>
                           <span className="inline-flex items-center gap-1.5 text-xs text-white/60">
                             <span
@@ -2036,10 +2318,10 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-medium text-white">
                         {pick(
-                          "Activer Kuro Boost au lancement d'un jeu",
-                          "Enable Kuro Boost on game launch",
-                          "Activar Kuro Boost al iniciar un juego",
-                          "Kuro Boost beim Spielstart aktivieren"
+                          "Activer Game Launcher Boost au lancement d'un jeu",
+                          "Enable Game Launcher Boost on game launch",
+                          "Activar Game Launcher Boost al iniciar un juego",
+                          "Game Launcher Boost beim Spielstart aktivieren"
                         )}
                       </div>
                       <div className="text-xs text-white/45 mt-0.5">
@@ -2053,7 +2335,7 @@ export function SettingsView({
                     </div>
                     <CorbelSwitch
                       on={boostCfg.auto_boost_on_launch}
-                      label={pick("Activer Kuro Boost", "Enable Kuro Boost", "Activar Kuro Boost", "Kuro Boost aktivieren")}
+                      label={pick("Activer Game Launcher Boost", "Enable Game Launcher Boost", "Activar Game Launcher Boost", "Game Launcher Boost aktivieren")}
                       onChange={(next) =>
                         void applyBoostPatch({ auto_boost_on_launch: next })
                       }
@@ -2378,10 +2660,10 @@ export function SettingsView({
                       </div>
                       <div className="text-xs text-white/45 mt-0.5">
                         {pick(
-                          "Coupe la capture cachée Windows Game Bar si vous utilisez Kuro Replay",
-                          "Disables hidden Windows Game Bar capture when using Kuro Replay",
-                          "Desactiva la captura oculta de Windows Game Bar si usas Kuro Replay",
-                          "Deaktiviert versteckte Windows Game Bar-Aufnahme bei Nutzung von Kuro Replay"
+                          "Coupe la capture cachée Windows Game Bar si vous utilisez Game Launcher Replay",
+                          "Disables hidden Windows Game Bar capture when using Game Launcher Replay",
+                          "Desactiva la captura oculta de Windows Game Bar si usas Game Launcher Replay",
+                          "Deaktiviert versteckte Windows Game Bar-Aufnahme bei Nutzung von Game Launcher Replay"
                         )}
                       </div>
                     </div>
@@ -2430,6 +2712,32 @@ export function SettingsView({
 
             {tab === "local" && (
               <div className="flex flex-col gap-6">
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Migration Playnite</div>
+                    <p className="text-xs text-white/50 mt-1">
+                      Importe une seule fois les jeux personnalisés Playnite (IsCustomGame), leur exécutable,
+                      leurs arguments, leur temps de jeu, leur dernière activité et leurs images.
+                      Les jeux issus de Steam, Epic et des autres plateformes sont ignorés.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleImportPlaynite()}
+                      disabled={playniteImportBusy || !!settings.playnite_import_completed}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white text-zinc-950 text-xs font-semibold disabled:opacity-50"
+                    >
+                      {playniteImportBusy ? "Import en cours…" : settings.playnite_import_completed ? "Import déjà effectué" : "Importer depuis Playnite"}
+                    </button>
+                    {settings.playnite_import_completed && (
+                      <span className="text-[11px] text-emerald-300">Migration terminée sur cet appareil</span>
+                    )}
+                  </div>
+                  {playniteImportNotice && (
+                    <p className="text-xs text-white/70 break-words">{playniteImportNotice}</p>
+                  )}
+                </div>
                 <form
                   onSubmit={submitCustomGame}
                   className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-4"
@@ -2932,10 +3240,10 @@ export function SettingsView({
                     </div>
                     <div className="text-xs text-white/50 mt-1">
                       {pick(
-                        "Langue de l'interface de Kuro",
-                        "Kuro interface language",
-                        "Idioma de la interfaz de Kuro",
-                        "Sprache der Kuro-Oberfläche"
+                        "Langue de l'interface de Game Launcher",
+                        "Game Launcher interface language",
+                        "Idioma de la interfaz de Game Launcher",
+                        "Sprache der Game Launcher-Oberfläche"
                       )}
                     </div>
                   </div>
@@ -3150,10 +3458,10 @@ export function SettingsView({
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
                         {pick(
-                          "Partage votre jeu et votre activité Kuro sur Discord uniquement si activé.",
-                          "Shares your game and Kuro activity on Discord only when enabled.",
-                          "Comparte tu juego y actividad de Kuro en Discord solo si está activado.",
-                          "Teilt dein Spiel und deine Kuro-Aktivität auf Discord nur, wenn aktiviert."
+                          "Partage votre jeu et votre activité Game Launcher sur Discord uniquement si activé.",
+                          "Shares your game and Game Launcher activity on Discord only when enabled.",
+                          "Comparte tu juego y actividad de Game Launcher en Discord solo si está activado.",
+                          "Teilt dein Spiel und deine Game Launcher-Aktivität auf Discord nur, wenn aktiviert."
                         )}
                       </div>
                     </div>
@@ -3387,10 +3695,10 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
-                          "Désinstaller Kuro",
-                          "Uninstall Kuro",
-                          "Desinstalar Kuro",
-                          "Kuro deinstallieren"
+                          "Désinstaller Game Launcher",
+                          "Uninstall Game Launcher",
+                          "Desinstalar Game Launcher",
+                          "Game Launcher deinstallieren"
                         )}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">

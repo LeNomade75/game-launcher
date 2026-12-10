@@ -170,7 +170,7 @@ export function LibraryGrid({
   const [sort, setSort] = useState<LibrarySortMode>(defaultSort);
   const [displayMode, setDisplayMode] = useState<"grid" | "list">(() => {
     try {
-      return localStorage.getItem("kuro_library_view") === "list" ? "list" : "grid";
+      return (localStorage.getItem("game_launcher_library_view") ?? localStorage.getItem("kuro_library_view")) === "list" ? "list" : "grid";
     } catch {
       return "grid";
     }
@@ -179,7 +179,7 @@ export function LibraryGrid({
   const handleSetDisplayMode = (next: "grid" | "list") => {
     setDisplayMode(next);
     try {
-      localStorage.setItem("kuro_library_view", next);
+      localStorage.setItem("game_launcher_library_view", next);
     } catch {
       // Ignore storage error
     }

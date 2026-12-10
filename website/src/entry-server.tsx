@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { renderToString } from "react-dom/server";
 import App from "./App";
-import { BLOG_ARTICLES } from "./data/kuroBlog";
+import { BLOG_ARTICLES } from "./data/gameLauncherBlog";
 import { BASE_PATH, SITE_ORIGIN, getPageSeo, type PageSeo } from "./data/seo";
 
 export interface PrerenderRoute {

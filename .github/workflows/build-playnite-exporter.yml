@@ -1,0 +1,99 @@
+name: Build Playnite exporter
+
+on:
+  push:
+    branches:
+      - feature/playnite-import
+    paths:
+      - "tools/playnite-exporter/**"
+      - ".github/workflows/build-playnite-exporter.yml"
+  pull_request:
+    branches:
+      - feature/playnite-import
+    paths:
+      - "tools/playnite-exporter/**"
+      - ".github/workflows/build-playnite-exporter.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and package Playnite extension
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Download Playnite SDK from latest portable release
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/JosefNemec/Playnite/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -eq "$($release.tag_name).7z" } | Select-Object -First 1
+          if (-not $asset) {
+            throw "Could not find the portable Playnite archive for release $($release.tag_name)."
+          }
+
+          $archive = Join-Path $env:RUNNER_TEMP "playnite.7z"
+          $playniteDir = Join-Path $env:RUNNER_TEMP "playnite-sdk"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          New-Item -ItemType Directory -Force -Path $playniteDir | Out-Null
+          7z x $archive "-o$playniteDir" -y | Out-Host
+
+          $sdk = Get-ChildItem -Path $playniteDir -Filter "Playnite.SDK.dll" -Recurse | Select-Object -First 1
+          if (-not $sdk) {
+            throw "Playnite.SDK.dll was not found in the portable archive."
+          }
+          "PLAYNITE_INSTALL_DIR=$($sdk.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build extension
+        shell: pwsh
+        run: |
+          msbuild "tools/playnite-exporter/PlayniteGameLauncherExporter.csproj" /restore /m /p:Configuration=Release /p:PlayniteInstallDir="$env:PLAYNITE_INSTALL_DIR"
+          if ($LASTEXITCODE -ne 0) {
+            throw "MSBuild failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Package Playnite extension
+        shell: pwsh
+        run: |
+          $projectDir = "tools/playnite-exporter"
+          $outputDir = Join-Path $projectDir "bin/Release/net462"
+          $dll = Join-Path $outputDir "PlayniteGameLauncherExporter.dll"
+          if (-not (Test-Path $dll)) {
+            throw "Built plugin DLL was not found at $dll."
+          }
+
+          $packageDir = Join-Path $env:RUNNER_TEMP "GameLauncherCustomGamesExporter"
+          New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
+          Copy-Item $dll $packageDir
+          Copy-Item (Join-Path $projectDir "extension.yaml") $packageDir
+          $package = Join-Path $env:GITHUB_WORKSPACE "GameLauncherCustomGamesExporter.pext"
+          Compress-Archive -Path (Join-Path $packageDir "*") -DestinationPath $package -Force
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($package)
+          try {
+            $names = @($zip.Entries | ForEach-Object { $_.FullName } | Sort-Object)
+            if ($names.Count -ne 2 -or $names -notcontains "extension.yaml" -or $names -notcontains "PlayniteGameLauncherExporter.dll") {
+              throw "The .pext package contains unexpected files: $($names -join ', ')"
+            }
+          }
+          finally {
+            $zip.Dispose()
+          }
+
+      - name: Upload installable .pext artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameLauncherCustomGamesExporter-${{ github.run_number }}
+          path: GameLauncherCustomGamesExporter.pext
+          if-no-files-found: error
+          retention-days: 30
+
+# Builds the standalone Playnite exporter package for this branch.

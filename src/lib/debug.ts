@@ -3,10 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 
 const t0 = performance.now();
 
-/** Opt in with `localStorage.setItem("kuro_debug", "1")` in devtools, then restart Kuro. */
+/** Enable debug with `localStorage.setItem("game_launcher_debug", "1")` in devtools, then restart Game Launcher. */
 const ENABLED = (() => {
   try {
-    return import.meta.env.DEV || localStorage.getItem("kuro_debug") === "1";
+    return import.meta.env.DEV || (localStorage.getItem("game_launcher_debug") === "1" || localStorage.getItem("kuro_debug") === "1");
   } catch {
     return false;
   }

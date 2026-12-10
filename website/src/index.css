@@ -65,19 +65,19 @@ section[id] {
 }
 
 /* Tactile button press */
-.kuro-press {
+.game-launcher-press {
   transition: transform 160ms var(--ease-out-expo),
     background-color 160ms ease,
     color 160ms ease,
     opacity 160ms ease;
 }
 
-.kuro-press:active {
+.game-launcher-press:active {
   transform: scale(0.97);
 }
 
-/* Kuro desktop internal frosted black pill */
-.kuro-pill-black {
+/* Game Launcher desktop internal frosted black pill */
+.game-launcher-pill-black {
   background: rgba(0, 0, 0, 0.78);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);

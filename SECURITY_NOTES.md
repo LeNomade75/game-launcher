@@ -1,4 +1,4 @@
-# Kuro Launcher — Hardened and playtime-history variant
+# Game Launcher — Hardened and playtime-history variant
 
 ## Applied changes
 - Added a WebView Content Security Policy (replacing `csp: null`).
@@ -18,4 +18,4 @@
 - Optimizer actions alter process priorities and some Windows settings.
 - No compiled binaries or installer are included in this branch.
 - CI/build/test validation has not yet been run for this change set.
-- CSV contains Kuro's stored daily totals and tracked non-Steam session records; it does not reconstruct historical individual Steam sessions that were never recorded.
+- CSV contains Game Launcher's stored daily totals and tracked non-Steam session records; it does not reconstruct historical individual Steam sessions that were never recorded.

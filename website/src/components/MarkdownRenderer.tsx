@@ -1,6 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
-import type { PaletteConfig } from "../data/kuroData";
+import type { PaletteConfig } from "../data/gameLauncherData";
 
 interface MarkdownRendererProps {
   content: string;

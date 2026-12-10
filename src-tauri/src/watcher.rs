@@ -62,6 +62,57 @@ struct NoticePayload {
 
 type CooldownGuard = Arc<Mutex<Option<Instant>>>;
 
+// Stable, installation-independent device label used to group sessions across restarts.
+// A machine/user rename intentionally creates a new device identity.
+pub(crate) fn remote_art_url(value: &str) -> String {
+    let clean = value.trim();
+    if clean.starts_with("https://") || clean.starts_with("http://") {
+        clean.to_string()
+    } else {
+        String::new()
+    }
+}
+
+pub(crate) fn local_device_identity(configured_name: &str) -> (String, String) {
+    let detected_name = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "Game Launcher PC".to_string());
+    let identity_name = detected_name.clone();
+    let name = if configured_name.trim().is_empty() {
+        detected_name
+    } else {
+        configured_name.trim().to_string()
+    };
+    let user = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_default();
+    let device_id = stable_identity_hash(&[
+        &identity_name.to_ascii_lowercase(),
+        &user.to_ascii_lowercase(),
+    ]);
+    (device_id, name)
+}
+
+// FNV-1a keeps device/session identifiers deterministic across app restarts and Rust upgrades.
+fn stable_identity_hash(parts: &[&str]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for part in parts {
+        for byte in part.as_bytes() {
+            hash ^= *byte as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+pub(crate) fn local_session_identity(device_id: &str, game_id: &str, started_at: u64) -> String {
+    // The prefix distinguishes genuine Game Launcher watcher sessions from legacy
+    // sessions previously reconstructed from Steam process logs.
+    format!("gl_{}", stable_identity_hash(&[device_id, game_id, &started_at.to_string()]))
+}
+
 struct OcrJob {
     ts_path: PathBuf,
     ocr_tmp_dir: PathBuf,
@@ -810,7 +861,7 @@ pub fn start_background_watcher(app: AppHandle) {
     std::thread::spawn(move || {
         let mut active_secs: HashMap<String, u64> = HashMap::new();
         let mut game_started_at: HashMap<String, Instant> = HashMap::new();
-        let mut active_non_steam_sessions: HashMap<String, (u64, String, String, String)> =
+        let mut active_tracked_sessions: HashMap<String, (u64, String, String, String)> =
             HashMap::new();
         let mut stat_mtimes: HashMap<String, SystemTime> = HashMap::new();
         let mut scanned_segments: HashMap<String, SystemTime> = HashMap::new();
@@ -820,6 +871,7 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut was_game_running = false;
         let mut cached_games: Vec<Game> = Vec::new();
         let mut cached_games_at: Option<Instant> = None;
+        let mut last_cloud_sync = Instant::now() - Duration::from_secs(60);
 
         loop {
             std::thread::sleep(Duration::from_secs(5));
@@ -846,6 +898,103 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
             }
 
+            // Finalize sessions as soon as their process disappears. This keeps
+            // the complete duration on the owning PC and gives cloud sync one stable row.
+            let stopped_ids: Vec<String> = active_tracked_sessions.keys()
+                .filter(|id| !running_ids.contains(*id))
+                .cloned()
+                .collect();
+            let mut finalized_any = false;
+            for id in stopped_ids {
+                if let Some((started_at, game_name, session_date, session_time)) =
+                    active_tracked_sessions.remove(&id)
+                {
+                    let elapsed_seconds = game_started_at.remove(&id)
+                        .map(|started| started.elapsed().as_secs())
+                        .unwrap_or(0);
+                    active_secs.remove(&id);
+
+                    // The minute display is rounded down consistently with the live
+                    // watcher; very short launches still count as one minute.
+                    let final_minutes = (elapsed_seconds / 60).max(1)
+                        .min(u32::MAX as u64) as u32;
+                    let (device_id, device_name) = local_device_identity(&settings.device_name);
+                    let session_id = local_session_identity(&device_id, &id, started_at);
+                    if let Some(existing) = settings.tracked_sessions.iter_mut()
+                        .find(|session| session.session_id == session_id
+                            || (session.game_id == id && session.started_at == started_at))
+                    {
+                        if final_minutes > existing.duration_mins {
+                            let delta = final_minutes - existing.duration_mins;
+                            existing.duration_mins = final_minutes;
+                            let days = settings.game_daily_playtime.entry(id.clone()).or_default();
+                            let minutes = days.entry(session_date.clone()).or_insert(0);
+                            *minutes = minutes.saturating_add(delta);
+                        }
+                        existing.device_id = device_id.clone();
+                        existing.device_name = device_name.clone();
+                    } else {
+                        let game = cached_games.iter().find(|game| game.id == id);
+                        settings.tracked_sessions.push(crate::models::PlaySession {
+                            session_id,
+                            device_id: device_id.clone(),
+                            device_name: device_name.clone(),
+                            game_id: id.clone(),
+                            game_name: game.map(|game| game.name.clone()).unwrap_or(game_name),
+                            hero_url: game.map(|game| remote_art_url(&game.hero_url)).unwrap_or_default(),
+                            logo_url: game.map(|game| remote_art_url(&game.logo_url)).unwrap_or_default(),
+                            cover_url: game.map(|game| remote_art_url(&game.cover_url)).unwrap_or_default(),
+                            icon_url: game.map(|game| remote_art_url(&game.icon_url)).unwrap_or_default(),
+                            date: session_date.clone(),
+                            start_time: session_time,
+                            duration_mins: final_minutes,
+                            started_at,
+                        });
+                        let days = settings.game_daily_playtime.entry(id.clone()).or_default();
+                        let minutes = days.entry(session_date).or_insert(0);
+                        *minutes = minutes.saturating_add(final_minutes);
+                    }
+                    if elapsed_seconds > 0 {
+                        let last_played = settings.game_last_played.entry(id.clone()).or_insert(0);
+                        *last_played = (*last_played).max(started_at.saturating_add(elapsed_seconds));
+                    }
+                    finalized_any = true;
+                }
+            }
+
+            if finalized_any {
+                if let Err(error) = save_settings_to_disk(&app, &settings) {
+                    eprintln!("Game Launcher session finalization: {error}");
+                } else {
+                    let _ = app.emit("playtime-updated", ());
+                }
+                if settings.sync_mode == "custom" {
+                    last_cloud_sync = Instant::now();
+                    let sync_app = app.clone();
+                    std::thread::spawn(move || {
+                        // Give Steam a moment to flush its final localconfig counters.
+                        std::thread::sleep(Duration::from_secs(2));
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = crate::auth::sync_play_sessions(sync_app).await {
+                                eprintln!("Game Launcher close sync: {error}");
+                            }
+                        });
+                    });
+                }
+            }
+
+            if !any_game_running && settings.sync_mode == "custom"
+                && last_cloud_sync.elapsed() >= Duration::from_secs(60)
+            {
+                last_cloud_sync = Instant::now();
+                let sync_app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = crate::auth::sync_play_sessions(sync_app).await {
+                        eprintln!("Game Launcher idle sync: {error}");
+                    }
+                });
+            }
+
             if !any_game_running {
                 if was_game_running {
                     if !settings.boost.realtime_boost {
@@ -861,7 +1010,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 );
                 active_secs.clear();
                 game_started_at.clear();
-                active_non_steam_sessions.clear();
+                active_tracked_sessions.clear();
                 stat_mtimes.clear();
                 scanned_segments.clear();
                 lol_seen_events.clear();
@@ -914,9 +1063,7 @@ pub fn start_background_watcher(app: AppHandle) {
             let mut dirty = false;
             for id in &running_ids {
                 game_started_at.entry(id.clone()).or_insert_with(Instant::now);
-                let is_non_steam =
-                    id.starts_with("epic_") || id.starts_with("local_") || is_external_launcher_id(id);
-                if is_non_steam && !active_non_steam_sessions.contains_key(id) {
+                if !active_tracked_sessions.contains_key(id) {
                     let gname = cached_games
                         .iter()
                         .find(|g| &g.id == id)
@@ -927,7 +1074,28 @@ pub fn start_background_watcher(app: AppHandle) {
                         .map(|d| d.as_secs())
                         .unwrap_or(0);
                     let (loc_date, loc_hhmm) = current_local_date_time();
-                    active_non_steam_sessions
+                    let (device_id, device_name) = local_device_identity(&settings.device_name);
+                    let session_id = local_session_identity(&device_id, id, now_secs);
+                    if !settings.tracked_sessions.iter().any(|session| session.session_id == session_id) {
+                        let game = cached_games.iter().find(|game| &game.id == id);
+                        settings.tracked_sessions.push(crate::models::PlaySession {
+                            session_id,
+                            device_id,
+                            device_name,
+                            game_id: id.clone(),
+                            game_name: gname.clone(),
+                            hero_url: game.map(|game| remote_art_url(&game.hero_url)).unwrap_or_default(),
+                            logo_url: game.map(|game| remote_art_url(&game.logo_url)).unwrap_or_default(),
+                            cover_url: game.map(|game| remote_art_url(&game.cover_url)).unwrap_or_default(),
+                            icon_url: game.map(|game| remote_art_url(&game.icon_url)).unwrap_or_default(),
+                            date: loc_date.clone(),
+                            start_time: loc_hhmm.clone(),
+                            duration_mins: 0,
+                            started_at: now_secs,
+                        });
+                        dirty = true;
+                    }
+                    active_tracked_sessions
                         .insert(id.clone(), (now_secs, gname, loc_date, loc_hhmm));
                 }
 
@@ -953,27 +1121,33 @@ pub fn start_background_watcher(app: AppHandle) {
                         settings.game_last_played.insert(id.clone(), now_secs);
                     }
 
-                    if is_non_steam {
-                        if let Some((started_at, gname, s_date, s_time)) =
-                            active_non_steam_sessions.get(id)
+                    if let Some((started_at, gname, s_date, s_time)) =
+                        active_tracked_sessions.get(id)
+                    {
+                        if let Some(existing) = settings
+                            .tracked_sessions
+                            .iter_mut()
+                            .find(|s| s.game_id == *id && s.started_at == *started_at)
                         {
-                            if let Some(existing) = settings
-                                .tracked_sessions
-                                .iter_mut()
-                                .find(|s| s.game_id == *id && s.started_at == *started_at)
-                            {
-                                existing.duration_mins = existing.duration_mins.saturating_add(1);
-                            } else {
-                                settings.tracked_sessions.push(PlaySession {
-                                    game_id: id.clone(),
-                                    game_name: gname.clone(),
-                                    date: s_date.clone(),
-                                    start_time: s_time.clone(),
-                                    duration_mins: 1,
-                                    started_at: *started_at,
-                                });
-                                // Preserve the complete local session history for yearly summaries and CSV export.
-                            }
+                            existing.duration_mins = existing.duration_mins.saturating_add(1);
+                        } else {
+                            let (device_id, device_name) = local_device_identity(&settings.device_name);
+                            settings.tracked_sessions.push(PlaySession {
+                                session_id: local_session_identity(&device_id, id, *started_at),
+                                device_id,
+                                device_name,
+                                game_id: id.clone(),
+                                game_name: gname.clone(),
+                                hero_url: cached_games.iter().find(|g| g.id == *id).map(|g| remote_art_url(&g.hero_url)).unwrap_or_default(),
+                                logo_url: cached_games.iter().find(|g| g.id == *id).map(|g| remote_art_url(&g.logo_url)).unwrap_or_default(),
+                                cover_url: cached_games.iter().find(|g| g.id == *id).map(|g| remote_art_url(&g.cover_url)).unwrap_or_default(),
+                                icon_url: cached_games.iter().find(|g| g.id == *id).map(|g| remote_art_url(&g.icon_url)).unwrap_or_default(),
+                                date: s_date.clone(),
+                                start_time: s_time.clone(),
+                                duration_mins: 1,
+                                started_at: *started_at,
+                            });
+                            // Preserve the complete local session history for yearly summaries and CSV export.
                         }
                     }
                     dirty = true;
@@ -981,7 +1155,7 @@ pub fn start_background_watcher(app: AppHandle) {
             }
             active_secs.retain(|id, _| running_ids.contains(id));
             game_started_at.retain(|id, _| running_ids.contains(id));
-            active_non_steam_sessions.retain(|id, _| running_ids.contains(id));
+            active_tracked_sessions.retain(|id, _| running_ids.contains(id));
 
             if dirty {
                 let _ = save_settings_to_disk(&app, &settings);
