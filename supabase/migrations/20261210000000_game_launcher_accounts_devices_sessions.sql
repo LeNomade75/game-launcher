@@ -10,7 +10,7 @@ create table if not exists public.gl_profiles (
 
 create table if not exists public.gl_devices (
   device_id text not null,
-  user_id text not null references auth.users(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
   device_name text not null,
   created_at timestamptz not null default now(),
   last_seen_at timestamptz not null default now(),
@@ -19,7 +19,7 @@ create table if not exists public.gl_devices (
 
 create table if not exists public.gl_play_sessions (
   session_id text not null,
-  user_id text not null references auth.users(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
   device_id text not null,
   game_id text not null,
   game_name text not null,
