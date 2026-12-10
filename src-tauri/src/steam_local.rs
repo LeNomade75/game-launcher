@@ -740,10 +740,11 @@ pub fn parse_gameprocess_log(
     if analytics.total_sessions > 0 {
         analytics.avg_session_mins = (total_session_mins / analytics.total_sessions as u64) as u32;
     }
+    // Keep every session from Steam's retained process logs so the caller can
+    // reconcile them against watcher sessions before applying display limits.
     analytics
         .recent_sessions
         .sort_by(|a, b| b.started_at.cmp(&a.started_at));
-    analytics.recent_sessions.truncate(20);
 
     analytics
 }
