@@ -123,7 +123,7 @@ export function ActivityHeatmap({
 
     for (let i = totalDays - 1; i >= 0; i -= 1) {
       const t = endUtc - i * DAY_MS;
-      const ymd = toUtcYmd(t);
+      const ymd = new Date(t).toISOString().slice(0, 10);
       const mins = minutesMap.get(ymd) ?? 0;
       out.push({
         t,
