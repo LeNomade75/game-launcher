@@ -52,6 +52,17 @@ export const api = {
     invoke<AppSettings>("update_cloud_sync_settings", { config }),
   testSupabaseConnection: (url: string, anonKey: string) =>
     invoke<string>("test_supabase_connection", { url, anonKey }),
+  gameLauncherSignUp: (email: string, password: string) =>
+    invoke<string>("game_launcher_sign_up", { email, password }),
+  gameLauncherSignIn: (email: string, password: string) =>
+    invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
+      "game_launcher_sign_in", { email, password }
+    ),
+  gameLauncherAuthStatus: () =>
+    invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
+      "game_launcher_auth_status"
+    ),
+  gameLauncherSignOut: () => invoke<void>("game_launcher_sign_out"),
   updatePreferences: (preferences: LauncherPreferences) =>
     invoke<AppSettings>("update_preferences", { preferences }),
   updateProfileCustomization: (profile: ProfileCustomization) =>
