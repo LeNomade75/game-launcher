@@ -137,11 +137,50 @@ struct LudusaviReleaseAsset { name: String, browser_download_url: String }
 fn ludusavi_asset_matches(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     #[cfg(target_os = "windows")]
-    { lower.ends_with(".zip") && (lower.contains("windows") || lower.contains("win")) }
+    { lower.contains("-win64.zip") }
     #[cfg(target_os = "macos")]
-    { lower.ends_with(".zip") || lower.ends_with(".tar.gz") }
+    { lower.contains("-mac.") && lower.ends_with(".tar.gz") }
     #[cfg(target_os = "linux")]
-    { lower.ends_with(".appimage") || lower.ends_with(".tar.gz") || lower.ends_with(".zip") }
+    { lower.contains("-linux.") && lower.ends_with(".tar.gz") }
+}
+
+fn extract_tar_gz(bytes: &[u8], target: &Path) -> Result<(), String> {
+    let archive_path = std::env::temp_dir().join(format!(
+        "game-launcher-ludusavi-{}.tar.gz",
+        std::process::id()
+    ));
+    fs::write(&archive_path, bytes).map_err(|e| e.to_string())?;
+    let status = Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive_path)
+        .arg("-C")
+        .arg(target)
+        .status()
+        .map_err(|e| format!("Impossible d'extraire l'archive Ludusavi (tar requis) : {e}"))?;
+    let _ = fs::remove_file(&archive_path);
+    if !status.success() {
+        return Err("Extraction de l'archive Ludusavi échouée.".to_string());
+    }
+    Ok(())
+}
+
+fn find_executable(root: &Path, names: &[&str]) -> Option<PathBuf> {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let entries = fs::read_dir(&directory).ok()?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.file_name().and_then(|v| v.to_str())
+                .map(|name| names.iter().any(|candidate| name.eq_ignore_ascii_case(candidate)))
+                .unwrap_or(false)
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
 }
 
 fn extract_zip(bytes: &[u8], target: &Path) -> Result<(), String> {
@@ -195,13 +234,17 @@ pub async fn save_manager_install_ludusavi(app: AppHandle) -> Result<SaveManager
     fs::create_dir_all(&install_dir).map_err(|e| e.to_string())?;
     if asset.name.to_ascii_lowercase().ends_with(".zip") {
         extract_zip(&bytes, &install_dir)?;
+    } else if asset.name.to_ascii_lowercase().ends_with(".tar.gz") {
+        extract_tar_gz(&bytes, &install_dir)?;
     } else {
-        return Err("Le format de l'archive publiée n'est pas encore pris en charge automatiquement.".to_string());
+        return Err("Format d'archive Ludusavi non pris en charge.".to_string());
     }
     #[cfg(target_os = "windows")]
-    let executable = install_dir.join("ludusavi.exe");
+    let executable = find_executable(&install_dir, &["ludusavi.exe"])
+        .ok_or_else(|| "ludusavi.exe introuvable dans l'archive Windows.".to_string())?;
     #[cfg(not(target_os = "windows"))]
-    let executable = install_dir.join("ludusavi");
+    let executable = find_executable(&install_dir, &["ludusavi"])
+        .ok_or_else(|| "Exécutable Ludusavi introuvable dans l'archive.".to_string())?;
     if !executable.is_file() {
         return Err("L'exécutable attendu n'a pas été trouvé dans l'archive Ludusavi.".to_string());
     }
