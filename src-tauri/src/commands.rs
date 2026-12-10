@@ -1814,7 +1814,19 @@ pub fn export_playtime_csv(app: AppHandle, output_path: String) -> Result<String
         "type,game_id,game_name,date,start_time,duration_minutes,started_at_unix\r\n",
     );
 
-    for (game_id, days) in &settings.game_daily_playtime {
+    let mut session_daily = HashMap::<String, HashMap<String, u32>>::new();
+    let mut sessions: Vec<_> = settings.tracked_sessions.into_iter()
+        .filter(|session| session.session_id.starts_with("gl_") && session.duration_mins > 0)
+        .collect();
+    sessions.sort_by_key(|session| session.started_at);
+
+    // Export daily totals reconstructed from Game Launcher watcher sessions only.
+    for session in &sessions {
+        let minutes = session_daily.entry(session.game_id.clone()).or_default()
+            .entry(session.date.clone()).or_insert(0);
+        *minutes = minutes.saturating_add(session.duration_mins);
+    }
+    for (game_id, days) in &session_daily {
         let game_name = names.get(game_id).map(String::as_str).unwrap_or("");
         for (date, minutes) in days {
             csv.push_str(&format!(
@@ -1827,8 +1839,6 @@ pub fn export_playtime_csv(app: AppHandle, output_path: String) -> Result<String
         }
     }
 
-    let mut sessions = settings.tracked_sessions;
-    sessions.sort_by_key(|session| session.started_at);
     for session in sessions {
         if session.duration_mins == 0 {
             continue;
