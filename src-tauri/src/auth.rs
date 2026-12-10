@@ -203,3 +203,166 @@ pub async fn game_launcher_resend_confirmation(
         Err(format!("Supabase a répondu HTTP {status} : {body}"))
     }
 }
+
+
+#[derive(serde::Serialize)]
+struct CloudDevice<'a> {
+    user_id: &'a str,
+    device_id: &'a str,
+    device_name: &'a str,
+    last_seen_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(serde::Serialize)]
+struct CloudSession<'a> {
+    user_id: &'a str,
+    session_id: &'a str,
+    device_id: &'a str,
+    game_id: &'a str,
+    game_name: &'a str,
+    started_at: chrono::DateTime<chrono::Utc>,
+    ended_at: chrono::DateTime<chrono::Utc>,
+    duration_seconds: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct CloudSessionRow {
+    session_id: String,
+    device_id: String,
+    game_id: String,
+    game_name: String,
+    started_at: String,
+    duration_seconds: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct CloudDeviceRow {
+    device_id: String,
+    device_name: String,
+}
+
+pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> {
+    let (base, key) = config(&app)?;
+    let (token, user_id) = {
+        let guard = session().lock().map_err(|_| "Session indisponible".to_string())?;
+        let current = guard.as_ref().ok_or_else(|| "Connectez-vous à votre compte Game Launcher pour synchroniser.".to_string())?;
+        (current.access_token.clone(), current.user_id.clone().ok_or_else(|| "Identifiant du compte absent.".to_string())?)
+    };
+
+    let mut settings = crate::storage::load_settings(&app);
+    let (device_id, device_name) = crate::watcher::local_device_identity(&settings.device_name);
+    let client = reqwest::Client::new();
+    let headers = |request: reqwest::RequestBuilder| {
+        request.header("apikey", &key).bearer_auth(&token)
+    };
+
+    let device = CloudDevice {
+        user_id: &user_id,
+        device_id: &device_id,
+        device_name: &device_name,
+        last_seen_at: chrono::Utc::now(),
+    };
+    let device_response = headers(client.post(format!("{base}/rest/v1/gl_devices?on_conflict=user_id,device_id")))
+        .header("Content-Type", "application/json")
+        .header("Prefer", "resolution=merge-duplicates,return=minimal")
+        .json(&device)
+        .send().await.map_err(|e| format!("Enregistrement de l'appareil impossible : {e}"))?;
+    if !device_response.status().is_success() {
+        let status = device_response.status();
+        let body = device_response.text().await.unwrap_or_default();
+        return Err(format!("Supabase gl_devices HTTP {status} : {body}"));
+    }
+
+    // Give legacy local sessions stable identifiers before uploading.
+    for item in &mut settings.tracked_sessions {
+        if item.device_id.is_empty() { item.device_id = device_id.clone(); }
+        if item.device_name.is_empty() { item.device_name = device_name.clone(); }
+        if item.session_id.is_empty() {
+            item.session_id = format!("{:016x}", item.started_at ^ item.game_id.bytes().fold(0u64, |h,b| h.wrapping_mul(31).wrapping_add(b as u64)));
+        }
+    }
+
+    let payload: Vec<CloudSession> = settings.tracked_sessions.iter().filter_map(|item| {
+        let started = chrono::DateTime::<chrono::Utc>::from_timestamp(item.started_at as i64, 0)?;
+        let duration = (item.duration_mins as i64).saturating_mul(60);
+        let ended = started + chrono::Duration::seconds(duration);
+        Some(CloudSession {
+            user_id: &user_id,
+            session_id: &item.session_id,
+            device_id: &item.device_id,
+            game_id: &item.game_id,
+            game_name: &item.game_name,
+            started_at: started,
+            ended_at: ended,
+            duration_seconds: duration,
+        })
+    }).collect();
+
+    if !payload.is_empty() {
+        let response = headers(client.post(format!("{base}/rest/v1/gl_play_sessions?on_conflict=user_id,session_id")))
+            .header("Content-Type", "application/json")
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
+            .json(&payload)
+            .send().await.map_err(|e| format!("Envoi des sessions impossible : {e}"))?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(format!("Supabase gl_play_sessions HTTP {status} : {body}"));
+        }
+    }
+
+    let devices_response = headers(client.get(format!("{base}/rest/v1/gl_devices?select=device_id,device_name")))
+        .send().await.map_err(|e| format!("Lecture des appareils impossible : {e}"))?;
+    if !devices_response.status().is_success() {
+        let status = devices_response.status();
+        let body = devices_response.text().await.unwrap_or_default();
+        return Err(format!("Lecture gl_devices HTTP {status} : {body}"));
+    }
+    let devices: Vec<CloudDeviceRow> = devices_response.json().await
+        .map_err(|e| format!("Réponse gl_devices invalide : {e}"))?;
+    let device_names: std::collections::HashMap<String, String> =
+        devices.into_iter().map(|d| (d.device_id, d.device_name)).collect();
+
+    let sessions_response = headers(client.get(format!("{base}/rest/v1/gl_play_sessions?select=session_id,device_id,game_id,game_name,started_at,duration_seconds&order=started_at.desc&limit=10000")))
+        .send().await.map_err(|e| format!("Lecture de l'historique impossible : {e}"))?;
+    if !sessions_response.status().is_success() {
+        let status = sessions_response.status();
+        let body = sessions_response.text().await.unwrap_or_default();
+        return Err(format!("Lecture gl_play_sessions HTTP {status} : {body}"));
+    }
+    let remote: Vec<CloudSessionRow> = sessions_response.json().await
+        .map_err(|e| format!("Réponse gl_play_sessions invalide : {e}"))?;
+
+    let mut known: std::collections::HashSet<String> =
+        settings.tracked_sessions.iter().map(|s| s.session_id.clone()).collect();
+    let mut imported = 0usize;
+    for row in remote {
+        if !known.insert(row.session_id.clone()) { continue; }
+        let Ok(started) = chrono::DateTime::parse_from_rfc3339(&row.started_at) else { continue; };
+        let started_at = started.timestamp().max(0) as u64;
+        let local = started.with_timezone(&chrono::Local);
+        let mins = (row.duration_seconds.max(0) as u64 / 60).min(u32::MAX as u64) as u32;
+        settings.tracked_sessions.push(crate::models::PlaySession {
+            session_id: row.session_id,
+            device_name: device_names.get(&row.device_id).cloned().unwrap_or_else(|| row.device_id.clone()),
+            device_id: row.device_id,
+            game_id: row.game_id,
+            game_name: row.game_name,
+            date: local.format("%Y-%m-%d").to_string(),
+            start_time: local.format("%H:%M").to_string(),
+            duration_mins: mins,
+            started_at,
+        });
+        imported += 1;
+    }
+    if imported > 0 || !payload.is_empty() {
+        crate::storage::save_settings_to_disk(&app, &settings)?;
+    }
+    Ok(imported)
+}
+
+#[tauri::command]
+pub async fn game_launcher_sync_now(app: tauri::AppHandle) -> Result<String, String> {
+    let imported = sync_play_sessions(app).await?;
+    Ok(format!("Synchronisation terminée. {imported} session(s) récupérée(s) depuis le cloud."))
+}
