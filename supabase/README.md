@@ -33,8 +33,9 @@ For a new project, first link the CLI to that project and place this repository'
 - Generate one stable opaque session identifier per locally recorded play session and reuse it for every retry.
 - Register one stable opaque device identifier per machine/user profile; the current desktop implementation derives it deterministically from the machine name and OS username.
 - The local watcher records sessions for detected games with device ID and display name. Legacy sessions without device metadata remain visible in the aggregate view but cannot be assigned retroactively to a device.
-- Each computer is authoritative for its own local library counters. Steam lifetime and 14-day counters are read from that installation's local Steam configuration and uploaded as snapshots in `gl_device_game_stats`.
-- Dated play sessions are stored separately in `gl_play_sessions`. They power daily, weekly, monthly, hourly and heatmap views; lifetime snapshots power cumulative playtime.
+- Each computer is authoritative for its own local library counters. Only Steam lifetime playtime is read from that installation's local Steam configuration and uploaded as a snapshot in `gl_device_game_stats`; Steam's 14-day counter is not used for activity periods.
+- Dated play sessions are stored separately in `gl_play_sessions`. Only sessions created by the Game Launcher watcher (stable session IDs prefixed with `gl_`) are included in day, week, rolling 30-day, current-calendar-year, hourly, monthly recap and heatmap views. Older legacy/Steam-log-derived sessions are intentionally excluded.
+- Lifetime snapshots power the cumulative `Total` category; Steam localconfig is never used to fill missing days or to sort games in dated periods.
 - Keep local sessions and cloud-cached sessions in separate local settings collections. A PC must never fold another device's sessions into its local daily counters or upload them as its own.
 - On game close, finalize the local session, refresh the local Steam counters, upsert the complete local session history and current per-game snapshots, then pull other devices' sessions and snapshots.
 - Store durations as integer seconds in the remote session table; convert the launcher's minute-based session duration at the sync boundary.
