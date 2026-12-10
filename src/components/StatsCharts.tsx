@@ -215,6 +215,13 @@ export function ActivityKpiGrid({
   const [hoveredRing30, setHoveredRing30] = useState(false);
   const [hoveredTopGame, setHoveredTopGame] = useState<number | null>(null);
 
+  useEffect(() => {
+    setHoveredBar3(null);
+    setHoveredDay7(null);
+    setHoveredRing30(false);
+    setHoveredTopGame(null);
+  }, [dailyTotals, gameDailyMinutes]);
+
   const series7 = useMemo(() => getDailySeries(dailyTotals, 7), [dailyTotals]);
   const last3 = series7.slice(-3);
   const max3 = Math.max(1, ...last3);
@@ -726,6 +733,10 @@ export function ActivityPerformanceGauge({
   );
   const [hoveredTick, setHoveredTick] = useState<number | null>(null);
 
+  useEffect(() => {
+    setHoveredTick(null);
+  }, [dailyTotals, gameDailyMinutes]);
+
   const stats = useMemo(() => {
     const last7 = getDailySeries(dailyTotals, 7);
     const weekMins = last7.reduce((s, v) => s + v, 0);
@@ -1128,7 +1139,7 @@ export function PerGameInteractiveChart({
   useEffect(() => {
     setPinnedIdx(0);
     setHoveredIdx(null);
-  }, [period]);
+  }, [period, gameDailyMinutes]);
 
   const activeIdx =
     hoveredIdx !== null && hoveredIdx < topChartRows.length
@@ -1442,6 +1453,10 @@ export function PlaytimeByHourHeatmap({
     c: number;
     mins: number;
   } | null>(null);
+
+  useEffect(() => {
+    setHovered(null);
+  }, [hourlyMatrix]);
 
   const maxVal = useMemo(() => {
     let m = 1;
