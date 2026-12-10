@@ -338,6 +338,7 @@ export function SettingsView({
         daily_totals: selectedDeviceAnalytics.daily_totals,
         game_daily_minutes: selectedDeviceAnalytics.game_daily_minutes,
         daily_session_counts: selectedDeviceAnalytics.daily_session_counts ?? {},
+        longest_session_by_month: selectedDeviceAnalytics.longest_session_by_month ?? {},
         hourly_matrix: selectedDeviceAnalytics.hourly_matrix,
         total_sessions: selectedDeviceAnalytics.total_sessions,
         avg_session_mins: selectedDeviceAnalytics.avg_session_mins,
