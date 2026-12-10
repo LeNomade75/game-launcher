@@ -902,23 +902,31 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const handleInstallUpdate = async () => {
-    if (!availableUpdate) return;
-    if (!availableUpdate.download_url || !availableUpdate.asset_name) {
-      window.open(availableUpdate.release_url, "_blank", "noopener,noreferrer");
+  const handleCheckForUpdate = async (): Promise<UpdateCheckResult> => {
+    const result = await api.checkForUpdate();
+    setAvailableUpdate(result.update_available ? result : null);
+    return result;
+  };
+
+  const handleInstallUpdate = async (
+    targetUpdate: UpdateCheckResult | null = availableUpdate
+  ) => {
+    if (!targetUpdate) return;
+    if (!targetUpdate.download_url || !targetUpdate.asset_name) {
+      window.open(targetUpdate.release_url, "_blank", "noopener,noreferrer");
       return;
     }
     setInstallingUpdate(true);
     try {
       showToast(
         pick(
-          `Téléchargement de Game Launcher v${availableUpdate.latest_version}...`,
-          `Downloading Game Launcher v${availableUpdate.latest_version}...`
+          `Téléchargement de Game Launcher v${targetUpdate.latest_version}...`,
+          `Downloading Game Launcher v${targetUpdate.latest_version}...`
         )
       );
       await api.downloadAndInstallUpdate(
-        availableUpdate.download_url,
-        availableUpdate.asset_name
+        targetUpdate.download_url,
+        targetUpdate.asset_name
       );
       showToast(
         pick(
@@ -1136,6 +1144,9 @@ export default function App() {
               onAddCustomGame={handleAddCustomGame}
               onRemoveCustomGame={handleRemoveCustomGame}
               onImportPlaynite={handleImportPlaynite}
+              availableUpdate={availableUpdate}
+              onCheckForUpdate={handleCheckForUpdate}
+              onInstallUpdate={handleInstallUpdate}
               onRescanSteam={() => void loadLibrary()}
               onClose={() => setViewMode("hero")}
             />
