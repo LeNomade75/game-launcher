@@ -193,12 +193,14 @@ function DeltaBadge({ pct }: { pct: number | null }) {
    ------------------------------------------------------------------------- */
 export function ActivityKpiGrid({
   games,
+  localGames,
   dailyTotals,
   gameDailyMinutes,
   dailySessionCounts,
   palette,
 }: {
   games: Game[];
+  localGames: Game[];
   dailyTotals: Record<string, number>;
   gameDailyMinutes: Record<string, Record<string, number>>;
   dailySessionCounts: Record<string, number>;
@@ -272,8 +274,8 @@ export function ActivityKpiGrid({
   const avgActiveDay30 =
     activeDays30 > 0 ? Math.round(monthMins / activeDays30) : 0;
 
-  // Steam library totals and tracked-session totals describe overlapping
-  // playtime. Use the larger per-game source, never their sum.
+  // Playtime comes exclusively from the selected device buckets. Steam's
+  // account-wide lifetime counter must never leak into a device-specific view.
   const totalPlaytimeMins = useMemo(
     () =>
       games.reduce((sum, game) => {
@@ -281,13 +283,14 @@ export function ActivityKpiGrid({
           (total, minutes) => total + minutes,
           0
         );
-        return sum + Math.max(game.playtime_minutes || 0, tracked);
+        return sum + tracked;
       }, 0),
     [games, gameDailyMinutes]
   );
+  // Disk usage belongs to this installation, not to the selected remote device.
   const totalStorageBytes = useMemo(
-    () => games.reduce((sum, g) => sum + (g.size_on_disk || 0), 0),
-    [games]
+    () => localGames.reduce((sum, game) => sum + (game.size_on_disk || 0), 0),
+    [localGames]
   );
   const platformSummary = useMemo(() => {
     const counts = new Map<GameSource, number>();
@@ -303,9 +306,15 @@ export function ActivityKpiGrid({
 
   const top8Games = useMemo(() => {
     const items: Array<{ name: string; minutes: number }> = [...games]
-      .sort((a, b) => b.playtime_minutes - a.playtime_minutes)
-      .slice(0, 8)
-      .map((g) => ({ name: g.name, minutes: g.playtime_minutes }));
+      .map((game) => ({
+        name: game.name,
+        minutes: Object.values(gameDailyMinutes?.[game.id] ?? {}).reduce(
+          (total, minutes) => total + minutes,
+          0
+        ),
+      }))
+      .sort((a, b) => b.minutes - a.minutes)
+      .slice(0, 8);
     while (items.length < 8) {
       items.push({
         name: pick("Aucun jeu", "No game", "Sin juego", "Kein Spiel"),
@@ -313,7 +322,7 @@ export function ActivityKpiGrid({
       });
     }
     return items;
-  }, [games, pick]);
+  }, [games, gameDailyMinutes, pick]);
   const maxTop8 = Math.max(1, ...top8Games.map((g) => g.minutes));
 
   // Build 7-day SVG sparkline path (92 x 40 viewBox)
