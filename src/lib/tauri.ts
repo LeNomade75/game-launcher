@@ -33,8 +33,28 @@ export interface UpdateCheckResult {
   notes: string;
 }
 
+export interface SaveManagerStatus {
+  ludusavi_path: string | null;
+  ludusavi_version: string | null;
+  rclone_path: string | null;
+  rclone_version: string | null;
+}
+
+export interface SaveManagerCommandResult {
+  success: boolean;
+  exit_code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
 export const api = {
   getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
+  saveManagerStatus: () => invoke<SaveManagerStatus>("save_manager_status"),
+  saveManagerSetLudusaviPath: (path: string) =>
+    invoke<SaveManagerStatus>("save_manager_set_ludusavi_path", { path }),
+  saveManagerLaunchGui: () => invoke<void>("save_manager_launch_gui"),
+  saveManagerRun: (action: string, gameName?: string) =>
+    invoke<SaveManagerCommandResult>("save_manager_run", { action, gameName: gameName ?? null }),
   getSteamPath: () => invoke<string | null>("get_steam_path"),
   getEpicPath: () => invoke<string | null>("get_epic_path"),
   getGames: () => invoke<Game[]>("get_games"),
