@@ -885,7 +885,6 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         offset = offset.saturating_add(page_len);
     }
 
-    let mut synced_sessions = Vec::new();
     let mut imported = 0usize;
     let mut updated = 0usize;
     for row in remote_rows {
