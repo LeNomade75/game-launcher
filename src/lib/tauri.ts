@@ -60,6 +60,10 @@ export const api = {
     invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
       "game_launcher_sign_in", { email, password }
     ),
+  gameLauncherRestoreSession: () =>
+    invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
+      "game_launcher_restore_session"
+    ),
   gameLauncherAuthStatus: () =>
     invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
       "game_launcher_auth_status"
