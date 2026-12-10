@@ -6,6 +6,7 @@ on:
       - feature/multi-device-playtime
       - intergration-ludusavi
       - feature/playnite-import
+      - fix-statistiques-synchronisation
   pull_request:
     branches:
       - game-launcher-v2.0.0
