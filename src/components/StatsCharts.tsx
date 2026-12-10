@@ -195,15 +195,13 @@ export function ActivityKpiGrid({
   games,
   dailyTotals,
   gameDailyMinutes,
-  totalSessions,
-  avgSessionMins,
+  dailySessionCounts,
   palette,
 }: {
   games: Game[];
   dailyTotals: Record<string, number>;
   gameDailyMinutes: Record<string, Record<string, number>>;
-  totalSessions: number;
-  avgSessionMins: number;
+  dailySessionCounts: Record<string, number>;
   palette: AccentPalette;
 }) {
   const { pick, lang } = useI18n();
@@ -265,6 +263,10 @@ export function ActivityKpiGrid({
 
   const series30 = useMemo(() => getDailySeries(dailyTotals, 30), [dailyTotals]);
   const monthMins = series30.reduce((s, v) => s + v, 0);
+  const monthSessions = sumDaysInWindow(dailySessionCounts, 30);
+  const avgSessionMins30 =
+    monthSessions > 0 ? Math.round(monthMins / monthSessions) : 0;
+  const weekSessions = sumDaysInWindow(dailySessionCounts, 7);
   const activeDays30 = series30.filter((v) => v > 0).length;
   const activePct30 = Math.round((activeDays30 / 30) * 100);
   const avgActiveDay30 =
@@ -434,7 +436,7 @@ export function ActivityKpiGrid({
           <span className="text-[10px] font-mono text-white/40">
             {hoveredDay7 !== null
               ? days7Meta[hoveredDay7]?.short
-              : `${totalSessions} ${pick("sess.", "sess.", "ses.", "Sitz.")}`}
+              : `${weekSessions} ${pick("sess.", "sess.", "ses.", "Sitz.")}`}
           </span>
         </div>
 
@@ -573,7 +575,7 @@ export function ActivityKpiGrid({
                 <span>
                   {pick("Moy.", "Avg", "Prom.", "Ø")}{" "}
                   <span className="text-white/80 font-mono">
-                    {formatMinutesShort(avgSessionMins)}
+                    {formatMinutesShort(avgSessionMins30)}
                   </span>{" "}
                   / {pick("session", "session", "sesión", "Sitzung")}
                 </span>
