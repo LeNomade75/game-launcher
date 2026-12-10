@@ -474,8 +474,14 @@ pub fn launch_game(
     };
     #[cfg(not(target_os = "linux"))]
     let mut cmd = Command::new(path);
-    if let Some(parent) = path.parent() {
-        cmd.current_dir(parent);
+    let working_dir = settings.custom_games.iter()
+        .find(|g| g.id == id)
+        .and_then(|g| g.working_dir.as_deref())
+        .filter(|dir| Path::new(dir).is_dir())
+        .map(PathBuf::from)
+        .or_else(|| path.parent().map(PathBuf::from));
+    if let Some(dir) = working_dir {
+        cmd.current_dir(dir);
     }
     if let Some(ref extra) = custom_args {
         cmd.args(extra.split_whitespace());
@@ -1176,6 +1182,7 @@ pub fn add_custom_game(
         last_played: 0,
         playtime_minutes: 0,
         launch_args: None,
+        working_dir: None,
     };
 
     let mut settings = load_settings(&app);
@@ -1194,6 +1201,7 @@ struct PlayniteExportPayload { schema_version: u32, source: String, games: Vec<P
 struct PlayniteExportGame {
     id: String, name: String, is_custom_game: bool, executable_path: String,
     #[serde(default)] arguments: Option<String>,
+    #[serde(default)] working_directory: Option<String>,
     #[serde(default)] cover_path: Option<String>,
     #[serde(default)] background_path: Option<String>,
     #[serde(default)] playtime_seconds: u64,
@@ -1276,6 +1284,10 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
                     existing.launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
                     changed |= existing.launch_args.is_some();
                 }
+                if existing.working_dir.as_deref().unwrap_or("").is_empty() {
+                    existing.working_dir = game.working_directory.clone().filter(|v| !v.trim().is_empty());
+                    changed |= existing.working_dir.is_some();
+                }
                 if changed { result.enriched += 1; } else { result.skipped_duplicates += 1; }
             } else { result.skipped_duplicates += 1; }
             continue;
@@ -1290,6 +1302,7 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         settings.custom_games.push(CustomGame {
             id: id.clone(), name: game.name.trim().to_string(), exe_path, hero_url, cover_url,
             last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
+            working_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()),
         });
         known_paths.insert(path_key);
         if !title_key.is_empty() { known_titles.insert(title_key); }

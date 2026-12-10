@@ -77,6 +77,8 @@ pub struct CustomGame {
     pub playtime_minutes: u64,
     #[serde(default)]
     pub launch_args: Option<String>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
 }
 
 fn default_clip_hotkey() -> String {

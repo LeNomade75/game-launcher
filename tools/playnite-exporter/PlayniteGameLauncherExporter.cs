@@ -60,6 +60,7 @@ namespace GameLauncher.PlayniteExporter
                     isCustomGame = true,
                     executablePath = executable,
                     arguments = ReadString(action, "Arguments"),
+                    workingDirectory = ReadString(action, "WorkingDir"),
                     playtimeSeconds = game.Playtime,
                     lastActivity = game.LastActivity.HasValue
                         ? game.LastActivity.Value.ToUniversalTime().ToString("o")
@@ -76,8 +77,7 @@ namespace GameLauncher.PlayniteExporter
             PlayniteApi.Dialogs.ShowMessage(
                 exported.Count + " jeu(x) personnalisé(s) exporté(s).\n\n" +
                 "Dans Game Launcher, ouvrez Paramètres > Jeux locaux > Importer depuis Playnite " +
-                "et sélectionnez le fichier JSON créé.",
-                "Game Launcher"
+                "et sélectionnez le fichier JSON créé."
             );
         }
 
@@ -129,6 +129,7 @@ namespace GameLauncher.PlayniteExporter
             public bool isCustomGame { get; set; }
             public string executablePath { get; set; }
             public string arguments { get; set; }
+            public string workingDirectory { get; set; }
             public string coverPath { get; set; }
             public string backgroundPath { get; set; }
             public ulong playtimeSeconds { get; set; }
