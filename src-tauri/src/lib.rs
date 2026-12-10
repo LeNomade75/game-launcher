@@ -11,6 +11,7 @@ mod ocr;
 mod optimizer;
 mod overlay;
 mod platform;
+mod save_manager;
 mod steam_api;
 mod steam_local;
 mod storage;
@@ -179,6 +180,10 @@ pub fn run() {
             open_captures_folder,
             check_for_update,
             download_and_install_update,
+            save_manager::save_manager_status,
+            save_manager::save_manager_set_ludusavi_path,
+            save_manager::save_manager_launch_gui,
+            save_manager::save_manager_run,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
