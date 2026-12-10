@@ -338,7 +338,7 @@ export function SettingsView({
     const byId = new Map<string, Game>(games.map((game) => [game.id, { ...game }]));
     for (const session of activityAnalytics.recent_sessions ?? []) {
       const current = byId.get(session.game_id);
-      const isSteamId = /^\\d+$/.test(session.game_id);
+      const isSteamId = /^\d+$/.test(session.game_id);
       const sessionName = session.game_name?.trim();
       const resolvedName =
         sessionName && sessionName !== `Jeu ${session.game_id}`
@@ -347,7 +347,7 @@ export function SettingsView({
       if (current) {
         byId.set(session.game_id, {
           ...current,
-          name: current.name && !/^Jeu \\d+$/.test(current.name) ? current.name : resolvedName,
+          name: current.name && !/^Jeu \d+$/.test(current.name) ? current.name : resolvedName,
           hero_url: current.hero_url || session.hero_url || "",
           logo_url: current.logo_url || session.logo_url || "",
           cover_url: current.cover_url || session.cover_url || "",
