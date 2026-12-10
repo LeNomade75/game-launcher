@@ -12,6 +12,7 @@ export type GameSource =
   | "ea"
   | "gog"
   | "xbox"
+  | "playnite"
   | "local";
 export type ProfileStatusMode = "auto" | "online" | "busy" | "away" | "offline";
 export type ProfileAccentRing =
