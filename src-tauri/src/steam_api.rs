@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::models::{
     GameAchievementsSummary, GameDetails, SteamAchievementItem, SteamProfile, SteamSocialData,
 };
