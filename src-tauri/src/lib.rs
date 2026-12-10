@@ -264,6 +264,8 @@ pub fn run() {
             save_manager::save_manager_set_ludusavi_path,
             save_manager::save_manager_install_ludusavi,
             save_manager::download_playnite_exporter,
+            save_manager::save_manager_install_ludusavi,
+            save_manager::download_playnite_exporter,
             save_manager::save_manager_launch_gui,
             save_manager::save_manager_run,
         ])
