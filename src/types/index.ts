@@ -119,7 +119,18 @@ export interface LauncherPreferences {
   language?: AppLanguage;
 }
 
+export interface CloudSyncSettings {
+  sync_mode: "local" | "custom";
+  supabase_url: string;
+  supabase_anon_key: string;
+  device_name: string;
+}
+
 export interface AppSettings {
+  sync_mode?: "local" | "custom";
+  supabase_url?: string;
+  supabase_anon_key?: string;
+  device_name?: string;
   steam_api_key: string;
   steam_id: string;
   favorites: string[];
