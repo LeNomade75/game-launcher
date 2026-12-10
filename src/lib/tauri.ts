@@ -76,6 +76,9 @@ export const api = {
   stopGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("stop_game", { id, source, exePath }),
   getSettings: () => invoke<AppSettings>("get_settings"),
+  getAutostartEnabled: () => invoke<boolean>("get_autostart_enabled"),
+  setAutostartEnabled: (enabled: boolean) =>
+    invoke<boolean>("set_autostart_enabled", { enabled }),
   updateCloudSyncSettings: (config: import("../types").CloudSyncSettings) =>
     invoke<AppSettings>("update_cloud_sync_settings", { config }),
   testSupabaseConnection: (url: string, anonKey: string) =>

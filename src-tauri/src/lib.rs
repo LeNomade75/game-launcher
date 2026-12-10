@@ -37,6 +37,19 @@ use commands::{
 };
 use tauri_plugin_global_shortcut::ShortcutState;
 use tauri_plugin_deep_link::DeepLinkExt;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager, WindowEvent,
+};
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -52,6 +65,10 @@ pub fn run() {
                 })
                 .build(),
         )
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--background"]),
+        ))
         .setup(|app| {
             let deep_link_handle = app.handle().clone();
             if let Some(urls) = app.deep_link().get_current()? {
@@ -69,6 +86,60 @@ pub fn run() {
             });
             let handle = app.handle().clone();
             let settings = storage::load_settings(&handle);
+
+            // Keep the process alive when the main window is closed. The tray
+            // remains available on the macOS menu bar and Windows notification area.
+            let (open_label, quit_label) = match settings.language.as_str() {
+                "fr" => ("Ouvrir Game Launcher", "Quitter Game Launcher"),
+                "es" => ("Abrir Game Launcher", "Salir de Game Launcher"),
+                "de" => ("Game Launcher öffnen", "Game Launcher beenden"),
+                _ => ("Open Game Launcher", "Quit Game Launcher"),
+            };
+            let open_item = MenuItem::with_id(app, "show", open_label, true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("Game Launcher")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => show_main_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let tray = tray_builder.build(app)?;
+            app.manage(tray);
+
+            if let Some(window) = app.get_webview_window("main") {
+                let close_window = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = close_window.hide();
+                    }
+                });
+
+                // The autostart plugin registers --background so login launches
+                // keep the UI hidden until the user clicks the tray/menu-bar icon.
+                if std::env::args().any(|arg| arg == "--background") {
+                    let _ = window.hide();
+                }
+            }
+
             let _ = capture::sync_global_shortcuts(&handle, &settings.capture);
             // Restore the saved Supabase refresh token on every launch. The
             // refresh lock in auth.rs prevents races with the background watcher.
@@ -158,6 +229,8 @@ pub fn run() {
             install_dota2_gsi,
             list_audio_devices,
             get_platform_info,
+            commands::get_autostart_enabled,
+            commands::set_autostart_enabled,
             debug_log,
             get_debug_log_path,
             get_replay_status,
