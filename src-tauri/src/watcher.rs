@@ -108,7 +108,9 @@ fn stable_identity_hash(parts: &[&str]) -> String {
 }
 
 pub(crate) fn local_session_identity(device_id: &str, game_id: &str, started_at: u64) -> String {
-    stable_identity_hash(&[device_id, game_id, &started_at.to_string()])
+    // The prefix distinguishes genuine Game Launcher watcher sessions from legacy
+    // sessions previously reconstructed from Steam process logs.
+    format!("gl_{}", stable_identity_hash(&[device_id, game_id, &started_at.to_string()]))
 }
 
 struct OcrJob {
