@@ -311,6 +311,19 @@ export function SettingsView({
   const [deviceName, setDeviceName] = useState(settings.device_name ?? "Mon PC");
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [selectedDeviceId, setSelectedDeviceId] = useState("all");
+  const selectedDeviceAnalytics = analytics.device_analytics?.find((device) => device.device_id === selectedDeviceId);
+  const activityAnalytics: PlaytimeAnalytics = selectedDeviceAnalytics
+    ? {
+        ...analytics,
+        daily_totals: selectedDeviceAnalytics.daily_totals,
+        game_daily_minutes: selectedDeviceAnalytics.game_daily_minutes,
+        hourly_matrix: selectedDeviceAnalytics.hourly_matrix,
+        total_sessions: selectedDeviceAnalytics.total_sessions,
+        avg_session_mins: selectedDeviceAnalytics.avg_session_mins,
+        recent_sessions: selectedDeviceAnalytics.recent_sessions,
+      }
+    : analytics;
 
   useEffect(() => {
     setSyncMode(settings.sync_mode ?? "local");
@@ -580,12 +593,24 @@ export function SettingsView({
                     {pick("Exporter CSV", "Export CSV", "Exportar CSV", "CSV exportieren")}
                   </button>
                 </div>
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white/[0.05] border border-white/[0.08] p-3">
+                  <span className="text-xs font-semibold text-white/55 mr-1">Appareil</span>
+                  <button type="button" onClick={() => setSelectedDeviceId("all")} className={`rounded-full px-3.5 py-2 text-xs font-semibold transition ${selectedDeviceId === "all" ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/65 hover:text-white"}`}>Tous les appareils</button>
+                  {(analytics.device_analytics ?? []).map((device) => (
+                    <button key={device.device_id} type="button" onClick={() => setSelectedDeviceId(device.device_id)} className={`rounded-full px-3.5 py-2 text-xs font-semibold transition ${selectedDeviceId === device.device_id ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/65 hover:text-white"}`}>
+                      {device.device_name}
+                    </button>
+                  ))}
+                  {(!analytics.device_analytics || analytics.device_analytics.length === 0) && (
+                    <span className="text-xs text-white/35">Les appareils apparaîtront après l'enregistrement de nouvelles sessions.</span>
+                  )}
+                </div>
                 {/* 4 Editorial Mini-Chart KPI Cards (Frosted Glass + Interactive) */}
                 <ActivityKpiGrid
                   games={games}
-                  dailyTotals={analytics.daily_totals}
-                  totalSessions={analytics.total_sessions}
-                  avgSessionMins={analytics.avg_session_mins}
+                  dailyTotals={activityAnalytics.daily_totals}
+                  totalSessions={activityAnalytics.total_sessions}
+                  avgSessionMins={activityAnalytics.avg_session_mins}
                   palette={settings.accent_palette ?? "mono"}
                 />
 
@@ -593,7 +618,7 @@ export function SettingsView({
                 <div ref={perGameChartRef}>
                   <PerGameInteractiveChart
                     games={games}
-                    gameDailyMinutes={analytics.game_daily_minutes}
+                    gameDailyMinutes={activityAnalytics.game_daily_minutes}
                     palette={settings.accent_palette ?? "mono"}
                   />
                 </div>
@@ -601,7 +626,7 @@ export function SettingsView({
                 {/* Monthly Wrapped Recap Card */}
                 <MonthlyWrappedCard
                   games={games}
-                  analytics={analytics}
+                  analytics={activityAnalytics}
                   palette={settings.accent_palette ?? "mono"}
                 />
 
@@ -609,7 +634,7 @@ export function SettingsView({
                 <div className="rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/[0.08] p-5">
                   <ActivityHeatmap
                     games={games}
-                    dailyMinutes={analytics.daily_totals}
+                    dailyMinutes={activityAnalytics.daily_totals}
                     palette={settings.accent_palette ?? "mono"}
                   />
                 </div>
@@ -617,8 +642,8 @@ export function SettingsView({
                 {/* 180-deg Tick-Mark Activity Performance Gauge (moved below calendar) */}
                 <ActivityPerformanceGauge
                   games={games}
-                  dailyTotals={analytics.daily_totals}
-                  gameDailyMinutes={analytics.game_daily_minutes}
+                  dailyTotals={activityAnalytics.daily_totals}
+                  gameDailyMinutes={activityAnalytics.game_daily_minutes}
                   palette={settings.accent_palette ?? "mono"}
                   onSeeDetails={() =>
                     perGameChartRef.current?.scrollIntoView({ behavior: "smooth" })
@@ -629,7 +654,7 @@ export function SettingsView({
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                   <div className="lg:col-span-7">
                     <PlaytimeByHourHeatmap
-                      hourlyMatrix={analytics.hourly_matrix}
+                      hourlyMatrix={activityAnalytics.hourly_matrix}
                       palette={settings.accent_palette ?? "mono"}
                     />
                   </div>
@@ -643,7 +668,7 @@ export function SettingsView({
 
                 {/* Real Timestamped Sessions Timeline */}
                 <RecentSessionsList
-                  sessions={analytics.recent_sessions}
+                  sessions={activityAnalytics.recent_sessions}
                   games={games}
                 />
               </div>
