@@ -335,12 +335,23 @@ export function SettingsView({
   useEffect(() => {
     if (tab !== "account") return;
     let active = true;
+    // Explicitly restore the OS-vault session when opening Account settings;
+    // the status-only command cannot restore a session after a process restart.
+    void api.gameLauncherRestoreSession()
+      .then((status) => {
+        if (active) {
+          setAuthStatus(status);
+          setAuthNotice(null);
+        }
+      })
+      .catch((error) => {
+        if (active) setAuthNotice(String(error));
+      });
     const refresh = () => {
       void api.gameLauncherAuthStatus().then((status) => {
         if (active) setAuthStatus(status);
       }).catch(() => {});
     };
-    refresh();
     const timer = window.setInterval(refresh, 1500);
     return () => { active = false; window.clearInterval(timer); };
   }, [tab]);
