@@ -152,21 +152,6 @@ export default function SaveManagerPanel() {
     finally { setBusy(false); }
   };
 
-  const backupSelected = async () => {
-    if (!selected.length) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      for (const name of selected) {
-        const response = await api.saveManagerRun("backup", name);
-        setResult(response);
-        if (!response.success) throw new Error(`${name}: ${response.stderr || "échec de la sauvegarde"}`);
-      }
-      await loadGames();
-    } catch (error) { setNotice(String(error)); }
-    finally { setBusy(false); }
-  };
-
   const runSelectedModeAction = async (preview: boolean) => {
     if (!selected.length) return;
     if (mode === "restore" && !preview && !window.confirm(pick(
