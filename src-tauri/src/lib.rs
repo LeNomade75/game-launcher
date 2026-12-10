@@ -56,6 +56,7 @@ fn show_main_window(app: &tauri::AppHandle) {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -262,8 +263,6 @@ pub fn run() {
             download_and_install_update,
             save_manager::save_manager_status,
             save_manager::save_manager_set_ludusavi_path,
-            save_manager::save_manager_install_ludusavi,
-            save_manager::download_playnite_exporter,
             save_manager::save_manager_install_ludusavi,
             save_manager::download_playnite_exporter,
             save_manager::save_manager_launch_gui,
