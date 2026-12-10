@@ -1753,7 +1753,9 @@ export function RecentSessionsList({
                 <GameThumb game={g} imageUrl={s.cover_url} fallbackImageUrl={s.icon_url} alt={s.game_name} className="w-9 h-9 rounded-lg" />
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-white truncate">
-                    {g?.name ?? s.game_name}
+                    {s.game_name && !/^\d+$/.test(s.game_name) && s.game_name !== `Jeu ${s.game_id}`
+                      ? s.game_name
+                      : g?.name ?? s.game_name}
                   </div>
                   <div className="text-[11px] text-white/45 flex items-center gap-1">
                     <Clock3 className="w-3 h-3" />
@@ -1879,7 +1881,9 @@ export function MonthlyWrappedCard({
         perGame.push({
           game: g,
           id: gameId,
-          name: g?.name ?? sessionMeta?.game_name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`,
+          name: sessionMeta?.game_name && !/^\d+$/.test(sessionMeta.game_name) && sessionMeta.game_name !== `Jeu ${gameId}`
+            ? sessionMeta.game_name
+            : g?.name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`,
           mins: gm,
           heroUrl: sessionMeta?.hero_url || "",
           coverUrl: sessionMeta?.cover_url || "",
