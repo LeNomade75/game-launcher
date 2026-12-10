@@ -254,6 +254,15 @@ export interface PlaySession {
   started_at: number;
 }
 
+export interface GameActivityMetadata {
+  game_name: string;
+  hero_url: string;
+  logo_url: string;
+  cover_url: string;
+  icon_url: string;
+  last_played: number;
+}
+
 export interface DevicePlaytimeAnalytics {
   device_id: string;
   device_name: string;
@@ -263,6 +272,7 @@ export interface DevicePlaytimeAnalytics {
   total_sessions: number;
   avg_session_mins: number;
   recent_sessions: PlaySession[];
+  game_metadata?: Record<string, GameActivityMetadata>;
 }
 
 export interface PlaytimeAnalytics {
@@ -273,6 +283,9 @@ export interface PlaytimeAnalytics {
   avg_session_mins: number;
   recent_sessions: PlaySession[];
   device_analytics?: DevicePlaytimeAnalytics[];
+  game_metadata?: Record<string, GameActivityMetadata>;
+  current_device_id?: string;
+  current_device_name?: string;
 }
 
 export interface DiscordRpcStatus {
