@@ -448,6 +448,12 @@ pub struct ReplayStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaySession {
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub device_id: String,
+    #[serde(default)]
+    pub device_name: String,
     pub game_id: String,
     pub game_name: String,
     pub date: String,
