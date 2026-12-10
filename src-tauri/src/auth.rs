@@ -637,7 +637,13 @@ fn build_local_device_game_stats(
             device_id: device_id.to_string(),
             game_id: session.game_id.clone(),
             game_name: session.game_name.clone(),
-            source: if session.game_id.parse::<u32>().is_ok() { "steam" } else { "local" }.to_string(),
+            source: if session.game_id.parse::<u32>().is_ok() {
+                "steam".to_string()
+            } else if session.game_id.starts_with("playnite_") {
+                "playnite".to_string()
+            } else {
+                "local".to_string()
+            },
             playtime_minutes: 0,
             playtime_2weeks_minutes: 0,
             last_played: 0,
@@ -661,8 +667,8 @@ fn build_local_device_game_stats(
         if entry.icon_url.is_empty() { entry.icon_url = public_art_url(&session.icon_url); }
     }
 
-    // Non-Steam lifetime fallback is derived only from explicitly tracked
-    // Game Launcher sessions. Steam games keep the localconfig lifetime counter.
+    // Only device-owned local launchers use watcher sessions as a lifetime fallback.
+    // Steam and imported Playnite totals are already cumulative shared snapshots.
     for (game_id, tracked_minutes) in launcher_session_minutes {
         if active_game_ids.contains(&game_id) { continue; }
         let entry = stats.entry(game_id.clone()).or_insert_with(|| CloudDeviceGameStat {
@@ -671,7 +677,13 @@ fn build_local_device_game_stats(
             game_id: game_id.clone(),
             game_name: by_id.get(&game_id).map(|game| game.name.clone())
                 .unwrap_or_else(|| format!("Jeu {game_id}")),
-            source: if game_id.parse::<u32>().is_ok() { "steam" } else { "local" }.to_string(),
+            source: if game_id.parse::<u32>().is_ok() {
+                "steam".to_string()
+            } else if game_id.starts_with("playnite_") {
+                "playnite".to_string()
+            } else {
+                "local".to_string()
+            },
             playtime_minutes: 0,
             playtime_2weeks_minutes: 0,
             last_played: 0,
@@ -681,7 +693,7 @@ fn build_local_device_game_stats(
             icon_url: String::new(),
             captured_at: now,
         });
-        if entry.source != "steam" {
+        if entry.source != "steam" && entry.source != "playnite" {
             entry.playtime_minutes = entry.playtime_minutes.max(tracked_minutes);
         }
         entry.captured_at = now;
