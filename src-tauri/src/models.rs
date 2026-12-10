@@ -518,6 +518,8 @@ pub struct DevicePlaytimeAnalytics {
     pub avg_session_mins: u32,
     pub recent_sessions: Vec<PlaySession>,
     #[serde(default)]
+    pub longest_session_by_month: HashMap<String, PlaySession>,
+    #[serde(default)]
     pub game_metadata: HashMap<String, GameActivityMetadata>,
 }
 
@@ -531,6 +533,8 @@ pub struct PlaytimeAnalytics {
     pub total_sessions: usize,
     pub avg_session_mins: u32,
     pub recent_sessions: Vec<PlaySession>,
+    #[serde(default)]
+    pub longest_session_by_month: HashMap<String, PlaySession>,
     #[serde(default)]
     pub device_analytics: Vec<DevicePlaytimeAnalytics>,
     #[serde(default)]
