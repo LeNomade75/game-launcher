@@ -1813,9 +1813,11 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             total_session_mins = total_session_mins.saturating_add(sess.duration_mins as u64);
             analytics.total_sessions += 1;
         }
-        if !is_steam_app_id {
-            analytics.recent_sessions.push(sess);
-        }
+        // Keep Steam sessions in the global recent-session feed for their
+        // synced names/artwork and cross-device catalogue enrichment. They are
+        // still excluded from aggregate minutes above to avoid double counting
+        // Steam's authoritative local history.
+        analytics.recent_sessions.push(sess);
     }
 
     for (game_id, day_map) in settings.game_daily_playtime {
