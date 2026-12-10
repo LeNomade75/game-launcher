@@ -170,13 +170,15 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         let size_on_disk = fs::metadata(&custom.exe_path).map(|m| m.len()).unwrap_or(0);
         let hero_url = custom.hero_url.unwrap_or_default();
         let cover_url = custom.cover_url.unwrap_or_default();
+        // Capture the source before moving the stable custom-game ID into Game.
+        let is_playnite_import = custom.id.starts_with("playnite_");
         games.push(Game {
             id: custom.id,
             appid: None,
             name: custom.name,
             // Playnite imports keep their stable Playnite UUID so totals can be
             // deduplicated across PCs just like account-synchronized Steam totals.
-            source: if custom.id.starts_with("playnite_") { "playnite".to_string() } else { "local".to_string() },
+            source: if is_playnite_import { "playnite".to_string() } else { "local".to_string() },
             size_on_disk,
             last_played: custom.last_played,
             playtime_minutes: custom.playtime_minutes,
