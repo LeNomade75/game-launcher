@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -61,6 +62,29 @@ struct NoticePayload {
 }
 
 type CooldownGuard = Arc<Mutex<Option<Instant>>>;
+
+// Stable, installation-independent device label used to group sessions across restarts.
+// A machine/user rename intentionally creates a new device identity.
+fn local_device_identity() -> (String, String) {
+    let name = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "Game Launcher PC".to_string());
+    let user = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_default();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    name.to_ascii_lowercase().hash(&mut hasher);
+    user.to_ascii_lowercase().hash(&mut hasher);
+    (format!("{:016x}", hasher.finish()), name)
+}
+
+fn local_session_identity(device_id: &str, game_id: &str, started_at: u64) -> String {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    device_id.hash(&mut hasher);
+    game_id.hash(&mut hasher);
+    started_at.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
 
 struct OcrJob {
     ts_path: PathBuf,
@@ -964,7 +988,11 @@ pub fn start_background_watcher(app: AppHandle) {
                             {
                                 existing.duration_mins = existing.duration_mins.saturating_add(1);
                             } else {
+                                let (device_id, device_name) = local_device_identity();
                                 settings.tracked_sessions.push(PlaySession {
+                                    session_id: local_session_identity(&device_id, id, *started_at),
+                                    device_id,
+                                    device_name,
                                     game_id: id.clone(),
                                     game_name: gname.clone(),
                                     date: s_date.clone(),
