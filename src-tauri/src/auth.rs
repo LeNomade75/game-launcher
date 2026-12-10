@@ -684,9 +684,12 @@ fn build_local_device_game_stats(
 
     for stat in stats.values_mut() {
         stat.user_id.clear();
-        if stat.game_name.is_empty() {
-            stat.game_name = by_id.get(&stat.game_id).map(|game| game.name.clone())
-                .unwrap_or_else(|| format!("Jeu {}", stat.game_id));
+        if stat.game_name.trim().is_empty()
+            || stat.game_name.starts_with("AppID ")
+            || stat.game_name.starts_with("Jeu ") {
+            stat.game_name = settings.steam_app_name_cache.get(&stat.game_id).cloned()
+                .or_else(|| by_id.get(&stat.game_id).map(|game| game.name.clone()))
+                .unwrap_or_else(|| format!("AppID {}", stat.game_id));
         }
     }
     let mut out: Vec<_> = stats.into_values().collect();
@@ -850,6 +853,13 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         if let Some(hero) = settings.custom_heroes.get(&item.game_id) {
             let url = public_art_url(hero);
             if !url.is_empty() { item.hero_url = url; }
+        }
+        if let Some(cached_name) = settings.steam_app_name_cache.get(&item.game_id) {
+            if item.game_name.trim().is_empty()
+                || item.game_name.starts_with("AppID ")
+                || item.game_name.starts_with("Jeu ") {
+                item.game_name = cached_name.clone();
+            }
         }
         if let Some(game) = local_by_id.get(&item.game_id) {
             if !game.name.trim().is_empty() { item.game_name = game.name.clone(); }
