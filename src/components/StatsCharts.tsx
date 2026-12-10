@@ -56,13 +56,17 @@ export function AnimatedCount({
 
 function GameThumb({
   game,
+  imageUrl,
+  alt,
   className = "w-9 h-9 rounded-xl",
 }: {
   game: Game | undefined;
+  imageUrl?: string;
+  alt?: string;
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const src = game ? resolveImageSrc(game.cover_url || game.icon_url) : "";
+  const src = resolveImageSrc(imageUrl || game?.cover_url || game?.icon_url || "");
 
   useEffect(() => {
     setFailed(false);
@@ -72,10 +76,10 @@ function GameThumb({
     <div
       className={`${className} overflow-hidden bg-white/10 shrink-0 flex items-center justify-center`}
     >
-      {game ? (
+      {game || src ? (
         <img
-          src={src && !failed ? src : fallbackArt(game)}
-          alt={game.name}
+          src={src && !failed ? src : game ? fallbackArt(game) : ""}
+          alt={alt || game?.name || ""}
           loading="lazy"
           decoding="async"
           onError={() => setFailed(true)}
@@ -1743,7 +1747,7 @@ export function RecentSessionsList({
               className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.03] px-3 py-2.5"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <GameThumb game={g} className="w-9 h-9 rounded-lg" />
+                <GameThumb game={g} imageUrl={s.cover_url || s.icon_url} alt={s.game_name} className="w-9 h-9 rounded-lg" />
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-white truncate">
                     {g?.name ?? s.game_name}
@@ -1864,7 +1868,7 @@ export function MonthlyWrappedCard({
         perGame.push({
           game: g,
           id: gameId,
-          name: g?.name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`,
+          name: g?.name ?? analytics.recent_sessions.find((session) => session.game_id === gameId)?.game_name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`,
           mins: gm,
         });
       }
