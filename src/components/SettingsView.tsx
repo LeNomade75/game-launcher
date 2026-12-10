@@ -757,7 +757,7 @@ export function SettingsView({
                         </div>
                       )}
                       {authNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{authNotice}</div>}
-                      <p className="text-[11px] leading-relaxed text-white/40">La session reste en mémoire pendant l’exécution de l’application. Quand vous êtes connecté, les appareils et l’historique de jeu sont synchronisés automatiquement toutes les 30 secondes.</p>
+                      <p className="text-[11px] leading-relaxed text-white/40">La session est conservée dans le coffre sécurisé du système et renouvelée automatiquement. Les appareils et l’historique de jeu se synchronisent toutes les 30 secondes.</p>
                     </div>
                   )}
                   {syncNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{syncNotice}</div>}
