@@ -903,6 +903,7 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
 
     let mut imported = 0usize;
     let mut updated = 0usize;
+    let mut remote_sessions = Vec::new();
     for row in remote_rows {
         let Ok(started) = chrono::DateTime::parse_from_rfc3339(&row.started_at) else { continue; };
         let started_at = started.timestamp().max(0) as u64;
@@ -950,19 +951,24 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
             duration_mins,
             started_at,
         };
-        if let Some(existing) = settings.synced_sessions.iter_mut()
+        if let Some(existing) = settings.synced_sessions.iter()
             .find(|current| current.session_id == session.session_id) {
             if existing.duration_mins != session.duration_mins
                 || existing.device_id != session.device_id
-                || existing.game_name != session.game_name {
-                *existing = session;
+                || existing.game_name != session.game_name
+                || existing.started_at != session.started_at
+                || existing.date != session.date
+                || existing.device_name != session.device_name {
                 updated += 1;
             }
         } else {
-            settings.synced_sessions.push(session);
             imported += 1;
         }
+        remote_sessions.push(session);
     }
+    // The full cloud pull is authoritative for remote devices. Replacing the cache
+    // also removes remote sessions that no longer exist in the cloud database.
+    settings.synced_sessions = remote_sessions;
 
     // Pull other devices' cumulative snapshots separately from their dated sessions.
     let mut remote_stats = Vec::<CloudDeviceGameStatRow>::new();
