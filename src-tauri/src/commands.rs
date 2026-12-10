@@ -2102,8 +2102,15 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             }
         }
         for (game_id, minutes) in session_minutes_by_game {
-            let lifetime = device.game_lifetime_minutes.entry(game_id).or_insert(0);
-            *lifetime = (*lifetime).max(minutes);
+            // Steam lifetime totals must remain the localconfig/cloud snapshot value.
+            // Session totals are a lifetime fallback only for non-Steam launchers.
+            let is_steam = device.game_metadata.get(&game_id)
+                .map(|metadata| metadata.source == "steam")
+                .unwrap_or_else(|| game_id.parse::<u32>().is_ok());
+            if !is_steam {
+                let lifetime = device.game_lifetime_minutes.entry(game_id).or_insert(0);
+                *lifetime = (*lifetime).max(minutes);
+            }
         }
         if device.total_sessions > 0 {
             device.avg_session_mins =
