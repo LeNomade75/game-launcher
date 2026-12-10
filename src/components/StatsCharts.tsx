@@ -185,12 +185,14 @@ function DeltaBadge({ pct }: { pct: number | null }) {
 export function ActivityKpiGrid({
   games,
   dailyTotals,
+  gameDailyMinutes,
   totalSessions,
   avgSessionMins,
   palette,
 }: {
   games: Game[];
   dailyTotals: Record<string, number>;
+  gameDailyMinutes: Record<string, Record<string, number>>;
   totalSessions: number;
   avgSessionMins: number;
   palette: AccentPalette;
@@ -252,9 +254,18 @@ export function ActivityKpiGrid({
   const avgActiveDay30 =
     activeDays30 > 0 ? Math.round(monthMins / activeDays30) : 0;
 
+  // Steam library totals and tracked-session totals describe overlapping
+  // playtime. Use the larger per-game source, never their sum.
   const totalPlaytimeMins = useMemo(
-    () => games.reduce((sum, g) => sum + (g.playtime_minutes || 0), 0),
-    [games]
+    () =>
+      games.reduce((sum, game) => {
+        const tracked = Object.values(gameDailyMinutes?.[game.id] ?? {}).reduce(
+          (total, minutes) => total + minutes,
+          0
+        );
+        return sum + Math.max(game.playtime_minutes || 0, tracked);
+      }, 0),
+    [games, gameDailyMinutes]
   );
   const totalStorageBytes = useMemo(
     () => games.reduce((sum, g) => sum + (g.size_on_disk || 0), 0),
