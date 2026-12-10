@@ -50,6 +50,7 @@ export default function SaveManagerPanel() {
   const [selected, setSelected] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<"name" | "status">("status");
+  const [mode, setMode] = useState<"backup" | "restore">("backup");
   const [busy, setBusy] = useState(false);
   const [loadingGames, setLoadingGames] = useState(false);
   const [result, setResult] = useState<SaveManagerCommandResult | null>(null);
@@ -166,6 +167,26 @@ export default function SaveManagerPanel() {
     finally { setBusy(false); }
   };
 
+  const runSelectedModeAction = async (preview: boolean) => {
+    if (!selected.length) return;
+    if (mode === "restore" && !preview && !window.confirm(pick(
+      `Restaurer les sauvegardes de ${selected.length} jeu(x) sélectionné(s) ? Les fichiers correspondants pourront être remplacés.`,
+      `Restore backups for ${selected.length} selected game(s)? Matching files may be overwritten.`
+    ))) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      for (const name of selected) {
+        const action = preview ? (mode === "backup" ? "preview-backup" : "preview-restore") : mode;
+        const response = await api.saveManagerRun(action, name);
+        setResult(response);
+        if (!response.success) throw new Error(`${name}: ${response.stderr || "Ludusavi command failed"}`);
+      }
+      if (!preview) await loadGames();
+    } catch (error) { setNotice(String(error)); }
+    finally { setBusy(false); }
+  };
+
   const visibleGames = useMemo(() => {
     const query = filter.trim().toLocaleLowerCase();
     return games.filter(game => game.name.toLocaleLowerCase().includes(query))
@@ -210,10 +231,21 @@ export default function SaveManagerPanel() {
 
     <section className="rounded-3xl border border-white/[0.08] bg-white/[0.035] p-5 sm:p-6">
       <SectionHeading eyebrow="01 / Ludusavi" title={pick("Bibliothèque des sauvegardes", "Save library")} description={pick("Sélectionnez un ou plusieurs jeux pour lancer une sauvegarde. Chaque ligne affiche le statut détecté par Ludusavi et le nombre de sauvegardes disponibles.", "Select one or more games to back them up. Each row shows Ludusavi's detected status and the number of available backups.")} />
-      <div className="mt-5 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[180px] flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/30" /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder={pick("Rechercher un jeu…", "Search games…")} className="h-10 w-full rounded-xl border border-white/10 bg-black/25 pl-9 pr-3 text-xs text-white outline-none placeholder:text-white/25 focus:border-white/30" /></div>
-        <select value={sort} onChange={e => setSort(e.target.value as "name" | "status")} className="h-10 rounded-xl border border-white/10 bg-zinc-900 px-3 text-xs text-white"><option value="status">{pick("Trier : statut", "Sort: status")}</option><option value="name">{pick("Trier : nom", "Sort: name")}</option></select>
-        <ActionButton onClick={() => void backupSelected()} disabled={!selected.length || busy}><Save className="h-3.5 w-3.5" /> {pick("Sauvegarder la sélection", "Back up selected")} ({selected.length})</ActionButton>
+      <div className="mt-5 flex flex-col gap-3">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setMode("backup")} aria-pressed={mode === "backup"} className={`rounded-xl border px-5 py-2.5 text-[11px] font-bold uppercase tracking-wider transition ${mode === "backup" ? "border-violet-500 bg-violet-500/80 text-white" : "border-violet-500/70 bg-transparent text-white/75 hover:bg-violet-500/10"}`}>Backup mode</button>
+          <button type="button" onClick={() => setMode("restore")} aria-pressed={mode === "restore"} className={`rounded-xl border px-5 py-2.5 text-[11px] font-bold uppercase tracking-wider transition ${mode === "restore" ? "border-violet-500 bg-violet-500/80 text-white" : "border-violet-500/70 bg-transparent text-white/75 hover:bg-violet-500/10"}`}>Restore mode</button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ActionButton onClick={() => void runSelectedModeAction(true)} disabled={!selected.length || busy}><Search className="h-3.5 w-3.5" /> Preview ({selected.length})</ActionButton>
+          <ActionButton onClick={() => void runSelectedModeAction(false)} disabled={!selected.length || busy}>{mode === "backup" ? <Save className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}{mode === "backup" ? "Back up" : "Restore"} ({selected.length})</ActionButton>
+          <div className="relative min-w-[180px] flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/30" /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder={pick("Rechercher un jeu…", "Search games…")} className="h-10 w-full rounded-xl border border-white/10 bg-black/25 pl-9 pr-3 text-xs text-white outline-none placeholder:text-white/25 focus:border-white/30" /></div>
+          <select value={sort} onChange={e => setSort(e.target.value as "name" | "status")} className="h-10 rounded-xl border border-white/10 bg-zinc-900 px-3 text-xs text-white"><option value="status">{pick("Trier : statut", "Sort: status")}</option><option value="name">{pick("Trier : nom", "Sort: name")}</option></select>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ActionButton secondary onClick={() => void run("backups")} disabled={!available || busy}>{pick("Lister les sauvegardes", "List backups")}</ActionButton>
+          <ActionButton secondary onClick={() => void run("manifest-update")} disabled={!available || busy}><RefreshCw className="h-3.5 w-3.5" /> {pick("Actualiser le manifest", "Update manifest")}</ActionButton>
+        </div>
       </div>
       <div className="mt-3 overflow-hidden rounded-2xl border border-white/[0.08]">
         <div className="flex items-center gap-3 border-b border-white/[0.08] bg-black/20 px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-white/40">
