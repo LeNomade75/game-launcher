@@ -55,6 +55,7 @@ export default function SaveManagerPanel() {
   const [loadingGames, setLoadingGames] = useState(false);
   const [result, setResult] = useState<SaveManagerCommandResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [installingLudusavi, setInstallingLudusavi] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -113,6 +114,23 @@ export default function SaveManagerPanel() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  const installLudusavi = async () => {
+    setInstallingLudusavi(true);
+    setNotice(null);
+    try {
+      const next = await api.saveManagerInstallLudusavi();
+      setStatus(next);
+      setNotice(pick("Ludusavi est installé et son manifeste a été initialisé.", "Ludusavi is installed and its manifest has been initialized."));
+    } catch (error) {
+      setNotice(String(error));
+      await refresh();
+    } finally {
+      setInstallingLudusavi(false);
+    }
+  };
+
+
 
   const chooseExecutable = async () => {
     const selectedPath = await open({ multiple: false, title: pick("Sélectionner l'exécutable Ludusavi", "Select the Ludusavi executable") });
@@ -202,7 +220,7 @@ export default function SaveManagerPanel() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-black/20 p-4">
           <div className="min-w-0"><div className="break-all text-xs font-semibold text-white">{status?.ludusavi_path || pick("Aucun exécutable sélectionné", "No executable selected")}</div><div className="mt-1 text-[10px] text-white/35">{pick("Exécutable Ludusavi", "Ludusavi executable")}</div></div>
-          <div className="flex flex-wrap gap-2"><ActionButton onClick={() => void chooseExecutable()} disabled={busy}><FolderOpen className="h-3.5 w-3.5" /> {pick("Choisir Ludusavi", "Choose Ludusavi")}</ActionButton><ActionButton secondary onClick={() => void api.saveManagerLaunchGui().catch(e => setNotice(String(e)))} disabled={!available || busy}><ExternalLink className="h-3.5 w-3.5" /> {pick("Interface officielle", "Official GUI")}</ActionButton></div>
+          <div className="flex flex-wrap gap-2"><ActionButton onClick={() => void installLudusavi()} disabled={busy || installingLudusavi}>{installingLudusavi ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <HardDrive className="h-3.5 w-3.5" />} {installingLudusavi ? pick("Installation…", "Installing…") : pick(available ? "Installer / réparer" : "Installer automatiquement", available ? "Install / repair" : "Install automatically")}</ActionButton><ActionButton secondary onClick={() => void chooseExecutable()} disabled={busy}><FolderOpen className="h-3.5 w-3.5" /> {pick("Choisir manuellement", "Choose manually")}</ActionButton><ActionButton secondary onClick={() => void api.saveManagerLaunchGui().catch(e => setNotice(String(e)))} disabled={!available || busy}><ExternalLink className="h-3.5 w-3.5" /> {pick("Interface officielle", "Official GUI")}</ActionButton></div>
         </div>
       </div>
     </section>

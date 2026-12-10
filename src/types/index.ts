@@ -61,6 +61,33 @@ export interface CustomGame {
   playtime_minutes?: number;
   launch_args?: string | null;
   working_dir?: string | null;
+  igdb_id?: number | null;
+  igdb_summary?: string | null;
+  igdb_first_release_date?: number | null;
+  igdb_genres?: string[];
+  igdb_platforms?: string[];
+  igdb_developers?: string[];
+  igdb_publishers?: string[];
+  igdb_url?: string | null;
+}
+
+export interface IgdbGameMetadata {
+  id: number;
+  name: string;
+  slug: string | null;
+  summary: string | null;
+  firstReleaseDate: number | null;
+  coverUrl: string | null;
+  artworkUrls: string[];
+  genres: string[];
+  platforms: string[];
+  developers: string[];
+  publishers: string[];
+  url: string | null;
+}
+
+export interface IgdbStatus {
+  configured: boolean;
 }
 
 export interface GameDetails {

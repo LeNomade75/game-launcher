@@ -7,6 +7,7 @@ on:
       - intergration-ludusavi
       - feature/playnite-import
       - fix-statistiques-synchronisation
+      - feature/local-games-metadata-igdb
   pull_request:
     branches:
       - game-launcher-v2.0.0

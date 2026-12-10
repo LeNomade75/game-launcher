@@ -12,6 +12,8 @@ import type {
   GameAchievementsSummary,
   GameDetails,
   GameSource,
+  IgdbGameMetadata,
+  IgdbStatus,
   LauncherPreferences,
   OverlayToastPayload,
   PlatformInfo,
@@ -60,6 +62,8 @@ export const api = {
   saveManagerStatus: () => invoke<SaveManagerStatus>("save_manager_status"),
   saveManagerSetLudusaviPath: (path: string) =>
     invoke<SaveManagerStatus>("save_manager_set_ludusavi_path", { path }),
+  saveManagerInstallLudusavi: () => invoke<SaveManagerStatus>("save_manager_install_ludusavi"),
+  downloadPlayniteExporter: () => invoke<string>("download_playnite_exporter"),
   saveManagerLaunchGui: () => invoke<void>("save_manager_launch_gui"),
   saveManagerRun: (action: string, gameName?: string) =>
     invoke<SaveManagerCommandResult>("save_manager_run", { action, gameName: gameName ?? null }),
@@ -133,17 +137,26 @@ export const api = {
     invoke<AppSettings>("update_capture_settings", { captureSettings }),
   toggleFavorite: (gameId: string) =>
     invoke<string[]>("toggle_favorite", { gameId }),
+  getIgdbStatus: () => invoke<IgdbStatus>("get_igdb_status"),
+  setIgdbCredentials: (clientId: string, clientSecret: string) =>
+    invoke<IgdbStatus>("set_igdb_credentials", { clientId, clientSecret }),
+  clearIgdbCredentials: () => invoke<IgdbStatus>("clear_igdb_credentials"),
+  testIgdbConnection: () => invoke<string>("test_igdb_connection"),
+  searchIgdbGames: (query: string) =>
+    invoke<IgdbGameMetadata[]>("search_igdb_games", { query }),
   addCustomGame: (
     name: string,
     exePath: string,
     heroUrl?: string,
-    coverUrl?: string
+    coverUrl?: string,
+    igdbMetadata?: IgdbGameMetadata | null
   ) =>
     invoke<CustomGame>("add_custom_game", {
       name,
       exePath,
       heroUrl: heroUrl || null,
       coverUrl: coverUrl || null,
+      igdbMetadata: igdbMetadata ?? null,
     }),
   removeCustomGame: (gameId: string) =>
     invoke<void>("remove_custom_game", { gameId }),
