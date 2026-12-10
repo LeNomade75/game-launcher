@@ -635,14 +635,19 @@ export function ActivityKpiGrid({
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-medium text-white/60">
             {pick(
-              "Temps de jeu total",
-              "Total playtime",
-              "Tiempo total de juego",
-              "Gesamtspielzeit"
+              "Temps de jeu suivi",
+              "Tracked playtime",
+              "Tiempo de juego registrado",
+              "Erfasste Spielzeit"
             )}
           </span>
           <span className="text-[10px] font-mono text-white/40">
-            {formatSize(totalStorageBytes)}
+            {pick(
+              `${formatSize(totalStorageBytes)} · local`,
+              `${formatSize(totalStorageBytes)} · local`,
+              `${formatSize(totalStorageBytes)} · local`,
+              `${formatSize(totalStorageBytes)} · lokal`
+            )}
           </span>
         </div>
 
@@ -1135,10 +1140,7 @@ export function PerGameInteractiveChart({
               ? sumDaysInWindow(daily, 7)
               : period === "month"
                 ? sumDaysInWindow(daily, 30)
-                : Math.max(
-                    g.playtime_minutes,
-                    Object.values(daily ?? {}).reduce((a, b) => a + b, 0)
-                  );
+                : Object.values(daily ?? {}).reduce((a, b) => a + b, 0);
         return { game: g, activeValue };
       })
       .filter((r) => r.activeValue > 0)
