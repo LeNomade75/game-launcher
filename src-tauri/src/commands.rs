@@ -2594,7 +2594,7 @@ pub async fn download_and_install_update(app: AppHandle, url: String, filename: 
         let helper_path = update_dir.join(format!("install-update-after-exit-{launcher_pid}.sh"));
         let installer_path = target_path.to_string_lossy().replace('\'', "'\\''");
         let script = format!(
-            "#!/bin/sh\\nlauncher_pid={launcher_pid}\\ninstaller_path='{installer_path}'\\nwhile kill -0 \"$launcher_pid\" 2>/dev/null; do sleep 0.25; done\\nxdg-open \"$installer_path\" >/dev/null 2>&1 || true\\nrm -f -- \"$0\"\\n"
+            "#!/bin/sh\nlauncher_pid={launcher_pid}\ninstaller_path='{installer_path}'\nwhile kill -0 \"$launcher_pid\" 2>/dev/null; do sleep 0.25; done\nxdg-open \"$installer_path\" >/dev/null 2>&1 || true\nrm -f -- \"$0\"\n"
         );
         fs::write(&helper_path, script)
             .map_err(|e| format!("Écriture du programme de mise à jour impossible: {e}"))?;
