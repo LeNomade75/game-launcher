@@ -191,7 +191,6 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         if g.source == "steam" {
             if let Some(pt) = playtime_map.get(&g.id) {
                 g.playtime_minutes = pt.playtime_minutes;
-                g.playtime_2weeks_minutes = pt.playtime_2weeks_minutes;
                 if pt.last_played > g.last_played {
                     g.last_played = pt.last_played;
                 }
