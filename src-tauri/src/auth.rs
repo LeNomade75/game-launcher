@@ -214,12 +214,12 @@ struct CloudDevice<'a> {
 }
 
 #[derive(serde::Serialize)]
-struct CloudSession<'a> {
-    user_id: &'a str,
-    session_id: &'a str,
-    device_id: &'a str,
-    game_id: &'a str,
-    game_name: &'a str,
+struct CloudSession {
+    user_id: String,
+    session_id: String,
+    device_id: String,
+    game_id: String,
+    game_name: String,
     started_at: chrono::DateTime<chrono::Utc>,
     ended_at: chrono::DateTime<chrono::Utc>,
     duration_seconds: i64,
@@ -287,11 +287,11 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         let duration = (item.duration_mins as i64).saturating_mul(60);
         let ended = started + chrono::Duration::seconds(duration);
         Some(CloudSession {
-            user_id: &user_id,
-            session_id: &item.session_id,
-            device_id: &item.device_id,
-            game_id: &item.game_id,
-            game_name: &item.game_name,
+            user_id: user_id.clone(),
+            session_id: item.session_id.clone(),
+            device_id: item.device_id.clone(),
+            game_id: item.game_id.clone(),
+            game_name: item.game_name.clone(),
             started_at: started,
             ended_at: ended,
             duration_seconds: duration,
