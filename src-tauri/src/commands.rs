@@ -113,6 +113,14 @@ fn normalize_game_title(name: &str) -> String {
         .collect()
 }
 
+fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
+    game_id.parse::<u32>().is_ok()
+        || game_id.starts_with("playnite_")
+        || source.map(|value| {
+            value.eq_ignore_ascii_case("steam") || value.eq_ignore_ascii_case("playnite")
+        }).unwrap_or(false)
+}
+
 #[tauri::command]
 pub fn get_games(app: AppHandle) -> Vec<Game> {
     let settings = load_settings(&app);
@@ -2123,14 +2131,10 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         for (game_id, minutes) in session_minutes_by_game {
             // Steam lifetime totals must remain the localconfig/cloud snapshot value.
             // Session totals are a lifetime fallback only for non-Steam launchers.
-            let is_shared_total = device.game_metadata.get(&game_id)
-                .map(|metadata| {
-                    metadata.source.eq_ignore_ascii_case("steam")
-                        || metadata.source.eq_ignore_ascii_case("playnite")
-                })
-                .unwrap_or_else(|| {
-                    game_id.parse::<u32>().is_ok() || game_id.starts_with("playnite_")
-                });
+            let is_shared_total = is_shared_lifetime_total(
+                &game_id,
+                device.game_metadata.get(&game_id).map(|metadata| metadata.source.as_str()),
+            );
             if !is_shared_total {
                 let lifetime = device.game_lifetime_minutes.entry(game_id).or_insert(0);
                 *lifetime = (*lifetime).max(minutes);
@@ -2181,14 +2185,10 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         }
         for (game_id, minutes) in &device.game_lifetime_minutes {
             let current = analytics.game_lifetime_minutes.entry(game_id.clone()).or_insert(0);
-            let is_shared_total = device.game_metadata.get(game_id)
-                .map(|metadata| {
-                    metadata.source.eq_ignore_ascii_case("steam")
-                        || metadata.source.eq_ignore_ascii_case("playnite")
-                })
-                .unwrap_or_else(|| {
-                    game_id.parse::<u32>().is_ok() || game_id.starts_with("playnite_")
-                });
+            let is_shared_total = is_shared_lifetime_total(
+                game_id,
+                device.game_metadata.get(game_id).map(|metadata| metadata.source.as_str()),
+            );
 
             if is_shared_total {
                 // Steam counters and imported Playnite library totals are already
