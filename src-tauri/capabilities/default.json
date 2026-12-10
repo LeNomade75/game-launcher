@@ -12,6 +12,14 @@
     "core:window:allow-start-dragging",
     "dialog:default",
     "opener:allow-default-urls",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://github.com/LeNomade75/game-launcher/**" },
+        { "url": "https://lenomade75.github.io/game-launcher/**" },
+        { "url": "https://discord.gg/**" }
+      ]
+    },
     "global-shortcut:default"
   ]
 }
