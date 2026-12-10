@@ -381,6 +381,7 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     let local_by_id: std::collections::HashMap<String, crate::models::Game> =
         local_games.into_iter().map(|game| (game.id.clone(), game)).collect();
 
+    let mut steam_metadata_cache = std::collections::HashMap::<String, (String, String)>::new();
     for item in &mut settings.tracked_sessions {
         if let Some(custom) = settings.custom_games.iter().find(|game| game.id == item.game_id) {
             if let Some(url) = custom.hero_url.as_deref() { item.hero_url = public_art_url(url); }
@@ -404,7 +405,16 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
             if item.cover_url.is_empty() { item.cover_url = cover; }
             if item.icon_url.is_empty() { item.icon_url = icon; }
             if item.game_name == item.game_id || item.game_name == format!("Jeu {}", item.game_id) {
-                if let Some((name, header)) = steam_store_metadata(&item.game_id).await {
+                let metadata = if let Some(cached) = steam_metadata_cache.get(&item.game_id) {
+                    Some(cached.clone())
+                } else {
+                    let fetched = steam_store_metadata(&item.game_id).await;
+                    if let Some(value) = fetched.as_ref() {
+                        steam_metadata_cache.insert(item.game_id.clone(), value.clone());
+                    }
+                    fetched
+                };
+                if let Some((name, header)) = metadata {
                     item.game_name = name;
                     if !header.is_empty() { item.icon_url = header; }
                 }
