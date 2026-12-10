@@ -1749,7 +1749,6 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         .map(|p| read_steam_playtime_analytics(&p, &name_lookup))
         .unwrap_or_default();
 
-    // Sum hourly_matrix for exact Steam total session minutes before merging non-Steam sessions
     let mut total_session_mins: u64 = analytics
         .hourly_matrix
         .iter()
@@ -1757,7 +1756,8 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         .map(|&m| m as u64)
         .sum();
 
-    // Merge tracked Epic & Local sessions into hourly matrix, counts, and recent timeline
+    let mut devices: HashMap<String, crate::models::DevicePlaytimeAnalytics> = HashMap::new();
+
     for mut sess in settings.tracked_sessions {
         if sess.duration_mins == 0 {
             continue;
@@ -1765,25 +1765,59 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         if let Some(resolved_name) = name_lookup.get(&sess.game_id) {
             sess.game_name = resolved_name.clone();
         }
-        if let Some((slot, weekday)) = parse_session_slot_weekday(&sess.date, &sess.start_time) {
-            analytics.hourly_matrix[slot][weekday] =
-                analytics.hourly_matrix[slot][weekday].saturating_add(sess.duration_mins);
+
+        // Every newly tracked session contributes to its device-specific view.
+        if !sess.device_id.is_empty() {
+            let device = devices
+                .entry(sess.device_id.clone())
+                .or_insert_with(|| crate::models::DevicePlaytimeAnalytics {
+                    device_id: sess.device_id.clone(),
+                    device_name: if sess.device_name.is_empty() {
+                        "Appareil inconnu".to_string()
+                    } else {
+                        sess.device_name.clone()
+                    },
+                    ..Default::default()
+                });
+            device.total_sessions += 1;
+            let game_day = device.game_daily_minutes
+                .entry(sess.game_id.clone())
+                .or_default()
+                .entry(sess.date.clone())
+                .or_insert(0);
+            *game_day = game_day.saturating_add(sess.duration_mins);
+            let day_total = device.daily_totals.entry(sess.date.clone()).or_insert(0);
+            *day_total = day_total.saturating_add(sess.duration_mins);
+            if let Some((slot, weekday)) = parse_session_slot_weekday(&sess.date, &sess.start_time) {
+                device.hourly_matrix[slot][weekday] =
+                    device.hourly_matrix[slot][weekday].saturating_add(sess.duration_mins);
+            }
+            device.recent_sessions.push(sess.clone());
         }
-        let day_entry = analytics
-            .game_daily_minutes
-            .entry(sess.game_id.clone())
-            .or_default()
-            .entry(sess.date.clone())
-            .or_insert(0);
-        if sess.duration_mins > *day_entry {
-            *day_entry = sess.duration_mins;
+
+        // Steam's local playtime source remains authoritative for aggregate totals.
+        // Tracked Steam sessions are retained for device-specific views but are not added twice.
+        let is_steam_app_id = sess.game_id.parse::<u32>().is_ok();
+        if !is_steam_app_id {
+            if let Some((slot, weekday)) = parse_session_slot_weekday(&sess.date, &sess.start_time) {
+                analytics.hourly_matrix[slot][weekday] =
+                    analytics.hourly_matrix[slot][weekday].saturating_add(sess.duration_mins);
+            }
+            let day_entry = analytics
+                .game_daily_minutes
+                .entry(sess.game_id.clone())
+                .or_default()
+                .entry(sess.date.clone())
+                .or_insert(0);
+            if sess.duration_mins > *day_entry {
+                *day_entry = sess.duration_mins;
+            }
+            total_session_mins = total_session_mins.saturating_add(sess.duration_mins as u64);
+            analytics.total_sessions += 1;
         }
-        total_session_mins = total_session_mins.saturating_add(sess.duration_mins as u64);
-        analytics.total_sessions += 1;
         analytics.recent_sessions.push(sess);
     }
 
-    // Merge live tracked minutes (max per game+date so active/non-Steam sessions appear too)
     for (game_id, day_map) in settings.game_daily_playtime {
         let entry = analytics.game_daily_minutes.entry(game_id).or_default();
         for (date, mins) in day_map {
@@ -1799,9 +1833,7 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             (total_session_mins / analytics.total_sessions as u64) as u32;
     }
 
-    analytics
-        .recent_sessions
-        .sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    analytics.recent_sessions.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     analytics.recent_sessions.truncate(20);
 
     let mut recomputed_daily: HashMap<String, u32> = HashMap::new();
@@ -1811,6 +1843,22 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         }
     }
     analytics.daily_totals = recomputed_daily;
+
+    let mut device_analytics: Vec<crate::models::DevicePlaytimeAnalytics> =
+        devices.into_values().collect();
+    for device in &mut device_analytics {
+        device.recent_sessions.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        device.recent_sessions.truncate(20);
+        let minutes: u64 = device.game_daily_minutes.values()
+            .flat_map(|days| days.values())
+            .map(|&mins| mins as u64)
+            .sum();
+        if device.total_sessions > 0 {
+            device.avg_session_mins = (minutes / device.total_sessions as u64) as u32;
+        }
+    }
+    device_analytics.sort_by(|a, b| a.device_name.to_lowercase().cmp(&b.device_name.to_lowercase()));
+    analytics.device_analytics = device_analytics;
     analytics
 }
 
