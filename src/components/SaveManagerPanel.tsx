@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2, ChevronDown, CloudDownload, CloudUpload, ExternalLink,
@@ -27,7 +27,7 @@ function parseObject(raw: string): Record<string, any> {
 }
 
 function ActionButton({ children, onClick, disabled = false, secondary = false }: {
-  children: React.ReactNode; onClick: () => void; disabled?: boolean; secondary?: boolean;
+  children: ReactNode; onClick: () => void; disabled?: boolean; secondary?: boolean;
 }) {
   return <button type="button" onClick={onClick} disabled={disabled}
     className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${secondary ? "border border-white/10 bg-white/[0.045] text-white/80 hover:bg-white/[0.09]" : "bg-white text-zinc-950 hover:bg-zinc-200"}`}>
