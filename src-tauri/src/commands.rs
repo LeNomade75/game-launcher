@@ -166,7 +166,9 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             id: custom.id,
             appid: None,
             name: custom.name,
-            source: "local".to_string(),
+            // Playnite imports keep their stable Playnite UUID so totals can be
+            // deduplicated across PCs just like account-synchronized Steam totals.
+            source: if custom.id.starts_with("playnite_") { "playnite".to_string() } else { "local".to_string() },
             size_on_disk,
             last_played: custom.last_played,
             playtime_minutes: custom.playtime_minutes,
@@ -207,7 +209,7 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         // Dated sessions feed recent-period charts and must not be added on top of it.
         // Non-Steam launchers have no equivalent local lifetime counter, so use this
         // computer's own session-derived minutes as their cumulative fallback.
-        if g.source != "steam" {
+        if g.source != "steam" && g.source != "playnite" {
             let tracked_total: u64 = settings.tracked_sessions.iter()
                 .filter(|session| session.session_id.starts_with("gl_")
                     && session.game_id == g.id)
@@ -1992,7 +1994,13 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             metadata.game_name = name.to_string();
         }
         if metadata.source.is_empty() {
-            metadata.source = if session.game_id.parse::<u32>().is_ok() { "steam" } else { "local" }.to_string();
+            metadata.source = if session.game_id.parse::<u32>().is_ok() {
+                "steam".to_string()
+            } else if session.game_id.starts_with("playnite_") {
+                "playnite".to_string()
+            } else {
+                "local".to_string()
+            };
         }
         if metadata.hero_url.is_empty() { metadata.hero_url = session.hero_url.clone(); }
         if metadata.logo_url.is_empty() { metadata.logo_url = session.logo_url.clone(); }
@@ -2063,7 +2071,9 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         if is_placeholder_steam_app_name(&metadata.game_name) {
             metadata.game_name = name_lookup.get(&game.id).cloned().unwrap_or_else(|| game.name.clone());
         }
-        if metadata.source.is_empty() { metadata.source = game.source.clone(); }
+        // The game catalogue is the authoritative platform source; a watcher
+        // session for a Playnite game would otherwise have labelled it "local".
+        metadata.source = game.source.clone();
         if metadata.hero_url.is_empty() { metadata.hero_url = game.hero_url.clone(); }
         if metadata.logo_url.is_empty() { metadata.logo_url = game.logo_url.clone(); }
         if metadata.cover_url.is_empty() { metadata.cover_url = game.cover_url.clone(); }
@@ -2113,10 +2123,15 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         for (game_id, minutes) in session_minutes_by_game {
             // Steam lifetime totals must remain the localconfig/cloud snapshot value.
             // Session totals are a lifetime fallback only for non-Steam launchers.
-            let is_steam = device.game_metadata.get(&game_id)
-                .map(|metadata| metadata.source == "steam")
-                .unwrap_or_else(|| game_id.parse::<u32>().is_ok());
-            if !is_steam {
+            let is_shared_total = device.game_metadata.get(&game_id)
+                .map(|metadata| {
+                    metadata.source.eq_ignore_ascii_case("steam")
+                        || metadata.source.eq_ignore_ascii_case("playnite")
+                })
+                .unwrap_or_else(|| {
+                    game_id.parse::<u32>().is_ok() || game_id.starts_with("playnite_")
+                });
+            if !is_shared_total {
                 let lifetime = device.game_lifetime_minutes.entry(game_id).or_insert(0);
                 *lifetime = (*lifetime).max(minutes);
             }
@@ -2166,16 +2181,21 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         }
         for (game_id, minutes) in &device.game_lifetime_minutes {
             let current = analytics.game_lifetime_minutes.entry(game_id.clone()).or_insert(0);
-            let is_steam = device.game_metadata.get(game_id)
-                .map(|metadata| metadata.source.eq_ignore_ascii_case("steam"))
-                .unwrap_or_else(|| game_id.parse::<u32>().is_ok());
+            let is_shared_total = device.game_metadata.get(game_id)
+                .map(|metadata| {
+                    metadata.source.eq_ignore_ascii_case("steam")
+                        || metadata.source.eq_ignore_ascii_case("playnite")
+                })
+                .unwrap_or_else(|| {
+                    game_id.parse::<u32>().is_ok() || game_id.starts_with("playnite_")
+                });
 
-            if is_steam {
-                // Steam playtime is account-wide and synchronized between PCs.
-                // Keep one cumulative value per AppID instead of adding it per device.
+            if is_shared_total {
+                // Steam counters and imported Playnite library totals are already
+                // synchronized between PCs. Keep one cumulative value per shared game ID.
                 *current = (*current).max(*minutes);
             } else {
-                // Non-Steam launchers have device-owned counters, so their totals add up.
+                // Device-owned local launchers add up; Steam and Playnite do not.
                 *current = current.saturating_add(*minutes);
             }
         }
