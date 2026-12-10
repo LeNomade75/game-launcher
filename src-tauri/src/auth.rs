@@ -175,3 +175,31 @@ pub async fn handle_deep_link(app: tauri::AppHandle, raw_url: String) {
         });
     }
 }
+
+#[tauri::command]
+pub async fn game_launcher_resend_confirmation(
+    app: tauri::AppHandle,
+    email: String,
+) -> Result<String, String> {
+    let email = email.trim().to_lowercase();
+    if !email.contains('@') || email.len() > 254 {
+        return Err("Adresse e-mail invalide.".into());
+    }
+    let (base, key) = config(&app)?;
+    let response = reqwest::Client::new()
+        .post(format!("{base}/auth/v1/resend"))
+        .header("apikey", &key)
+        .json(&serde_json::json!({
+            "type": "signup",
+            "email": email,
+            "options": { "email_redirect_to": "gamelauncher://auth/callback" }
+        }))
+        .send().await.map_err(|e| format!("Envoi impossible : {e}"))?;
+    let status = response.status();
+    if status.is_success() {
+        Ok("Un nouveau lien de confirmation a été envoyé. Vérifiez votre boîte e-mail.".into())
+    } else {
+        let body = response.text().await.unwrap_or_default();
+        Err(format!("Supabase a répondu HTTP {status} : {body}"))
+    }
+}
