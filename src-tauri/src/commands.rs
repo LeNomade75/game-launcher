@@ -103,6 +103,12 @@ pub fn get_steam_path() -> Option<String> {
 pub fn get_epic_path() -> Option<String> {
     detect_epic_data_path()
         .or_else(|| {
+            #[cfg(target_os = "linux")]
+            return crate::epic_local::native_linux_dir();
+            #[cfg(not(target_os = "linux"))]
+            None
+        })
+        .or_else(|| {
             // Linux: Heroic / Legendary config folder.
             crate::epic_local::legendary_sources()
                 .into_iter()
@@ -110,6 +116,32 @@ pub fn get_epic_path() -> Option<String> {
                 .map(|s| s.config_dir)
         })
         .map(|p| p.to_string_lossy().to_string())
+}
+
+#[derive(serde::Serialize)]
+pub struct LauncherDiagnostics {
+    report: crate::diagnostics::DiagnosticsReport,
+    /// Sanitized plain-text version, ready to share.
+    text: String,
+}
+
+fn collect_diagnostics() -> LauncherDiagnostics {
+    let mut games = scan_steam_games();
+    games.extend(scan_epic_games());
+    games.extend(scan_other_launcher_games());
+    let report = crate::diagnostics::build_report(&games);
+    let text = crate::diagnostics::render_text(&report);
+    LauncherDiagnostics { report, text }
+}
+
+#[tauri::command]
+pub fn get_launcher_diagnostics() -> LauncherDiagnostics {
+    collect_diagnostics()
+}
+
+#[tauri::command]
+pub fn export_launcher_diagnostics(path: String) -> Result<(), String> {
+    fs::write(&path, collect_diagnostics().text).map_err(|e| e.to_string())
 }
 
 fn normalize_game_title(name: &str) -> String {
@@ -411,8 +443,13 @@ pub fn launch_game(
                 .find(|g| g.id == id)
                 .and_then(|g| g.appid)
                 .unwrap_or_else(|| id.strip_prefix("epic_").unwrap_or(&id).to_string());
+            // Native launcher ids look like "namespace:item:app"; Heroic ids are bare.
             #[cfg(target_os = "linux")]
-            let uri = crate::heroic_local::heroic_launch_uri("legendary", &launch_id);
+            let uri = if launch_id.contains(':') {
+                crate::epic_local::epic_launch_uri(&launch_id)
+            } else {
+                crate::heroic_local::heroic_launch_uri("legendary", &launch_id)
+            };
             #[cfg(not(target_os = "linux"))]
             let uri = crate::epic_local::epic_launch_uri(&launch_id);
             crate::platform::open_uri(&uri)

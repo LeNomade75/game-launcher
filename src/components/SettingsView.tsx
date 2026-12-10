@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
+import { LauncherDiagnosticsPanel } from "./LauncherDiagnosticsPanel";
 import {
   Check,
   FolderOpen,
@@ -3293,6 +3294,8 @@ export function SettingsView({
                       </div>
                     </div>
                   </div>
+
+                  <LauncherDiagnosticsPanel />
 
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
