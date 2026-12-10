@@ -489,18 +489,26 @@ pub(crate) fn migrate_legacy_session_ownership(
             }
             local_sessions.push(session);
         } else {
-            if let Some(days) = settings.game_daily_playtime.get_mut(&session.game_id) {
+            let remove_day = if let Some(days) =
+                settings.game_daily_playtime.get_mut(&session.game_id) {
                 if let Some(minutes) = days.get_mut(&session.date) {
                     *minutes = minutes.saturating_sub(session.duration_mins);
-                    if *minutes == 0 {
-                        days.remove(&session.date);
-                    }
+                    *minutes == 0
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if remove_day {
+                if let Some(days) = settings.game_daily_playtime.get_mut(&session.game_id) {
+                    days.remove(&session.date);
                 }
             }
-            if let Some(days) = settings.game_daily_playtime.get(&session.game_id) {
-                if days.is_empty() {
-                    settings.game_daily_playtime.remove(&session.game_id);
-                }
+            let remove_game = settings.game_daily_playtime
+                .get(&session.game_id).map(|days| days.is_empty()).unwrap_or(false);
+            if remove_game {
+                settings.game_daily_playtime.remove(&session.game_id);
             }
             if !session.session_id.is_empty() {
                 remote_by_id.insert(session.session_id.clone(), session);
@@ -983,13 +991,16 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
 
     crate::storage::save_settings_to_disk(&app, &settings)?;
     let _ = app.emit("playtime-updated", ());
-    Ok(imported + updated + snapshot_pages.saturating_sub(0) + uploaded_sessions.saturating_sub(0))
+    let _published = snapshot_pages + uploaded_sessions;
+    Ok(imported + updated)
 }
 
 #[tauri::command]
 pub async fn game_launcher_sync_now(app: tauri::AppHandle) -> Result<String, String> {
     let imported = sync_play_sessions(app).await?;
-    Ok(format!("Synchronisation terminée. {imported} session(s) ajoutée(s) ou actualisée(s) depuis le cloud."))
+    Ok(format!(
+        "Synchronisation terminée : données locales publiées, {imported} session(s) distante(s) ajoutée(s) ou actualisée(s)."
+    ))
 }
 
 #[tauri::command]
