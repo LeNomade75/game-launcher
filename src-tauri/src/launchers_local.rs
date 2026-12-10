@@ -2301,6 +2301,7 @@ mod tests {
     }
 
     /// Prints this machine's Rockstar library: `cargo test rockstar_local_scan -- --ignored --nocapture`.
+    #[cfg(target_os = "windows")]
     #[test]
     #[ignore]
     fn rockstar_local_scan() {
