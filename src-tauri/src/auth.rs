@@ -670,3 +670,21 @@ pub async fn game_launcher_sync_now(app: tauri::AppHandle) -> Result<String, Str
     let imported = sync_play_sessions(app).await?;
     Ok(format!("Synchronisation terminée. {imported} session(s) ajoutée(s) ou actualisée(s) depuis le cloud."))
 }
+
+#[tauri::command]
+pub async fn game_launcher_reset_cloud_playtime_data(app: tauri::AppHandle) -> Result<String, String> {
+    let (base, key) = config(&app)?;
+    let (token, user_id) = ensure_valid_session(&app).await?;
+    let client = reqwest::Client::new();
+    for table in ["gl_play_sessions", "gl_devices"] {
+        let response = client.delete(format!("{base}/rest/v1/{table}?user_id=eq.{user_id}"))
+            .header("apikey", &key).bearer_auth(&token).send().await
+            .map_err(|e| format!("Suppression cloud impossible : {e}"))?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(format!("Supabase {table} HTTP {status} : {body}"));
+        }
+    }
+    Ok("Historique cloud et appareils synchronisés supprimés pour ce compte.".into())
+}
