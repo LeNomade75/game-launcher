@@ -332,7 +332,15 @@ export function SettingsView({
 
   useEffect(() => {
     if (tab !== "account") return;
-    void api.gameLauncherAuthStatus().then(setAuthStatus).catch(() => {});
+    let active = true;
+    const refresh = () => {
+      void api.gameLauncherAuthStatus().then((status) => {
+        if (active) setAuthStatus(status);
+      }).catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 1500);
+    return () => { active = false; window.clearInterval(timer); };
   }, [tab]);
 
   useEffect(() => {
