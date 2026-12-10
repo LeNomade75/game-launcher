@@ -1,3 +1,4 @@
+use tauri::Emitter;
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 
@@ -342,13 +343,20 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         let started_at = started.timestamp().max(0) as u64;
         let local = started.with_timezone(&chrono::Local);
         let mins = (row.duration_seconds.max(0) as u64 / 60).min(u32::MAX as u64) as u32;
+        let game_id = row.game_id;
+        let date = local.format("%Y-%m-%d").to_string();
+        let daily = settings.game_daily_playtime.entry(game_id.clone()).or_default();
+        let day_minutes = daily.entry(date.clone()).or_insert(0);
+        *day_minutes = day_minutes.saturating_add(mins);
+        let last_played = settings.game_last_played.entry(game_id.clone()).or_insert(0);
+        *last_played = (*last_played).max(started_at.saturating_add(row.duration_seconds.max(0) as u64));
         settings.tracked_sessions.push(crate::models::PlaySession {
             session_id: row.session_id,
             device_name: device_names.get(&row.device_id).cloned().unwrap_or_else(|| row.device_id.clone()),
             device_id: row.device_id,
-            game_id: row.game_id,
+            game_id,
             game_name: row.game_name,
-            date: local.format("%Y-%m-%d").to_string(),
+            date,
             start_time: local.format("%H:%M").to_string(),
             duration_mins: mins,
             started_at,
@@ -357,6 +365,9 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     }
     if imported > 0 || !payload.is_empty() {
         crate::storage::save_settings_to_disk(&app, &settings)?;
+    }
+    if imported > 0 {
+        let _ = app.emit("playtime-updated", ());
     }
     Ok(imported)
 }
