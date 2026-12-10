@@ -472,6 +472,14 @@ pub struct PlaySession {
     pub device_name: String,
     pub game_id: String,
     pub game_name: String,
+    #[serde(default)]
+    pub hero_url: String,
+    #[serde(default)]
+    pub logo_url: String,
+    #[serde(default)]
+    pub cover_url: String,
+    #[serde(default)]
+    pub icon_url: String,
     pub date: String,
     pub start_time: String,
     pub duration_mins: u32,
