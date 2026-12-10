@@ -113,9 +113,6 @@ export default function SaveManagerPanel() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  useEffect(() => {
-    if (status?.ludusavi_path) void loadGames();
-  }, [status?.ludusavi_path, loadGames]);
 
   const chooseExecutable = async () => {
     const selectedPath = await open({ multiple: false, title: pick("Sélectionner l'exécutable Ludusavi", "Select the Ludusavi executable") });
@@ -152,9 +149,9 @@ export default function SaveManagerPanel() {
     finally { setBusy(false); }
   };
 
-  const runSelectedModeAction = async (preview: boolean) => {
+  const runSelectedModeAction = async () => {
     if (!selected.length) return;
-    if (mode === "restore" && !preview && !window.confirm(pick(
+    if (mode === "restore" && !window.confirm(pick(
       `Restaurer les sauvegardes de ${selected.length} jeu(x) sélectionné(s) ? Les fichiers correspondants pourront être remplacés.`,
       `Restore backups for ${selected.length} selected game(s)? Matching files may be overwritten.`
     ))) return;
@@ -167,7 +164,7 @@ export default function SaveManagerPanel() {
         setResult(response);
         if (!response.success) throw new Error(`${name}: ${response.stderr || "Ludusavi command failed"}`);
       }
-      if (!preview) await loadGames();
+      await loadGames();
     } catch (error) { setNotice(String(error)); }
     finally { setBusy(false); }
   };
@@ -199,7 +196,7 @@ export default function SaveManagerPanel() {
             </div>
           </div>
           <div className="flex gap-2">
-            <ActionButton secondary onClick={() => void loadGames()} disabled={!available || busy || loadingGames}><RefreshCw className={`h-3.5 w-3.5 ${loadingGames ? "animate-spin" : ""}`} /> {pick("Actualiser la liste", "Refresh list")}</ActionButton>
+  
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
@@ -222,8 +219,8 @@ export default function SaveManagerPanel() {
           <button type="button" onClick={() => setMode("restore")} aria-pressed={mode === "restore"} className={`rounded-xl border px-5 py-2.5 text-[11px] font-bold uppercase tracking-wider transition ${mode === "restore" ? "border-violet-500 bg-violet-500/80 text-white" : "border-violet-500/70 bg-transparent text-white/75 hover:bg-violet-500/10"}`}>Restore mode</button>
         </div>
         <div className="flex flex-wrap gap-2">
-          <ActionButton onClick={() => void runSelectedModeAction(true)} disabled={!selected.length || busy}><Search className="h-3.5 w-3.5" /> Preview ({selected.length})</ActionButton>
-          <ActionButton onClick={() => void runSelectedModeAction(false)} disabled={!selected.length || busy}>{mode === "backup" ? <Save className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}{mode === "backup" ? "Back up" : "Restore"} ({selected.length})</ActionButton>
+          <ActionButton onClick={() => void loadGames()} disabled={!available || busy || loadingGames}><RefreshCw className={`h-3.5 w-3.5 ${loadingGames ? "animate-spin" : ""}`} /> Preview</ActionButton>
+          <ActionButton onClick={() => void runSelectedModeAction()} disabled={!selected.length || busy}>{mode === "backup" ? <Save className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}{mode === "backup" ? "Back up" : "Restore"} ({selected.length})</ActionButton>
           <div className="relative min-w-[180px] flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/30" /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder={pick("Rechercher un jeu…", "Search games…")} className="h-10 w-full rounded-xl border border-white/10 bg-black/25 pl-9 pr-3 text-xs text-white outline-none placeholder:text-white/25 focus:border-white/30" /></div>
           <select value={sort} onChange={e => setSort(e.target.value as "name" | "status")} className="h-10 rounded-xl border border-white/10 bg-zinc-900 px-3 text-xs text-white"><option value="status">{pick("Trier : statut", "Sort: status")}</option><option value="name">{pick("Trier : nom", "Sort: name")}</option></select>
         </div>
