@@ -142,9 +142,7 @@ export default function SaveManagerPanel() {
       const response = await api.saveManagerRun(action, gameName);
       setResult(response);
       if (!response.success) setNotice(response.stderr || pick("Ludusavi a renvoyé une erreur.", "Ludusavi returned an error."));
-      else if (action === "backup" || action === "restore" || action === "cloud-upload" || action === "cloud-download") {
-        await loadGames();
-      }
+
     } catch (error) { setNotice(String(error)); }
     finally { setBusy(false); }
   };
@@ -163,7 +161,6 @@ export default function SaveManagerPanel() {
         setResult(response);
         if (!response.success) throw new Error(`${name}: ${response.stderr || "Ludusavi command failed"}`);
       }
-      await loadGames();
     } catch (error) { setNotice(String(error)); }
     finally { setBusy(false); }
   };
