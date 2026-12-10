@@ -51,6 +51,7 @@ import {
 
 export type SettingsTab =
   | "activity"
+  | "account"
   | "captures"
   | "boost"
   | "local"
@@ -59,6 +60,7 @@ export type SettingsTab =
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: "activity", label: "Activité" },
+  { id: "account", label: "Compte" },
   { id: "captures", label: "Captures" },
   { id: "boost", label: "Performance" },
   { id: "local", label: "Jeux locaux" },
@@ -301,6 +303,19 @@ export function SettingsView({
   const [cleaningCache, setCleaningCache] = useState(false);
   const [cleanResult, setCleanResult] = useState<CacheCleanResult | null>(null);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const [syncMode, setSyncMode] = useState<"local" | "custom">(settings.sync_mode ?? "local");
+  const [supabaseUrl, setSupabaseUrl] = useState(settings.supabase_url ?? "");
+  const [supabaseKey, setSupabaseKey] = useState(settings.supabase_anon_key ?? "");
+  const [deviceName, setDeviceName] = useState(settings.device_name ?? "Mon PC");
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+
+  useEffect(() => {
+    setSyncMode(settings.sync_mode ?? "local");
+    setSupabaseUrl(settings.supabase_url ?? "");
+    setSupabaseKey(settings.supabase_anon_key ?? "");
+    setDeviceName(settings.device_name ?? "Mon PC");
+  }, [settings.sync_mode, settings.supabase_url, settings.supabase_anon_key, settings.device_name]);
 
   useEffect(() => {
     setWebhookUrl(settings.discord_webhook_url ?? "");
@@ -629,6 +644,46 @@ export function SettingsView({
                   sessions={analytics.recent_sessions}
                   games={games}
                 />
+              </div>
+            )}
+
+            {tab === "account" && (
+              <div className="flex flex-col gap-5 pb-6">
+                <div className="rounded-2xl bg-white/[0.05] border border-white/[0.08] p-5 flex flex-col gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Compte Game Launcher & synchronisation</div>
+                    <div className="text-xs text-white/50 mt-1">Configurez le serveur qui accueillera votre compte et l'historique partagé entre vos appareils. Le mode local continue de fonctionner sans Internet.</div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button type="button" onClick={() => setSyncMode("local")} className={`rounded-xl border p-3 text-left transition ${syncMode === "local" ? "border-white/60 bg-white/10" : "border-white/10 bg-black/10"}`}>
+                      <div className="text-sm font-semibold text-white">Local uniquement</div>
+                      <div className="text-xs text-white/45 mt-1">Aucun compte distant ni synchronisation.</div>
+                    </button>
+                    <button type="button" onClick={() => setSyncMode("custom")} className={`rounded-xl border p-3 text-left transition ${syncMode === "custom" ? "border-white/60 bg-white/10" : "border-white/10 bg-black/10"}`}>
+                      <div className="text-sm font-semibold text-white">Mon serveur Supabase</div>
+                      <div className="text-xs text-white/45 mt-1">Votre projet hébergé ou auto-hébergé.</div>
+                    </button>
+                  </div>
+                  {syncMode === "custom" && (
+                    <div className="flex flex-col gap-3">
+                      <label className="text-xs text-white/65 flex flex-col gap-1">URL du projet Supabase
+                        <input value={supabaseUrl} onChange={(e) => setSupabaseUrl(e.target.value)} placeholder="https://xxxx.supabase.co" className="h-10 rounded-xl bg-black/20 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                      </label>
+                      <label className="text-xs text-white/65 flex flex-col gap-1">Clé publique (publishable / anon)
+                        <input value={supabaseKey} onChange={(e) => setSupabaseKey(e.target.value)} placeholder="sb_publishable_..." autoComplete="off" className="h-10 rounded-xl bg-black/20 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                      </label>
+                    </div>
+                  )}
+                  <label className="text-xs text-white/65 flex flex-col gap-1">Nom de cet appareil
+                    <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={80} placeholder="PC principal" className="h-10 rounded-xl bg-black/20 border border-white/10 px-3 text-sm text-white outline-none focus:border-white/40" />
+                  </label>
+                  {syncNotice && <div role="status" className="rounded-xl bg-white/[0.07] px-3 py-2 text-xs text-white/75">{syncNotice}</div>}
+                  <div className="flex flex-wrap gap-2">
+                    {syncMode === "custom" && <button type="button" disabled={syncBusy} onClick={async () => { setSyncBusy(true); setSyncNotice(null); try { const msg = await api.testSupabaseConnection(supabaseUrl, supabaseKey); setSyncNotice(msg); } catch (e) { setSyncNotice(String(e)); } finally { setSyncBusy(false); } }} className="rounded-full bg-white/10 hover:bg-white/15 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{syncBusy ? "Test en cours…" : "Tester la connexion"}</button>}
+                    <button type="button" disabled={syncBusy} onClick={async () => { setSyncBusy(true); setSyncNotice(null); try { await api.updateCloudSyncSettings({ sync_mode: syncMode, supabase_url: supabaseUrl, supabase_anon_key: supabaseKey, device_name: deviceName }); setSyncNotice("Configuration enregistrée."); } catch (e) { setSyncNotice(String(e)); } finally { setSyncBusy(false); } }} className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 disabled:opacity-50">Enregistrer la configuration</button>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-white/40">La clé publique Supabase n'est pas un secret administrateur. N'utilisez jamais une clé service_role ici. Cette étape configure et teste le serveur ; la connexion au compte et la synchronisation automatique seront activées par l'intégration suivante.</p>
+                </div>
               </div>
             )}
 
