@@ -2147,8 +2147,8 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
     }
     device_analytics.sort_by(|a, b| a.device_name.to_lowercase().cmp(&b.device_name.to_lowercase()));
 
-    // Global view is the sum of each device exactly once. No account-wide Steam
-    // counter is mixed with session totals or attributed to a different machine.
+    // Global dated activity is the sum of each device's Game Launcher sessions.
+    // Lifetime Steam counters are account-wide and are deduplicated per AppID below.
     let mut analytics = PlaytimeAnalytics {
         current_device_id,
         current_device_name,
