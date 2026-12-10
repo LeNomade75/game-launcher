@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Check,
   FolderOpen,
@@ -2967,10 +2968,10 @@ export function SettingsView({
                         </label>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-[11px] text-white/55 underline decoration-white/20 underline-offset-4 transition hover:text-white">
+                        <button type="button" onClick={() => void openUrl("https://dev.twitch.tv/console/apps").catch((error) => { setIgdbCredentialsError(true); setIgdbCredentialsNotice(`Impossible d’ouvrir le navigateur : ${String(error)}`); })} className="inline-flex items-center gap-1.5 text-[11px] text-white/55 underline decoration-white/20 underline-offset-4 transition hover:text-white">
                           {pick("Créer une application Twitch", "Create a Twitch application")}
                           <ExternalLink className="h-3 w-3" />
-                        </a>
+                        </button>
                         <div className="flex flex-wrap gap-2">
                           {igdbConfigured && (
                             <button type="button" onClick={() => { setIgdbCredentialsEditing(false); setIgdbClientId(""); setIgdbClientSecret(""); }} className="rounded-full bg-white/[0.06] px-3.5 py-2 text-[11px] font-semibold text-white/65 hover:bg-white/[0.1]">
@@ -3018,14 +3019,14 @@ export function SettingsView({
                       {playniteImportNotice && <p className="mt-2 break-words text-[11px] text-white/70">{playniteImportNotice}</p>}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleImportPlaynite()}
-                    disabled={playniteImportBusy || !!settings.playnite_import_completed}
-                    className="rounded-full bg-white/[0.08] px-4 py-2.5 text-[11px] font-semibold text-white/85 transition hover:bg-white/[0.14] disabled:opacity-40"
-                  >
-                    {playniteImportBusy ? pick("Import en cours…", "Importing…") : settings.playnite_import_completed ? pick("Import déjà effectué", "Already imported") : pick("Importer depuis Playnite", "Import from Playnite")}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => void api.downloadPlayniteExporter().then((path) => setPlayniteImportNotice(`Plugin téléchargé : ${path}. Installez le fichier dans Playnite, puis exportez vos jeux.`)).catch((error) => setPlayniteImportNotice(`Téléchargement du plugin impossible : ${String(error)}`))} disabled={playniteImportBusy} className="rounded-full border border-white/[0.12] bg-white/[0.04] px-4 py-2.5 text-[11px] font-semibold text-white/75 transition hover:bg-white/[0.09] disabled:opacity-40">
+                      <span className="inline-flex items-center gap-2"><ExternalLink className="h-3.5 w-3.5" /> {pick("Télécharger le plugin", "Download plugin")}</span>
+                    </button>
+                    <button type="button" onClick={() => void handleImportPlaynite()} disabled={playniteImportBusy || !!settings.playnite_import_completed} className="rounded-full bg-white/[0.08] px-4 py-2.5 text-[11px] font-semibold text-white/85 transition hover:bg-white/[0.14] disabled:opacity-40">
+                      {playniteImportBusy ? pick("Import en cours…", "Importing…") : settings.playnite_import_completed ? pick("Import déjà effectué", "Already imported") : pick("Importer depuis Playnite", "Import from Playnite")}
+                    </button>
+                  </div>
                 </section>
 
                 {/* Add local game */}
