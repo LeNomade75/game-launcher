@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CloudDownload, CloudUpload, ExternalLink, FolderOpen, RefreshCw, RotateCcw, Save, ShieldCheck } from "lucide-react";
 import { api, type SaveManagerCommandResult, type SaveManagerStatus } from "../lib/tauri";
@@ -10,7 +10,7 @@ function ActionButton({
   disabled = false,
   secondary = false,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   onClick: () => void;
   disabled?: boolean;
   secondary?: boolean;
@@ -52,7 +52,6 @@ export default function SaveManagerPanel() {
     const selected = await open({
       multiple: false,
       title: pick("Sélectionner l'exécutable Ludusavi", "Select the Ludusavi executable"),
-      filters: [{ name: "Ludusavi", extensions: ["exe", ""] }],
     });
     if (typeof selected !== "string" || !selected) return;
     setBusy(true);
