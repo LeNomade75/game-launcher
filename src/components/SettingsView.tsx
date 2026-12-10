@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Gamepad2,
+  ShieldCheck,
   Trash2,
   X,
   Zap,
@@ -680,6 +681,9 @@ export function SettingsView({
     });
     if (typeof selected === "string" && selected) {
       setExePath(selected);
+      setSelectedIgdbGame(null);
+      setIgdbResults([]);
+      setIgdbSearchNotice(null);
       if (!gameName.trim()) {
         const base = selected.split(/[/\\]/).pop() ?? "";
         setGameName(base.replace(/\.exe$/i, ""));
@@ -2906,7 +2910,7 @@ export function SettingsView({
                       {igdbConfigured === null
                         ? pick("Vérification…", "Checking…")
                         : igdbConfigured
-                          ? pick("Connecté", "Connected")
+                          ? pick("Configuré", "Configured")
                           : pick("Non configuré", "Not configured")}
                     </span>
                   </div>
