@@ -26,7 +26,8 @@ use crate::models::{
 use crate::optimizer;
 use crate::overlay::{self, OverlayToastPayload};
 use crate::steam_api::{
-    fetch_auto_steam_social, fetch_game_achievements, fetch_game_details, fetch_hd_backdrop,\n    fetch_steam_app_names,
+    fetch_auto_steam_social, fetch_game_achievements, fetch_game_details, fetch_hd_backdrop,
+    fetch_steam_app_names,
 };
 use crate::steam_local::{
     detect_active_steam_account, detect_running_steam_appid, detect_steam_path,
