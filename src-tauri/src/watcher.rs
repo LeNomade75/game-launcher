@@ -860,6 +860,7 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut was_game_running = false;
         let mut cached_games: Vec<Game> = Vec::new();
         let mut cached_games_at: Option<Instant> = None;
+        let mut last_cloud_sync = Instant::now() - Duration::from_secs(60);
 
         loop {
             std::thread::sleep(Duration::from_secs(5));
@@ -870,6 +871,19 @@ pub fn start_background_watcher(app: AppHandle) {
 
             let mut settings = load_settings(&app);
             let cooldown_secs = settings.capture.auto_clip_cooldown_secs.max(10) as u64;
+
+            // Sync in the background even while the user is not playing a game.
+            if settings.sync_mode == "custom" && last_cloud_sync.elapsed() >= Duration::from_secs(30) {
+                last_cloud_sync = Instant::now();
+                if crate::auth::game_launcher_auth_status().authenticated {
+                    let sync_app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = crate::auth::sync_play_sessions(sync_app).await {
+                            eprintln!("Game Launcher cloud sync: {error}");
+                        }
+                    });
+                }
+            }
 
             // 1. Auto-Record GPU Replay Buffer whenever a Steam or external game runs
             if settings.capture.auto_record_on_game {
