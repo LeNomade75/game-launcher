@@ -511,6 +511,8 @@ pub struct DevicePlaytimeAnalytics {
     pub device_name: String,
     pub daily_totals: HashMap<String, u32>,
     pub game_daily_minutes: HashMap<String, HashMap<String, u32>>,
+    #[serde(default)]
+    pub daily_session_counts: HashMap<String, u32>,
     pub hourly_matrix: [[u32; 7]; 4],
     pub total_sessions: usize,
     pub avg_session_mins: u32,
@@ -523,6 +525,8 @@ pub struct DevicePlaytimeAnalytics {
 pub struct PlaytimeAnalytics {
     pub daily_totals: HashMap<String, u32>,
     pub game_daily_minutes: HashMap<String, HashMap<String, u32>>,
+    #[serde(default)]
+    pub daily_session_counts: HashMap<String, u32>,
     pub hourly_matrix: [[u32; 7]; 4],
     pub total_sessions: usize,
     pub avg_session_mins: u32,
