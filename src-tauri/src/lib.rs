@@ -31,7 +31,7 @@ use commands::{
     start_replay_buffer, stop_game, stop_replay_buffer, take_screenshot,
     test_overlay_notification, toggle_favorite, toggle_pin_capture, trim_clip, uninstall_app,
     update_boost_settings, update_capture_settings, update_discord_settings, update_preferences,
-    update_profile_customization,
+    update_profile_customization, update_cloud_sync_settings, test_supabase_connection,
 };
 use tauri_plugin_global_shortcut::ShortcutState;
 
@@ -86,6 +86,8 @@ pub fn run() {
             get_settings,
             save_settings,
             update_preferences,
+            update_cloud_sync_settings,
+            test_supabase_connection,
             update_profile_customization,
             update_discord_settings,
             get_discord_rpc_status,
