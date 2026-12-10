@@ -801,7 +801,7 @@ export function SettingsView({
                   </div>
                   <div className="lg:col-span-5">
                     <StorageBreakdownDonut
-                      games={games}
+                      games={activityGames}
                       palette={settings.accent_palette ?? "mono"}
                     />
                   </div>
