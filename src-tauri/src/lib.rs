@@ -1,4 +1,5 @@
 mod auth;
+mod igdb;
 mod capture;
 mod commands;
 mod discord_rpc;
