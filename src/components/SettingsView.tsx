@@ -329,7 +329,9 @@ export function SettingsView({
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authStatus, setAuthStatus] = useState<{ authenticated: boolean; email: string | null; user_id: string | null }>({ authenticated: false, email: null, user_id: null });
   const [selectedDeviceId, setSelectedDeviceId] = useState("all");
-  const selectedDeviceAnalytics = analytics.device_analytics?.find((device) => device.device_id === selectedDeviceId);
+  const selectedDeviceAnalytics = selectedDeviceId === "all"
+    ? undefined
+    : analytics.device_analytics?.find((device) => device.device_id === selectedDeviceId);
   const activityAnalytics: PlaytimeAnalytics = selectedDeviceAnalytics
     ? {
         ...analytics,
@@ -339,52 +341,62 @@ export function SettingsView({
         total_sessions: selectedDeviceAnalytics.total_sessions,
         avg_session_mins: selectedDeviceAnalytics.avg_session_mins,
         recent_sessions: selectedDeviceAnalytics.recent_sessions,
+        game_metadata: selectedDeviceAnalytics.game_metadata ?? {},
       }
     : analytics;
 
-  // Build a shared catalogue for the selected device/global view. Cloud sessions
-  // carry game names and artwork even when a game is not installed on this device.
-  const activityGames: Game[] = (() => {
-    const byId = new Map<string, Game>(games.map((game) => [game.id, { ...game }]));
-    for (const session of activityAnalytics.recent_sessions ?? []) {
-      const current = byId.get(session.game_id);
-      const isSteamId = /^\d+$/.test(session.game_id);
-      const sessionName = session.game_name?.trim();
-      const resolvedName =
-        sessionName && sessionName !== `Jeu ${session.game_id}`
-          ? sessionName
-          : current?.name || session.game_id;
-      if (current) {
-        byId.set(session.game_id, {
-          ...current,
-          name: current.name && !/^Jeu \d+$/.test(current.name) ? current.name : resolvedName,
-          hero_url: current.hero_url || session.hero_url || "",
-          logo_url: current.logo_url || session.logo_url || "",
-          cover_url: current.cover_url || session.cover_url || "",
-          icon_url: current.icon_url || session.icon_url || "",
-        });
-      } else {
-        byId.set(session.game_id, {
-          id: session.game_id,
-          appid: isSteamId ? session.game_id : null,
-          name: resolvedName,
-          source: isSteamId ? "steam" : "local",
-          size_on_disk: 0,
-          last_played: session.started_at || 0,
-          playtime_minutes: 0,
-          playtime_2weeks_minutes: 0,
-          exe_path: null,
-          install_dir: null,
-          hero_url: session.hero_url || "",
-          logo_url: session.logo_url || "",
-          cover_url: session.cover_url || "",
-          icon_url: session.icon_url || "",
-          is_favorite: false,
-          tag: "",
-        });
-      }
+  useEffect(() => {
+    if (
+      selectedDeviceId !== "all"
+      && !analytics.device_analytics?.some((device) => device.device_id === selectedDeviceId)
+    ) {
+      setSelectedDeviceId("all");
     }
-    return [...byId.values()];
+  }, [analytics.device_analytics, selectedDeviceId]);
+
+  // Build the catalogue from the selected analytics buckets, never from global
+  // Steam library playtime. This keeps every game chart aligned with the filter.
+  const activityGames: Game[] = (() => {
+    const localGames = new Map(games.map((game) => [game.id, game]));
+    const result: Game[] = [];
+    for (const [gameId, days] of Object.entries(activityAnalytics.game_daily_minutes ?? {})) {
+      const current = localGames.get(gameId);
+      const metadata = activityAnalytics.game_metadata?.[gameId];
+      const isSteamId = /^\d+$/.test(gameId);
+      const totalMinutes = Object.values(days ?? {}).reduce(
+        (total, minutes) => total + (Number.isFinite(minutes) ? minutes : 0),
+        0
+      );
+      if (totalMinutes <= 0) continue;
+
+      const session = activityAnalytics.recent_sessions?.find((item) => item.game_id === gameId);
+      const sessionName = session?.game_name?.trim();
+      const resolvedName =
+        metadata?.game_name
+        || (sessionName && sessionName !== `Jeu ${gameId}` ? sessionName : "")
+        || current?.name
+        || `Jeu ${gameId}`;
+
+      result.push({
+        id: gameId,
+        appid: current?.appid ?? (isSteamId ? gameId : null),
+        name: resolvedName,
+        source: current?.source ?? (isSteamId ? "steam" : "local"),
+        size_on_disk: current?.size_on_disk ?? 0,
+        last_played: metadata?.last_played ?? 0,
+        playtime_minutes: totalMinutes,
+        playtime_2weeks_minutes: 0,
+        exe_path: current?.exe_path ?? null,
+        install_dir: current?.install_dir ?? null,
+        hero_url: current?.hero_url || metadata?.hero_url || session?.hero_url || "",
+        logo_url: current?.logo_url || metadata?.logo_url || session?.logo_url || "",
+        cover_url: current?.cover_url || metadata?.cover_url || session?.cover_url || "",
+        icon_url: current?.icon_url || metadata?.icon_url || session?.icon_url || "",
+        is_favorite: current?.is_favorite ?? false,
+        tag: current?.tag ?? "",
+      });
+    }
+    return result;
   })();
 
   useEffect(() => {
@@ -708,12 +720,27 @@ export function SettingsView({
                 </div>
                 <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white/[0.05] border border-white/[0.08] p-3">
                   <span className="text-xs font-semibold text-white/55 mr-1">Appareil</span>
-                  <button type="button" onClick={() => setSelectedDeviceId("all")} className={`rounded-full px-3.5 py-2 text-xs font-semibold transition ${selectedDeviceId === "all" ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/65 hover:text-white"}`}>Tous les appareils</button>
-                  {(analytics.device_analytics ?? []).map((device) => (
-                    <button key={device.device_id} type="button" onClick={() => setSelectedDeviceId(device.device_id)} className={`rounded-full px-3.5 py-2 text-xs font-semibold transition ${selectedDeviceId === device.device_id ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/65 hover:text-white"}`}>
-                      {device.device_name}
-                    </button>
-                  ))}
+                  <button type="button" aria-pressed={selectedDeviceId === "all"} onClick={() => setSelectedDeviceId("all")} className={`rounded-full px-3.5 py-2 text-xs font-semibold transition ${selectedDeviceId === "all" ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/65 hover:text-white"}`}>Tous les appareils</button>
+                  {(analytics.device_analytics ?? []).map((device) => {
+                    const isCurrentDevice = device.device_id === analytics.current_device_id;
+                    const isSelected = selectedDeviceId === device.device_id;
+                    return (
+                      <button
+                        key={device.device_id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedDeviceId(device.device_id)}
+                        className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-semibold transition ${isSelected ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/65 hover:text-white"}`}
+                      >
+                        <span>{device.device_name}</span>
+                        {isCurrentDevice && (
+                          <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${isSelected ? "bg-zinc-950/10 text-zinc-700" : "bg-emerald-400/15 text-emerald-300"}`}>
+                            {pick("Cet appareil", "This device", "Este dispositivo", "Dieses Gerät")}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                   {(!analytics.device_analytics || analytics.device_analytics.length === 0) && (
                     <span className="text-xs text-white/35">Les appareils apparaîtront après l'enregistrement de nouvelles sessions.</span>
                   )}
@@ -774,7 +801,7 @@ export function SettingsView({
                   </div>
                   <div className="lg:col-span-5">
                     <StorageBreakdownDonut
-                      games={activityGames}
+                      games={games}
                       palette={settings.accent_palette ?? "mono"}
                     />
                   </div>
