@@ -27,7 +27,7 @@ use commands::{
     get_running_games, get_settings, get_steam_path, get_steam_social, install_cs2_gsi,
     debug_log, get_debug_log_path, get_platform_info, install_dota2_gsi, launch_game, list_audio_devices, list_captures, open_app_data_folder,
     open_captures_folder, open_game_folder, remove_custom_game, rename_capture,
-    reset_custom_heroes, restore_boost, run_manual_boost, save_replay_clip, save_settings,
+    reset_custom_heroes, reset_local_playtime_data, restore_boost, run_manual_boost, save_replay_clip, save_settings,
     send_capture_to_discord_webhook, set_custom_hero, set_game_boost_config, share_clip_link,
     start_replay_buffer, stop_game, stop_replay_buffer, take_screenshot,
     test_overlay_notification, toggle_favorite, toggle_pin_capture, trim_clip, uninstall_app,
