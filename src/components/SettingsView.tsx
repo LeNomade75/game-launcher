@@ -301,6 +301,16 @@ export function SettingsView({
   const [aboutUpdate, setAboutUpdate] = useState<UpdateCheckResult | null>(null);
   const [checkingAboutUpdate, setCheckingAboutUpdate] = useState(false);
   const [aboutUpdateError, setAboutUpdateError] = useState<string | null>(null);
+  const [aboutOpenError, setAboutOpenError] = useState<string | null>(null);
+
+  const openAboutUrl = (url: string) => {
+    setAboutOpenError(null);
+    void openUrl(url).catch((error: unknown) => {
+      const message = String(error);
+      dlog("about", "Could not open external URL", message);
+      setAboutOpenError(message);
+    });
+  };
   const { pick, lang } = useI18n();
   useEffect(() => {
     let active = true;
@@ -4239,20 +4249,25 @@ export function SettingsView({
                         ? pick("Recherche en cours…", "Checking…")
                         : pick("Rechercher une mise à jour", "Check for updates")}
                     </button>
-                    <a
-                      href="https://github.com/LeNomade75/game-launcher/releases"
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => openAboutUrl("https://github.com/LeNomade75/game-launcher/releases")}
                       className="inline-flex items-center gap-1.5 text-xs text-white/55 underline decoration-white/20 underline-offset-4 hover:text-white"
                     >
                       {pick("Toutes les versions", "All releases")}
                       <ExternalLink className="h-3 w-3" />
-                    </a>
+                    </button>
                   </div>
 
                   {aboutUpdateError && (
                     <div role="alert" className="rounded-xl border border-amber-400/15 bg-amber-400/[0.06] px-4 py-3 text-xs text-amber-200/90">
                       {pick("Recherche impossible :", "Update check failed:")} {aboutUpdateError}
+                    </div>
+                  )}
+
+                  {aboutOpenError && (
+                    <div role="alert" className="rounded-xl border border-amber-400/15 bg-amber-400/[0.06] px-4 py-3 text-xs text-amber-200/90">
+                      {pick("Impossible d’ouvrir le lien :", "Could not open link:")} {aboutOpenError}
                     </div>
                   )}
 
@@ -4289,9 +4304,7 @@ export function SettingsView({
                               if (result.download_url && result.asset_name) {
                                 void onInstallUpdate(result);
                               } else {
-                                void openUrl(result.release_url).catch((error: unknown) =>
-                                  setAboutUpdateError(String(error))
-                                );
+                                openAboutUrl(result.release_url);
                               }
                             }}
                             className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200"
@@ -4301,14 +4314,13 @@ export function SettingsView({
                               : pick("Ouvrir la page de téléchargement", "Open download page")}
                           </button>
                         )}
-                        <a
-                          href={(aboutUpdate ?? availableUpdate)!.release_url}
-                          target="_blank"
-                          rel="noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => openAboutUrl((aboutUpdate ?? availableUpdate)!.release_url)}
                           className="text-xs text-white/55 underline decoration-white/20 underline-offset-4 hover:text-white"
                         >
                           {pick("Notes de version", "Release notes")}
-                        </a>
+                        </button>
                       </div>
                     </div>
                   )}
@@ -4330,9 +4342,9 @@ export function SettingsView({
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-3 text-xs">
-                    <a href="https://github.com/LeNomade75/game-launcher" target="_blank" rel="noreferrer" className="text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">GitHub</a>
-                    <a href="https://lenomade75.github.io/game-launcher/" target="_blank" rel="noreferrer" className="text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">Website</a>
-                    <a href="https://discord.gg/mnvFkqQ7j" target="_blank" rel="noreferrer" className="text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">Discord</a>
+                    <button type="button" onClick={() => openAboutUrl("https://github.com/LeNomade75/game-launcher")} className="text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">GitHub</button>
+                    <button type="button" onClick={() => openAboutUrl("https://lenomade75.github.io/game-launcher/")} className="text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">Website</button>
+                    <button type="button" onClick={() => openAboutUrl("https://discord.gg/mnvFkqQ7j")} className="text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">Discord</button>
                   </div>
                 </section>
               </div>
