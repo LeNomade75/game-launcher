@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AccentPalette, Game } from "../types";
+import type { AccentPalette } from "../types";
 import { formatMinutesShort } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 
@@ -29,26 +29,16 @@ const PALETTE_STEPS: Record<AccentPalette, [string, string, string, string]> = {
   amber: ["#664410", "#9c6818", "#d69429", "#f6c96c"],
 };
 
-function toLocalYmd(ms: number): string {
-  const date = new Date(ms);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function weekStart(t: number): number {
   return t - new Date(t).getUTCDay() * DAY_MS;
 }
 
 interface ActivityHeatmapProps {
-  games: Game[];
   dailyMinutes: Record<string, number>;
   palette: AccentPalette;
 }
 
 export function ActivityHeatmap({
-  games,
   dailyMinutes,
   palette,
 }: ActivityHeatmapProps) {
@@ -94,21 +84,9 @@ export function ActivityHeatmap({
 
   const data = useMemo<ActivityDay[]>(() => {
     const minutesMap = new Map<string, number>();
-    const estimatedDates = new Set<string>();
-
     for (const [dateStr, mins] of Object.entries(dailyMinutes)) {
       if (mins > 0) {
         minutesMap.set(dateStr, (minutesMap.get(dateStr) ?? 0) + mins);
-      }
-    }
-
-    // Mark older Steam LastPlayed dates that precede log retention
-    for (const g of games) {
-      if (g.last_played > 0) {
-        const ymd = toLocalYmd(g.last_played * 1000);
-        if (!minutesMap.has(ymd)) {
-          estimatedDates.add(ymd);
-        }
       }
     }
 
@@ -128,11 +106,11 @@ export function ActivityHeatmap({
       out.push({
         t,
         minutes: mins,
-        hasEstimatedSession: mins === 0 && estimatedDates.has(ymd),
+        hasEstimatedSession: false,
       });
     }
     return out;
-  }, [games, dailyMinutes]);
+  }, [dailyMinutes]);
 
   const byDay = useMemo(() => {
     const map = new Map<number, ActivityDay>();
