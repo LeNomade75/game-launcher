@@ -69,6 +69,8 @@ export const api = {
       "game_launcher_auth_status"
     ),
   gameLauncherSyncNow: () => invoke<string>("game_launcher_sync_now"),
+  resetLocalPlaytimeData: () => invoke<string>("reset_local_playtime_data"),
+  resetCloudPlaytimeData: () => invoke<string>("game_launcher_reset_cloud_playtime_data"),
   gameLauncherSignOut: () => invoke<void>("game_launcher_sign_out"),
   updatePreferences: (preferences: LauncherPreferences) =>
     invoke<AppSettings>("update_preferences", { preferences }),
