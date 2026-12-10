@@ -1017,5 +1017,10 @@ pub async fn game_launcher_reset_cloud_playtime_data(app: tauri::AppHandle) -> R
             return Err(format!("Supabase {table} HTTP {status} : {body}"));
         }
     }
-    Ok("Historique cloud et appareils synchronisés supprimés pour ce compte.".into())
+    let mut settings = crate::storage::load_settings(&app);
+    settings.synced_sessions.clear();
+    settings.synced_game_stats.clear();
+    crate::storage::save_settings_to_disk(&app, &settings)?;
+    let _ = app.emit("playtime-updated", ());
+    Ok("Historique cloud, snapshots et appareils synchronisés supprimés pour ce compte.".into())
 }
