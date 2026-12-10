@@ -54,6 +54,8 @@ export const api = {
     invoke<string>("test_supabase_connection", { url, anonKey }),
   gameLauncherSignUp: (email: string, password: string) =>
     invoke<string>("game_launcher_sign_up", { email, password }),
+  gameLauncherResendConfirmation: (email: string) =>
+    invoke<string>("game_launcher_resend_confirmation", { email }),
   gameLauncherSignIn: (email: string, password: string) =>
     invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
       "game_launcher_sign_in", { email, password }
