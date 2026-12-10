@@ -677,6 +677,11 @@ pub fn parse_gameprocess_log(
                                 .unwrap_or_else(|| format!("AppID {appid}"));
 
                             analytics.recent_sessions.push(PlaySession {
+                                // Steam log imports predate device-aware tracking. Keep their
+                                // device identity empty rather than inventing a session ID.
+                                session_id: String::new(),
+                                device_id: String::new(),
+                                device_name: String::new(),
                                 game_id: appid,
                                 game_name,
                                 date: s_date,
