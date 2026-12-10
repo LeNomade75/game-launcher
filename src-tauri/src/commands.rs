@@ -494,12 +494,7 @@ pub fn launch_game(
         .and_then(|g| g.working_dir.as_deref())
         .filter(|dir| Path::new(dir).is_dir())
         .map(PathBuf::from)
-        .or_else(|| {
-            // A .app bundle is a directory; using its parent as the fallback
-            // working directory avoids trying to use the bundle as a cwd.
-            if path.is_dir() { path.parent().map(PathBuf::from) }
-            else { path.parent().map(PathBuf::from) }
-        });
+        .or_else(|| path.parent().map(PathBuf::from));
     if let Some(dir) = working_dir {
         cmd.current_dir(dir);
     }
