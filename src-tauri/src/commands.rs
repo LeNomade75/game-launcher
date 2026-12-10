@@ -33,7 +33,7 @@ use crate::steam_api::{
 };
 use crate::steam_local::{
     detect_active_steam_account, detect_running_steam_appid, detect_steam_path,
-    read_local_playtime, read_steam_log_appids, read_steam_playtime_analytics, scan_steam_games,
+    read_local_playtime, read_steam_log_appids, scan_steam_games,
 };
 use crate::storage::{load_settings, save_settings_to_disk};
 use crate::watcher;
