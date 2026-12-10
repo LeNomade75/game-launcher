@@ -50,7 +50,7 @@ jobs:
             core.setOutput('version', tag.slice(1));
 
   publish-tauri:
-    needs: prepare-release:
+    needs: prepare-release
     strategy:
       fail-fast: false
       matrix:
@@ -68,15 +68,6 @@ jobs:
       RELEASE_VERSION: ${{ needs.prepare-release.outputs.release_version }}
 
     steps:
-      - name: Validate release tag
-        shell: bash
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Invalid release tag: $RELEASE_TAG (expected vMAJOR.MINOR.PATCH, for example v2.1.0)"
-            exit 1
-          fi
-          echo "RELEASE_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
-
       - name: Checkout release tag
         uses: actions/checkout@v4
         with:
