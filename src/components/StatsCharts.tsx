@@ -109,21 +109,28 @@ function GameThumb({
   );
 }
 
+function ymdToDayNumber(ymd: string): number {
+  const [year, month, day] = ymd.split("-").map(Number);
+  if (!year || !month || !day) return Number.NaN;
+  return Date.UTC(year, month - 1, day);
+}
+
+function localTodayDayNumber(): number {
+  const now = new Date();
+  return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
 export function sumDaysInWindow(
   dailyMap: Record<string, number> | undefined,
   daysBack: number
 ): number {
-  if (!dailyMap) return 0;
-  const now = new Date();
-  const cutoffMs =
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) -
-    (daysBack - 1) * 86_400_000;
+  if (!dailyMap || daysBack <= 0) return 0;
+  const today = localTodayDayNumber();
+  const cutoff = today - (daysBack - 1) * 86_400_000;
   let total = 0;
   for (const [ymd, mins] of Object.entries(dailyMap)) {
-    const t = Date.parse(`${ymd}T00:00:00Z`);
-    if (!Number.isNaN(t) && t >= cutoffMs) {
-      total += mins;
-    }
+    const day = ymdToDayNumber(ymd);
+    if (Number.isFinite(day) && day >= cutoff && day <= today) total += mins;
   }
   return total;
 }
@@ -134,20 +141,13 @@ export function sumDaysRange(
   endDaysAgo: number
 ): number {
   if (!dailyMap) return 0;
-  const now = new Date();
-  const todayUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate()
-  );
-  const startMs = todayUtc - startDaysAgo * 86_400_000;
-  const endMs = todayUtc - endDaysAgo * 86_400_000;
+  const today = localTodayDayNumber();
+  const start = today - startDaysAgo * 86_400_000;
+  const end = today - endDaysAgo * 86_400_000;
   let total = 0;
   for (const [ymd, mins] of Object.entries(dailyMap)) {
-    const t = Date.parse(`${ymd}T00:00:00Z`);
-    if (!Number.isNaN(t) && t >= startMs && t <= endMs) {
-      total += mins;
-    }
+    const day = ymdToDayNumber(ymd);
+    if (Number.isFinite(day) && day >= start && day <= end) total += mins;
   }
   return total;
 }
@@ -156,15 +156,10 @@ export function getDailySeries(
   dailyMap: Record<string, number> | undefined,
   daysBack: number
 ): number[] {
-  const now = new Date();
-  const todayUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate()
-  );
+  const today = localTodayDayNumber();
   const out: number[] = [];
   for (let i = daysBack - 1; i >= 0; i -= 1) {
-    const ymd = new Date(todayUtc - i * 86_400_000).toISOString().slice(0, 10);
+    const ymd = new Date(today - i * 86_400_000).toISOString().slice(0, 10);
     out.push(dailyMap?.[ymd] ?? 0);
   }
   return out;
@@ -1604,18 +1599,18 @@ export function StorageBreakdownDonut({
       <div className="mb-3">
         <h3 className="text-sm font-semibold text-white">
           {pick(
-            "Répartition du stockage",
-            "Storage breakdown",
-            "Distribución de almacenamiento",
-            "Speicherverteilung"
+            "Stockage installé sur cet ordinateur",
+            "Storage installed on this computer",
+            "Almacenamiento instalado en este equipo",
+            "Auf diesem PC installierter Speicher"
           )}
         </h3>
         <p className="text-xs text-white/45 mt-0.5">
           {pick(
-            `${formatSize(totalBytes)} occupés au total`,
-            `${formatSize(totalBytes)} used in total`,
-            `${formatSize(totalBytes)} ocupados en total`,
-            `${formatSize(totalBytes)} insgesamt belegt`
+            `${formatSize(totalBytes)} utilisés · données locales, indépendantes du filtre appareil`,
+            `${formatSize(totalBytes)} used · local data, independent of the device filter`,
+            `${formatSize(totalBytes)} usados · datos locales, independientes del filtro de dispositivo`,
+            `${formatSize(totalBytes)} belegt · lokale Daten, unabhängig vom Gerätefilter`
           )}
         </p>
       </div>
