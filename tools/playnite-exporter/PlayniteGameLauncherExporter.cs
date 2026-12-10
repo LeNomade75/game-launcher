@@ -53,6 +53,19 @@ namespace GameLauncher.PlayniteExporter
                 var executable = action == null ? null : ReadString(action, "Path");
                 if (string.IsNullOrWhiteSpace(executable)) continue;
 
+                executable = executable.Trim().Trim('"');
+                var workingDirectory = ReadString(action, "WorkingDir");
+                if (!Path.IsPathRooted(executable))
+                {
+                    var baseDirectory = !string.IsNullOrWhiteSpace(workingDirectory)
+                        ? workingDirectory
+                        : game.InstallDirectory;
+                    if (!string.IsNullOrWhiteSpace(baseDirectory))
+                    {
+                        executable = Path.GetFullPath(Path.Combine(baseDirectory, executable));
+                    }
+                }
+
                 exported.Add(new ExportGame
                 {
                     id = game.Id.ToString(),
@@ -60,7 +73,7 @@ namespace GameLauncher.PlayniteExporter
                     isCustomGame = true,
                     executablePath = executable,
                     arguments = ReadString(action, "Arguments"),
-                    workingDirectory = ReadString(action, "WorkingDir"),
+                    workingDirectory = workingDirectory,
                     playtimeSeconds = game.Playtime,
                     lastActivity = game.LastActivity.HasValue
                         ? game.LastActivity.Value.ToUniversalTime().ToString("o")

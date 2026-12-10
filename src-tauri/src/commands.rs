@@ -1308,7 +1308,9 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         if !title_key.is_empty() { known_titles.insert(title_key); }
         result.imported += 1;
     }
-    settings.playnite_import_completed = true;
+    // Keep the one-time action available if some entries could not be imported (for example,
+    // because their executable path no longer exists on this machine).
+    settings.playnite_import_completed = result.skipped_invalid == 0;
     save_settings_to_disk(&app, &settings)?;
     Ok(result)
 }

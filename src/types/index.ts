@@ -59,6 +59,7 @@ export interface CustomGame {
   last_played: number;
   playtime_minutes?: number;
   launch_args?: string | null;
+  working_dir?: string | null;
 }
 
 export interface GameDetails {
