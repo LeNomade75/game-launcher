@@ -207,6 +207,11 @@ pub async fn game_launcher_sign_in(
 }
 
 #[tauri::command]
+pub async fn game_launcher_restore_session(app: tauri::AppHandle) -> Result<AuthStatus, String> {
+    restore_session(app).await
+}
+
+#[tauri::command]
 pub fn game_launcher_auth_status() -> AuthStatus {
     match session().lock().ok().and_then(|s| s.as_ref().map(|v| AuthStatus {
         authenticated: true, email: v.email.clone(), user_id: v.user_id.clone()
