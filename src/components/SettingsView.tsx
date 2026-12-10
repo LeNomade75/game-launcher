@@ -2883,174 +2883,350 @@ export function SettingsView({
             )}
 
             {tab === "local" && (
-              <div className="flex flex-col gap-6">
-                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-3">
-                  <div>
-                    <div className="text-sm font-semibold text-white">Migration Playnite</div>
-                    <p className="text-xs text-white/50 mt-1">
-                      Importe une seule fois les jeux personnalisés Playnite (IsCustomGame), leur exécutable,
-                      leurs arguments, leur temps de jeu, leur dernière activité et leurs images.
-                      Les jeux issus de Steam, Epic et des autres plateformes sont ignorés.
-                    </p>
+              <div className="flex flex-col gap-5 pb-6">
+                {/* IGDB credentials */}
+                <section className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.075] via-white/[0.04] to-transparent p-5 sm:p-6 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.08] border border-white/10">
+                        <Sparkles className="h-5 w-5 text-white/85" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-semibold text-white">IGDB · Métadonnées de jeux</div>
+                        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/50">
+                          {pick(
+                            "Connectez votre application Twitch pour rechercher automatiquement jaquettes, fonds, résumés, genres, plateformes et studios.",
+                            "Connect your Twitch application to find covers, backgrounds, summaries, genres, platforms and studios."
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold ${igdbConfigured ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300" : "border-white/10 bg-white/[0.04] text-white/50"}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${igdbConfigured ? "bg-emerald-300" : "bg-white/35"}`} />
+                      {igdbConfigured === null
+                        ? pick("Vérification…", "Checking…")
+                        : igdbConfigured
+                          ? pick("Connecté", "Connected")
+                          : pick("Non configuré", "Not configured")}
+                    </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void handleImportPlaynite()}
-                      disabled={playniteImportBusy || !!settings.playnite_import_completed}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white text-zinc-950 text-xs font-semibold disabled:opacity-50"
-                    >
-                      {playniteImportBusy ? "Import en cours…" : settings.playnite_import_completed ? "Import déjà effectué" : "Importer depuis Playnite"}
-                    </button>
-                    {settings.playnite_import_completed && (
-                      <span className="text-[11px] text-emerald-300">Migration terminée sur cet appareil</span>
-                    )}
-                  </div>
-                  {playniteImportNotice && (
-                    <p className="text-xs text-white/70 break-words">{playniteImportNotice}</p>
+
+                  {igdbConfigured && !igdbCredentialsEditing ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/15 bg-emerald-400/[0.045] p-4">
+                      <div className="flex items-center gap-2.5">
+                        <ShieldCheck className="h-4 w-4 text-emerald-300" />
+                        <div>
+                          <div className="text-xs font-semibold text-white">{pick("Identifiants enregistrés de manière sécurisée", "Credentials securely stored")}</div>
+                          <div className="mt-0.5 text-[10px] text-white/45">{pick("Le Client Secret n'est jamais affiché ni stocké dans le fichier de configuration.", "The Client Secret is never displayed or stored in the settings file.")}</div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" onClick={() => setIgdbCredentialsEditing(true)} className="rounded-full bg-white/[0.08] px-3.5 py-2 text-[11px] font-semibold text-white/80 transition hover:bg-white/[0.14]">
+                          {pick("Modifier", "Edit credentials")}
+                        </button>
+                        <button type="button" disabled={igdbCredentialsBusy} onClick={() => void handleClearIgdbCredentials()} className="rounded-full border border-rose-400/20 bg-rose-400/[0.07] px-3.5 py-2 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-400/[0.13] disabled:opacity-50">
+                          {pick("Déconnecter", "Disconnect")}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <label className="flex flex-col gap-1.5">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Twitch Client ID</span>
+                          <input
+                            type="text"
+                            autoComplete="off"
+                            value={igdbClientId}
+                            onChange={(event) => setIgdbClientId(event.target.value)}
+                            placeholder="Client ID"
+                            className="rounded-xl border border-white/[0.08] bg-black/20 px-3.5 py-3 text-xs text-white placeholder:text-white/25 outline-none transition focus:border-white/25"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1.5">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-white/45">Twitch Client Secret</span>
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={igdbClientSecret}
+                            onChange={(event) => setIgdbClientSecret(event.target.value)}
+                            placeholder="Client Secret"
+                            className="rounded-xl border border-white/[0.08] bg-black/20 px-3.5 py-3 text-xs text-white placeholder:text-white/25 outline-none transition focus:border-white/25"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-[11px] text-white/55 underline decoration-white/20 underline-offset-4 transition hover:text-white">
+                          {pick("Créer une application Twitch", "Create a Twitch application")}
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                        <div className="flex flex-wrap gap-2">
+                          {igdbConfigured && (
+                            <button type="button" onClick={() => { setIgdbCredentialsEditing(false); setIgdbClientId(""); setIgdbClientSecret(""); }} className="rounded-full bg-white/[0.06] px-3.5 py-2 text-[11px] font-semibold text-white/65 hover:bg-white/[0.1]">
+                              {pick("Annuler", "Cancel")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={igdbCredentialsBusy || !igdbClientId.trim() || !igdbClientSecret.trim()}
+                            onClick={() => void handleSaveIgdbCredentials()}
+                            className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-[11px] font-bold text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-40"
+                          >
+                            {igdbCredentialsBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                            {igdbCredentialsBusy ? pick("Vérification…", "Verifying…") : pick("Enregistrer et tester", "Save and test")}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   )}
-                </div>
-                <form
-                  onSubmit={submitCustomGame}
-                  className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-4"
-                >
-                  <div className="text-xs font-semibold text-white/70">
+                  {igdbCredentialsNotice && (
+                    <p className={`break-words text-[11px] ${igdbConfigured ? "text-emerald-300/85" : "text-amber-300"}`}>{igdbCredentialsNotice}</p>
+                  )}
+                  <p className="text-[10px] leading-relaxed text-white/30">
                     {pick(
-                      "Ajouter un exécutable (.exe)",
-                      "Add an executable (.exe)",
-                      "Añadir un ejecutable (.exe)",
-                      "Ausführbare Datei (.exe) hinzufügen"
+                      "IGDB est un service externe soumis à ses limites d'API. Les identifiants sont propres à votre application Twitch et restent sur cet appareil.",
+                      "IGDB is an external service subject to API limits. Your Twitch application credentials remain on this device."
                     )}
-                  </div>
+                  </p>
+                </section>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      value={gameName}
-                      onChange={(e) => setGameName(e.target.value)}
-                      placeholder={pick("Nom du jeu", "Game name", "Nombre del juego", "Spielname")}
-                      className="px-3.5 py-2.5 rounded-xl bg-white/[0.06] text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-white/[0.1]"
-                    />
-
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={exePath}
-                        onChange={(e) => setExePath(e.target.value)}
-                        placeholder={pick(
-                          "Chemin vers le .exe",
-                          "Path to .exe",
-                          "Ruta al .exe",
-                          "Pfad zur .exe"
+                {/* Playnite importer */}
+                <section className="rounded-2xl border border-white/[0.07] bg-white/[0.035] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-white/[0.06]">
+                      <Gamepad2 className="h-4 w-4 text-white/65" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-semibold text-white">Migration Playnite</div>
+                      <p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/45">
+                        {pick(
+                          "Importez les jeux personnalisés Playnite, leurs exécutables, arguments, temps de jeu et illustrations.",
+                          "Import your Playnite custom games, executables, launch arguments, playtime and artwork."
                         )}
-                        className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white/[0.06] text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-white/[0.1]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleBrowseExe()}
-                        title={pick("Parcourir", "Browse", "Examinar", "Durchsuchen")}
-                        className="px-3 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white shrink-0 transition"
-                      >
-                        <FolderOpen className="w-4 h-4" />
-                      </button>
+                      </p>
+                      {playniteImportNotice && <p className="mt-2 break-words text-[11px] text-white/70">{playniteImportNotice}</p>}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleImportPlaynite()}
+                    disabled={playniteImportBusy || !!settings.playnite_import_completed}
+                    className="rounded-full bg-white/[0.08] px-4 py-2.5 text-[11px] font-semibold text-white/85 transition hover:bg-white/[0.14] disabled:opacity-40"
+                  >
+                    {playniteImportBusy ? pick("Import en cours…", "Importing…") : settings.playnite_import_completed ? pick("Import déjà effectué", "Already imported") : pick("Importer depuis Playnite", "Import from Playnite")}
+                  </button>
+                </section>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={heroUrl}
-                        onChange={(e) => setHeroUrl(e.target.value)}
-                        placeholder={pick(
-                          "Fond Hero (URL ou image locale)",
-                          "Hero background (URL or local image)",
-                          "Fondo Hero (URL o imagen local)",
-                          "Hero-Hintergrund (URL oder lokales Bild)"
-                        )}
-                        className="flex-1 min-w-0 px-3.5 py-2 rounded-xl bg-white/[0.06] text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-white/[0.1]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleBrowseImage("hero")}
-                        className="px-3 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white shrink-0 transition"
-                      >
-                        <FolderOpen className="w-3.5 h-3.5" />
-                      </button>
+                {/* Add local game */}
+                <form onSubmit={submitCustomGame} className="overflow-hidden rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.075] via-white/[0.04] to-transparent">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-4 sm:px-6">
+                    <div>
+                      <div className="text-sm font-semibold text-white">{pick("Ajouter un jeu local", "Add a local game")}</div>
+                      <p className="mt-1 text-[11px] text-white/40">{pick("Sélectionnez l'exécutable, puis trouvez les visuels et informations correspondants.", "Choose the executable, then find matching artwork and game information.")}</p>
                     </div>
-
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={coverUrl}
-                        onChange={(e) => setCoverUrl(e.target.value)}
-                        placeholder={pick(
-                          "Jaquette (URL ou image locale)",
-                          "Cover art (URL or local image)",
-                          "Carátula (URL o imagen local)",
-                          "Cover (URL oder lokales Bild)"
-                        )}
-                        className="flex-1 min-w-0 px-3.5 py-2 rounded-xl bg-white/[0.06] text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-white/[0.1]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleBrowseImage("cover")}
-                        className="px-3 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white shrink-0 transition"
-                      >
-                        <FolderOpen className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <span className="rounded-full border border-white/10 bg-black/15 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.14em] text-white/35">LOCAL LIBRARY</span>
                   </div>
-
-                  {formError && (
-                    <p className="text-xs text-amber-300">{formError}</p>
-                  )}
-
-                  <div>
-                    <button
-                      type="submit"
-                      disabled={addingGame}
-                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-white text-zinc-950 font-semibold text-xs hover:bg-zinc-100 transition disabled:opacity-60"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>
-                        {addingGame
-                          ? pick("Ajout...", "Adding...", "Añadiendo...", "Hinzufügen...")
-                          : pick("Ajouter", "Add", "Añadir", "Hinzufügen")}
-                      </span>
-                    </button>
-                  </div>
-                </form>
-
-                {settings.custom_games.length > 0 && (
-                  <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-2.5">
-                    <div className="text-xs font-semibold text-white/70 mb-1">
-                      {pick("Jeux ajoutés", "Added games", "Juegos añadidos", "Hinzugefügte Spiele")}{" "}
-                      ({settings.custom_games.length})
+                  <div className="flex flex-col gap-5 p-5 sm:p-6">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+                      <label className="flex flex-col gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-white/45">{pick("Nom du jeu", "Game title")}</span>
+                        <input
+                          type="text"
+                          value={gameName}
+                          onChange={(event) => { setGameName(event.target.value); setSelectedIgdbGame(null); }}
+                          placeholder={pick("Ex. : Hades II", "e.g. Hades II")}
+                          className="rounded-xl border border-white/[0.08] bg-black/20 px-3.5 py-3 text-xs text-white placeholder:text-white/25 outline-none transition focus:border-white/25"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-white/45">{pick("Exécutable du jeu", "Game executable")}</span>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={exePath}
+                            onChange={(event) => setExePath(event.target.value)}
+                            placeholder={pick("Chemin vers le fichier .exe", "Path to the .exe file")}
+                            className="min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/20 px-3.5 py-3 text-xs text-white placeholder:text-white/25 outline-none transition focus:border-white/25"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleBrowseExe()}
+                            title={pick("Parcourir", "Browse")}
+                            className="flex h-[42px] w-[46px] flex-none items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.06] text-white/75 transition hover:bg-white/[0.12] hover:text-white"
+                          >
+                            <FolderOpen className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </label>
                     </div>
-                    {settings.custom_games.map((cg) => (
-                      <div
-                        key={cg.id}
-                        className="flex items-center justify-between gap-3 py-2.5 px-3 rounded-xl bg-white/[0.04]"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-white truncate">
-                            {cg.name}
+
+                    {/* Search metadata */}
+                    <div className="rounded-2xl border border-white/[0.07] bg-black/15 p-4 sm:p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.07]">
+                            <Search className="h-4 w-4 text-white/70" />
                           </div>
-                          <div className="text-[11px] text-white/45 truncate">
-                            {cg.exe_path}
+                          <div>
+                            <div className="text-xs font-semibold text-white">{pick("Trouver les métadonnées", "Find game metadata")}</div>
+                            <div className="mt-0.5 text-[10px] text-white/40">{pick("Recherche IGDB à partir du nom du jeu ou de l'exécutable.", "Search IGDB using the game title or executable name.")}</div>
                           </div>
                         </div>
                         <button
-                          onClick={() => void onRemoveCustomGame(cg.id)}
-                          title={pick("Supprimer", "Delete", "Eliminar", "Löschen")}
-                          className="w-7 h-7 rounded-full flex items-center justify-center text-white/45 hover:text-white hover:bg-white/12 transition shrink-0"
+                          type="button"
+                          onClick={() => void handleSearchIgdb()}
+                          disabled={igdbSearching || !igdbConfigured}
+                          className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-[11px] font-bold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-35"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          {igdbSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+                          {igdbSearching ? pick("Recherche…", "Searching…") : pick("Rechercher sur IGDB", "Search IGDB")}
                         </button>
                       </div>
-                    ))}
+                      {!igdbConfigured && (
+                        <p className="mt-3 text-[10px] leading-relaxed text-amber-200/75">
+                          {pick("Configurez vos identifiants IGDB dans le panneau ci-dessus pour activer la recherche.", "Configure your IGDB credentials in the panel above to enable search.")}
+                        </p>
+                      )}
+                      {igdbSearchNotice && <p className="mt-3 break-words text-[11px] text-amber-200/85">{igdbSearchNotice}</p>}
+
+                      {igdbResults.length > 0 && (
+                        <div className="mt-4 grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+                          {igdbResults.map((result) => {
+                            const selected = selectedIgdbGame?.id === result.id;
+                            const year = result.firstReleaseDate ? new Date(result.firstReleaseDate * 1000).getFullYear() : null;
+                            return (
+                              <button
+                                key={result.id}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => handleSelectIgdbGame(result)}
+                                className={`flex min-w-0 items-start gap-3 rounded-2xl border p-3 text-left transition ${selected ? "border-emerald-300/45 bg-emerald-300/[0.07]" : "border-white/[0.07] bg-white/[0.025] hover:border-white/20 hover:bg-white/[0.055]"}`}
+                              >
+                                <div className="h-[82px] w-[58px] flex-none overflow-hidden rounded-lg bg-white/[0.06]">
+                                  {result.coverUrl ? (
+                                    <img src={result.coverUrl} alt="" className="h-full w-full object-cover" />
+                                  ) : (
+                                    <div className="flex h-full items-center justify-center"><ImageIcon className="h-5 w-5 text-white/25" /></div>
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <div className="truncate text-xs font-semibold text-white">{result.name}</div>
+                                      <div className="mt-1 text-[10px] text-white/40">{[year, result.platforms.slice(0, 2).join(" · ")].filter(Boolean).join(" · ")}</div>
+                                    </div>
+                                    {selected && <CheckCircle2 className="h-4 w-4 flex-none text-emerald-300" />}
+                                  </div>
+                                  <p className="mt-2 line-clamp-2 text-[10px] leading-relaxed text-white/45">{result.summary || pick("Aucun résumé disponible.", "No summary available.")}</p>
+                                  <div className="mt-2 truncate text-[9px] text-white/30">{result.genres.slice(0, 3).join(" · ")}</div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Chosen metadata */}
+                    {selectedIgdbGame && (
+                      <div className="rounded-2xl border border-emerald-300/20 bg-emerald-300/[0.045] p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-200">
+                            <CheckCircle2 className="h-4 w-4" />
+                            {pick("Métadonnées sélectionnées", "Selected metadata")}
+                          </div>
+                          {selectedIgdbGame.url && (
+                            <a href={selectedIgdbGame.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[10px] text-white/45 underline decoration-white/20 underline-offset-4 hover:text-white">
+                              IGDB <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
+                        <div className="mt-3 flex gap-3">
+                          {selectedIgdbGame.coverUrl && <img src={selectedIgdbGame.coverUrl} alt="" className="h-24 w-[68px] flex-none rounded-lg object-cover" />}
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-white">{selectedIgdbGame.name}</div>
+                            <div className="mt-1 text-[10px] leading-relaxed text-white/50">
+                              {[selectedIgdbGame.firstReleaseDate ? new Date(selectedIgdbGame.firstReleaseDate * 1000).getFullYear() : null, selectedIgdbGame.genres.join(" · ")].filter(Boolean).join("  •  ")}
+                            </div>
+                            <div className="mt-1 text-[10px] leading-relaxed text-white/40">
+                              {[selectedIgdbGame.developers.join(", "), selectedIgdbGame.publishers.join(", ")].filter(Boolean).join("  ·  ")}
+                            </div>
+                            {selectedIgdbGame.summary && <p className="mt-2 line-clamp-3 text-[10px] leading-relaxed text-white/55">{selectedIgdbGame.summary}</p>}
+                          </div>
+                        </div>
+                        {selectedIgdbGame.artworkUrls.length > 1 && (
+                          <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                            {selectedIgdbGame.artworkUrls.slice(0, 5).map((url) => (
+                              <button key={url} type="button" onClick={() => setHeroUrl(url)} className={`h-14 w-24 flex-none overflow-hidden rounded-lg border transition ${heroUrl === url ? "border-white/70" : "border-white/10 opacity-70 hover:opacity-100"}`} title={pick("Utiliser comme fond Hero", "Use as Hero background")}>
+                                <img src={url} alt="" className="h-full w-full object-cover" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Manual artwork overrides */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="flex flex-col gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-white/40">{pick("Image de fond / Hero", "Hero background")}</span>
+                        <div className="flex gap-2">
+                          <input type="text" value={heroUrl} onChange={(event) => setHeroUrl(event.target.value)} placeholder={pick("URL ou image locale", "URL or local image")} className="min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2.5 text-[11px] text-white placeholder:text-white/25 outline-none focus:border-white/25" />
+                          <button type="button" onClick={() => void handleBrowseImage("hero")} className="flex h-9 w-10 flex-none items-center justify-center rounded-xl bg-white/[0.07] text-white/65 hover:bg-white/[0.12]"><FolderOpen className="h-3.5 w-3.5" /></button>
+                        </div>
+                      </label>
+                      <label className="flex flex-col gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-white/40">{pick("Jaquette", "Cover art")}</span>
+                        <div className="flex gap-2">
+                          <input type="text" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder={pick("URL ou image locale", "URL or local image")} className="min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2.5 text-[11px] text-white placeholder:text-white/25 outline-none focus:border-white/25" />
+                          <button type="button" onClick={() => void handleBrowseImage("cover")} className="flex h-9 w-10 flex-none items-center justify-center rounded-xl bg-white/[0.07] text-white/65 hover:bg-white/[0.12]"><FolderOpen className="h-3.5 w-3.5" /></button>
+                        </div>
+                      </label>
+                    </div>
+
+                    {formError && <p className="break-words text-xs text-amber-300">{formError}</p>}
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
+                      <p className="text-[10px] text-white/30">
+                        {selectedIgdbGame ? pick("Les métadonnées sélectionnées seront sauvegardées avec ce jeu.", "Selected metadata will be saved with this game.") : pick("Vous pouvez ajouter le jeu sans métadonnées et les compléter plus tard.", "You can add the game without metadata and enrich it later.")}
+                      </p>
+                      <button type="submit" disabled={addingGame} className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-50">
+                        {addingGame ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                        {addingGame ? pick("Ajout en cours…", "Adding…") : pick("Ajouter à la bibliothèque", "Add to library")}
+                      </button>
+                    </div>
                   </div>
+                </form>
+
+                {/* Existing local games */}
+                {settings.custom_games.length > 0 && (
+                  <section className="rounded-3xl border border-white/[0.08] bg-white/[0.035] p-4 sm:p-5">
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold text-white">{pick("Jeux locaux", "Local games")}</div>
+                        <div className="mt-0.5 text-[10px] text-white/35">{settings.custom_games.length} {pick("jeu(x) personnalisé(s)", "custom game(s)")}</div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {settings.custom_games.map((cg) => (
+                        <div key={cg.id} className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/[0.06] bg-black/15 p-3">
+                          <div className="h-[62px] w-[46px] flex-none overflow-hidden rounded-lg bg-white/[0.06]">
+                            {cg.cover_url ? <img src={cg.cover_url} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><Gamepad2 className="h-5 w-5 text-white/25" /></div>}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-semibold text-white">{cg.name}</div>
+                            <div className="mt-1 truncate text-[10px] text-white/35">{cg.exe_path}</div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              {cg.igdb_id && <span className="rounded-full bg-emerald-300/[0.08] px-2 py-0.5 text-[9px] font-semibold text-emerald-200/80">IGDB</span>}
+                              {!!cg.igdb_genres?.length && <span className="truncate text-[9px] text-white/35">{cg.igdb_genres.slice(0, 2).join(" · ")}</span>}
+                            </div>
+                          </div>
+                          <button type="button" onClick={() => void onRemoveCustomGame(cg.id)} title={pick("Supprimer", "Remove")} className="flex h-8 w-8 flex-none items-center justify-center rounded-full text-white/35 transition hover:bg-rose-400/10 hover:text-rose-200">
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
                 )}
               </div>
             )}
