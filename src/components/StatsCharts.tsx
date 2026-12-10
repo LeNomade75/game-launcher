@@ -196,6 +196,7 @@ export function ActivityKpiGrid({
   localGames,
   dailyTotals,
   gameDailyMinutes,
+  gameLifetimeMinutes,
   dailySessionCounts,
   palette,
 }: {
@@ -203,6 +204,7 @@ export function ActivityKpiGrid({
   localGames: Game[];
   dailyTotals: Record<string, number>;
   gameDailyMinutes: Record<string, Record<string, number>>;
+  gameLifetimeMinutes: Record<string, number>;
   dailySessionCounts: Record<string, number>;
   palette: AccentPalette;
 }) {
@@ -274,18 +276,10 @@ export function ActivityKpiGrid({
   const avgActiveDay30 =
     activeDays30 > 0 ? Math.round(monthMins / activeDays30) : 0;
 
-  // Playtime comes exclusively from the selected device buckets. Steam's
-  // account-wide lifetime counter must never leak into a device-specific view.
+  // Lifetime playtime is a per-device snapshot; recent periods remain session-based.
   const totalPlaytimeMins = useMemo(
-    () =>
-      games.reduce((sum, game) => {
-        const tracked = Object.values(gameDailyMinutes?.[game.id] ?? {}).reduce(
-          (total, minutes) => total + minutes,
-          0
-        );
-        return sum + tracked;
-      }, 0),
-    [games, gameDailyMinutes]
+    () => games.reduce((sum, game) => sum + (gameLifetimeMinutes?.[game.id] ?? 0), 0),
+    [games, gameLifetimeMinutes]
   );
   // Disk usage belongs to this installation, not to the selected remote device.
   const totalStorageBytes = useMemo(
@@ -308,10 +302,7 @@ export function ActivityKpiGrid({
     const items: Array<{ name: string; minutes: number }> = [...games]
       .map((game) => ({
         name: game.name,
-        minutes: Object.values(gameDailyMinutes?.[game.id] ?? {}).reduce(
-          (total, minutes) => total + minutes,
-          0
-        ),
+        minutes: gameLifetimeMinutes?.[game.id] ?? 0,
       }))
       .sort((a, b) => b.minutes - a.minutes)
       .slice(0, 8);
@@ -322,7 +313,7 @@ export function ActivityKpiGrid({
       });
     }
     return items;
-  }, [games, gameDailyMinutes, pick]);
+  }, [games, gameLifetimeMinutes, pick]);
   const maxTop8 = Math.max(1, ...top8Games.map((g) => g.minutes));
 
   // Build 7-day SVG sparkline path (92 x 40 viewBox)
@@ -1115,10 +1106,12 @@ type PlayPeriod = "day" | "week" | "month" | "total";
 export function PerGameInteractiveChart({
   games,
   gameDailyMinutes,
+  gameLifetimeMinutes,
   palette,
 }: {
   games: Game[];
   gameDailyMinutes: Record<string, Record<string, number>>;
+  gameLifetimeMinutes: Record<string, number>;
   palette: AccentPalette;
 }) {
   const { pick } = useI18n();
@@ -1140,12 +1133,12 @@ export function PerGameInteractiveChart({
               ? sumDaysInWindow(daily, 7)
               : period === "month"
                 ? sumDaysInWindow(daily, 30)
-                : Object.values(daily ?? {}).reduce((a, b) => a + b, 0);
+                : (gameLifetimeMinutes?.[g.id] ?? 0);
         return { game: g, activeValue };
       })
       .filter((r) => r.activeValue > 0)
       .sort((a, b) => b.activeValue - a.activeValue || b.game.playtime_minutes - a.game.playtime_minutes);
-  }, [games, gameDailyMinutes, period]);
+  }, [games, gameDailyMinutes, gameLifetimeMinutes, period]);
 
   const topChartRows = useMemo(() => rows.slice(0, 8), [rows]);
 
