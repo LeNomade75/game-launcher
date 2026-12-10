@@ -137,11 +137,11 @@ struct LudusaviReleaseAsset { name: String, browser_download_url: String }
 fn ludusavi_asset_matches(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     #[cfg(target_os = "windows")]
-    { lower.contains("-win64.zip") }
+    { lower.ends_with("-win64.zip") }
     #[cfg(target_os = "macos")]
-    { lower.contains("-mac.") && lower.ends_with(".tar.gz") }
+    { lower.ends_with("-mac.tar.gz") }
     #[cfg(target_os = "linux")]
-    { lower.contains("-linux.") && lower.ends_with(".tar.gz") }
+    { lower.ends_with("-linux.tar.gz") }
 }
 
 fn extract_tar_gz(bytes: &[u8], target: &Path) -> Result<(), String> {
