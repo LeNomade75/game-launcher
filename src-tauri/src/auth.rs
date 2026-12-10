@@ -386,6 +386,10 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
             if let Some(url) = custom.hero_url.as_deref() { item.hero_url = public_art_url(url); }
             if let Some(url) = custom.cover_url.as_deref() { item.cover_url = public_art_url(url); }
         }
+        if let Some(hero) = settings.custom_heroes.get(&item.game_id) {
+            let url = public_art_url(hero);
+            if !url.is_empty() { item.hero_url = url; }
+        }
         if let Some(game) = local_by_id.get(&item.game_id) {
             if !game.name.trim().is_empty() { item.game_name = game.name.clone(); }
             if item.hero_url.is_empty() { item.hero_url = public_art_url(&game.hero_url); }
