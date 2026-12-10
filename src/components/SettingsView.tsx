@@ -793,7 +793,6 @@ export function SettingsView({
                 {/* 52-week Real Minutes Heatmap */}
                 <div className="rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/[0.08] p-5">
                   <ActivityHeatmap
-                    games={activityGames}
                     dailyMinutes={activityAnalytics.daily_totals}
                     palette={settings.accent_palette ?? "mono"}
                   />
