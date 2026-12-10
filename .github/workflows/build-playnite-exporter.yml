@@ -95,3 +95,5 @@ jobs:
           path: GameLauncherCustomGamesExporter.pext
           if-no-files-found: error
           retention-days: 30
+
+# Builds the standalone Playnite exporter package for this branch.
