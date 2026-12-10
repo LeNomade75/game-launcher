@@ -749,6 +749,7 @@ export function SettingsView({
                 {/* 4 Editorial Mini-Chart KPI Cards (Frosted Glass + Interactive) */}
                 <ActivityKpiGrid
                   games={activityGames}
+                  localGames={games}
                   gameDailyMinutes={activityAnalytics.game_daily_minutes}
                   dailyTotals={activityAnalytics.daily_totals}
                   dailySessionCounts={activityAnalytics.daily_session_counts ?? {}}
@@ -801,7 +802,7 @@ export function SettingsView({
                   </div>
                   <div className="lg:col-span-5">
                     <StorageBreakdownDonut
-                      games={activityGames}
+                      games={games}
                       palette={settings.accent_palette ?? "mono"}
                     />
                   </div>
