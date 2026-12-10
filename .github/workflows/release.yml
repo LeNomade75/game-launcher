@@ -103,16 +103,32 @@ jobs:
           fs.writeFileSync("package-lock.json", JSON.stringify(lock, null, 2) + "\n");
 
           const cargoPath = "src-tauri/Cargo.toml";
-          let cargo = fs.readFileSync(cargoPath, "utf8");
-          const packageSection = cargo.match(/(^\[package\][\s\S]*?)(?=^\[|$)/m);
-          if (!packageSection || !/^version\s*=\s*"[^"]+"/m.test(packageSection[1])) {
+          const cargoLines = fs.readFileSync(cargoPath, "utf8").split(/\r?\n/);
+          const packageHeader = cargoLines.findIndex((line) => line.trim() === "[package]");
+          if (packageHeader === -1) {
+            throw new Error("Could not locate [package] section in src-tauri/Cargo.toml");
+          }
+
+          let packageEnd = cargoLines.length;
+          for (let i = packageHeader + 1; i < cargoLines.length; i++) {
+            if (/^\s*\[.*\]\s*$/.test(cargoLines[i])) {
+              packageEnd = i;
+              break;
+            }
+          }
+
+          const versionLine = cargoLines.findIndex((line, index) =>
+            index > packageHeader && index < packageEnd && /^\s*version\s*=\s*"[^"]+"/.test(line)
+          );
+          if (versionLine === -1) {
             throw new Error("Could not locate [package].version in src-tauri/Cargo.toml");
           }
-          cargo = cargo.replace(packageSection[0], packageSection[0].replace(
-            /^(version\s*=\s*)"[^"]+"/m,
+
+          cargoLines[versionLine] = cargoLines[versionLine].replace(
+            /^(\s*version\s*=\s*)"[^"]+"/,
             `$1"${version}"`
-          ));
-          fs.writeFileSync(cargoPath, cargo);
+          );
+          fs.writeFileSync(cargoPath, cargoLines.join("\n"));
 
           const tauriPath = "src-tauri/tauri.conf.json";
           const tauri = JSON.parse(fs.readFileSync(tauriPath, "utf8"));
