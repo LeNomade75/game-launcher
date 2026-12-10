@@ -204,6 +204,7 @@ export const api = {
   deleteCapture: (path: string) => invoke<void>("delete_capture", { path }),
   openCapturesFolder: () => invoke<void>("open_captures_folder"),
   uninstallApp: () => invoke<void>("uninstall_app"),
+  getAppVersion: () => invoke<string>("get_app_version"),
   checkForUpdate: () => invoke<UpdateCheckResult>("check_for_update"),
   downloadAndInstallUpdate: (url: string, filename: string) =>
     invoke<string>("download_and_install_update", { url, filename }),
