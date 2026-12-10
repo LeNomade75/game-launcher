@@ -246,6 +246,17 @@ export interface PlaySession {
   started_at: number;
 }
 
+export interface DevicePlaytimeAnalytics {
+  device_id: string;
+  device_name: string;
+  daily_totals: Record<string, number>;
+  game_daily_minutes: Record<string, Record<string, number>>;
+  hourly_matrix: number[][];
+  total_sessions: number;
+  avg_session_mins: number;
+  recent_sessions: PlaySession[];
+}
+
 export interface PlaytimeAnalytics {
   daily_totals: Record<string, number>;
   game_daily_minutes: Record<string, Record<string, number>>;
@@ -253,6 +264,7 @@ export interface PlaytimeAnalytics {
   total_sessions: number;
   avg_session_mins: number;
   recent_sessions: PlaySession[];
+  device_analytics?: DevicePlaytimeAnalytics[];
 }
 
 export interface DiscordRpcStatus {
