@@ -254,6 +254,22 @@ export interface PlaySession {
   started_at: number;
 }
 
+export interface DeviceGameStat {
+  device_id: string;
+  device_name: string;
+  game_id: string;
+  game_name: string;
+  source: string;
+  playtime_minutes: number;
+  playtime_2weeks_minutes: number;
+  last_played: number;
+  hero_url: string;
+  logo_url: string;
+  cover_url: string;
+  icon_url: string;
+  captured_at: number;
+}
+
 export interface GameActivityMetadata {
   game_name: string;
   hero_url: string;
@@ -268,6 +284,7 @@ export interface DevicePlaytimeAnalytics {
   device_name: string;
   daily_totals: Record<string, number>;
   game_daily_minutes: Record<string, Record<string, number>>;
+  game_lifetime_minutes?: Record<string, number>;
   daily_session_counts?: Record<string, number>;
   hourly_matrix: number[][];
   total_sessions: number;
@@ -280,6 +297,7 @@ export interface DevicePlaytimeAnalytics {
 export interface PlaytimeAnalytics {
   daily_totals: Record<string, number>;
   game_daily_minutes: Record<string, Record<string, number>>;
+  game_lifetime_minutes?: Record<string, number>;
   daily_session_counts?: Record<string, number>;
   hourly_matrix: number[][];
   total_sessions: number;
