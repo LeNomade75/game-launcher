@@ -293,16 +293,6 @@ export function SettingsView({
   onClose,
 }: SettingsViewProps) {
   useEffect(() => {
-    let active = true;
-    void api.getAppVersion().then((version) => {
-      if (active) setAppVersion(version);
-    }).catch((error) => {
-      dlog("about", "Could not read application version", String(error));
-    });
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
     dlog("mount", "SettingsView mounted");
     return () => dlog("mount", "SettingsView unmounted");
   }, []);
@@ -312,6 +302,16 @@ export function SettingsView({
   const [checkingAboutUpdate, setCheckingAboutUpdate] = useState(false);
   const [aboutUpdateError, setAboutUpdateError] = useState<string | null>(null);
   const { pick, lang } = useI18n();
+  useEffect(() => {
+    let active = true;
+    void api.getAppVersion().then((version) => {
+      if (active) setAppVersion(version);
+    }).catch((error) => {
+      dlog("about", "Could not read application version", String(error));
+    });
+    return () => { active = false; };
+  }, []);
+
   const tabLabel = (id: SettingsTab): string => {
     switch (id) {
       case "activity":
@@ -4296,7 +4296,7 @@ export function SettingsView({
                             }}
                             className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200"
                           >
-                            {(aboutUpdate ?? availableUpdate)!.download_url
+                            {(aboutUpdate ?? availableUpdate)!.download_url && (aboutUpdate ?? availableUpdate)!.asset_name
                               ? pick("Installer et fermer Game Launcher", "Install and close Game Launcher")
                               : pick("Ouvrir la page de téléchargement", "Open download page")}
                           </button>
