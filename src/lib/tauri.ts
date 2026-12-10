@@ -64,6 +64,7 @@ export const api = {
     invoke<{ authenticated: boolean; email: string | null; user_id: string | null }>(
       "game_launcher_auth_status"
     ),
+  gameLauncherSyncNow: () => invoke<string>("game_launcher_sync_now"),
   gameLauncherSignOut: () => invoke<void>("game_launcher_sign_out"),
   updatePreferences: (preferences: LauncherPreferences) =>
     invoke<AppSettings>("update_preferences", { preferences }),
