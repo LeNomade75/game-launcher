@@ -256,6 +256,13 @@ pub struct AppSettings {
     pub game_last_played: HashMap<String, u64>,
     #[serde(default)]
     pub tracked_sessions: Vec<PlaySession>,
+    // Remote device data is cached separately and never contaminates this PC's local history.
+    #[serde(default)]
+    pub synced_sessions: Vec<PlaySession>,
+    #[serde(default)]
+    pub synced_game_stats: Vec<DeviceGameStat>,
+    #[serde(default)]
+    pub session_ownership_migrated: bool,
     #[serde(default = "default_sync_mode")]
     pub sync_mode: String,
     #[serde(default)]
@@ -324,6 +331,9 @@ impl Default for AppSettings {
             game_daily_playtime: HashMap::new(),
             game_last_played: HashMap::new(),
             tracked_sessions: Vec::new(),
+            synced_sessions: Vec::new(),
+            synced_game_stats: Vec::new(),
+            session_ownership_migrated: false,
             sync_mode: default_sync_mode(),
             supabase_url: String::new(),
             supabase_anon_key: String::new(),
@@ -496,6 +506,23 @@ pub struct PlaySession {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeviceGameStat {
+    pub device_id: String,
+    pub device_name: String,
+    pub game_id: String,
+    pub game_name: String,
+    pub source: String,
+    pub playtime_minutes: u64,
+    pub playtime_2weeks_minutes: u64,
+    pub last_played: u64,
+    pub hero_url: String,
+    pub logo_url: String,
+    pub cover_url: String,
+    pub icon_url: String,
+    pub captured_at: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GameActivityMetadata {
     pub game_name: String,
     pub hero_url: String,
@@ -512,6 +539,8 @@ pub struct DevicePlaytimeAnalytics {
     pub daily_totals: HashMap<String, u32>,
     pub game_daily_minutes: HashMap<String, HashMap<String, u32>>,
     #[serde(default)]
+    pub game_lifetime_minutes: HashMap<String, u64>,
+    #[serde(default)]
     pub daily_session_counts: HashMap<String, u32>,
     pub hourly_matrix: [[u32; 7]; 4],
     pub total_sessions: usize,
@@ -527,6 +556,8 @@ pub struct DevicePlaytimeAnalytics {
 pub struct PlaytimeAnalytics {
     pub daily_totals: HashMap<String, u32>,
     pub game_daily_minutes: HashMap<String, HashMap<String, u32>>,
+    #[serde(default)]
+    pub game_lifetime_minutes: HashMap<String, u64>,
     #[serde(default)]
     pub daily_session_counts: HashMap<String, u32>,
     pub hourly_matrix: [[u32; 7]; 4],
