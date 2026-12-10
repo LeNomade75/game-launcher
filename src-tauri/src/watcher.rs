@@ -1,6 +1,5 @@
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -78,18 +77,29 @@ fn local_device_identity(configured_name: &str) -> (String, String) {
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_default();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    identity_name.to_ascii_lowercase().hash(&mut hasher);
-    user.to_ascii_lowercase().hash(&mut hasher);
-    (format!("{:016x}", hasher.finish()), name)
+    let device_id = stable_identity_hash(&[
+        &identity_name.to_ascii_lowercase(),
+        &user.to_ascii_lowercase(),
+    ]);
+    (device_id, name)
+}
+
+// FNV-1a keeps device/session identifiers deterministic across app restarts and Rust upgrades.
+fn stable_identity_hash(parts: &[&str]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for part in parts {
+        for byte in part.as_bytes() {
+            hash ^= *byte as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
 }
 
 fn local_session_identity(device_id: &str, game_id: &str, started_at: u64) -> String {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    device_id.hash(&mut hasher);
-    game_id.hash(&mut hasher);
-    started_at.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    stable_identity_hash(&[device_id, game_id, &started_at.to_string()])
 }
 
 struct OcrJob {
