@@ -22,7 +22,7 @@ use crate::launchers_local::{
 use crate::models::{
     AppSettings, BoostSettings, BoostStatus, CacheCleanResult, CaptureItem, CaptureSettings,
     CustomGame, DevicePlaytimeAnalytics, DiscordRpcStatus, Game, GameAchievementsSummary,
-    GameActivityMetadata, GameDetails, PlaytimeAnalytics, PreferencesPayload,
+    GameActivityMetadata, GameDetails, PlaySession, PlaytimeAnalytics, PreferencesPayload,
     ProfileCustomization, ReplayStatus, ShareLinkResult, SteamSocialData,
 };
 use crate::optimizer;
