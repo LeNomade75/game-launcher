@@ -945,7 +945,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 game_started_at.entry(id.clone()).or_insert_with(Instant::now);
                 let is_non_steam =
                     id.starts_with("epic_") || id.starts_with("local_") || is_external_launcher_id(id);
-                if is_non_steam && !active_non_steam_sessions.contains_key(id) {
+                if !active_non_steam_sessions.contains_key(id) {
                     let gname = cached_games
                         .iter()
                         .find(|g| &g.id == id)
@@ -982,31 +982,29 @@ pub fn start_background_watcher(app: AppHandle) {
                         settings.game_last_played.insert(id.clone(), now_secs);
                     }
 
-                    if is_non_steam {
-                        if let Some((started_at, gname, s_date, s_time)) =
-                            active_non_steam_sessions.get(id)
+                    if let Some((started_at, gname, s_date, s_time)) =
+                        active_non_steam_sessions.get(id)
+                    {
+                        if let Some(existing) = settings
+                            .tracked_sessions
+                            .iter_mut()
+                            .find(|s| s.game_id == *id && s.started_at == *started_at)
                         {
-                            if let Some(existing) = settings
-                                .tracked_sessions
-                                .iter_mut()
-                                .find(|s| s.game_id == *id && s.started_at == *started_at)
-                            {
-                                existing.duration_mins = existing.duration_mins.saturating_add(1);
-                            } else {
-                                let (device_id, device_name) = local_device_identity(&settings.device_name);
-                                settings.tracked_sessions.push(PlaySession {
-                                    session_id: local_session_identity(&device_id, id, *started_at),
-                                    device_id,
-                                    device_name,
-                                    game_id: id.clone(),
-                                    game_name: gname.clone(),
-                                    date: s_date.clone(),
-                                    start_time: s_time.clone(),
-                                    duration_mins: 1,
-                                    started_at: *started_at,
-                                });
-                                // Preserve the complete local session history for yearly summaries and CSV export.
-                            }
+                            existing.duration_mins = existing.duration_mins.saturating_add(1);
+                        } else {
+                            let (device_id, device_name) = local_device_identity(&settings.device_name);
+                            settings.tracked_sessions.push(PlaySession {
+                                session_id: local_session_identity(&device_id, id, *started_at),
+                                device_id,
+                                device_name,
+                                game_id: id.clone(),
+                                game_name: gname.clone(),
+                                date: s_date.clone(),
+                                start_time: s_time.clone(),
+                                duration_mins: 1,
+                                started_at: *started_at,
+                            });
+                            // Preserve the complete local session history for yearly summaries and CSV export.
                         }
                     }
                     dirty = true;
