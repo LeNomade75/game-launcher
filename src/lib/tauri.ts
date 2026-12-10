@@ -48,6 +48,10 @@ export const api = {
   stopGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("stop_game", { id, source, exePath }),
   getSettings: () => invoke<AppSettings>("get_settings"),
+  updateCloudSyncSettings: (config: import("../types").CloudSyncSettings) =>
+    invoke<AppSettings>("update_cloud_sync_settings", { config }),
+  testSupabaseConnection: (url: string, anonKey: string) =>
+    invoke<string>("test_supabase_connection", { url, anonKey }),
   updatePreferences: (preferences: LauncherPreferences) =>
     invoke<AppSettings>("update_preferences", { preferences }),
   updateProfileCustomization: (profile: ProfileCustomization) =>
