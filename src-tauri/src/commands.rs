@@ -26,11 +26,11 @@ use crate::models::{
 use crate::optimizer;
 use crate::overlay::{self, OverlayToastPayload};
 use crate::steam_api::{
-    fetch_auto_steam_social, fetch_game_achievements, fetch_game_details, fetch_hd_backdrop,
+    fetch_auto_steam_social, fetch_game_achievements, fetch_game_details, fetch_hd_backdrop,\n    fetch_steam_app_names,
 };
 use crate::steam_local::{
     detect_active_steam_account, detect_running_steam_appid, detect_steam_path,
-    read_local_playtime, read_steam_playtime_analytics, scan_steam_games,
+    read_local_playtime, read_steam_log_appids, read_steam_playtime_analytics, scan_steam_games,
 };
 use crate::storage::{load_settings, save_settings_to_disk};
 use crate::watcher;
@@ -1755,16 +1755,28 @@ pub fn export_playtime_csv(app: AppHandle, output_path: String) -> Result<String
 }
 
 #[tauri::command]
-pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
+pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
     let settings = load_settings(&app);
-    let games = get_games(app);
+    let games = get_games(app.clone());
     let mut name_lookup: HashMap<String, String> = HashMap::new();
     for g in &games {
         name_lookup.insert(g.id.clone(), g.name.clone());
     }
 
-    let mut analytics = detect_steam_path()
-        .map(|p| read_steam_playtime_analytics(&p, &name_lookup))
+    let steam_path = detect_steam_path();
+    if let Some(path) = steam_path.as_ref() {
+        let missing_ids: Vec<String> = read_steam_log_appids(path)
+            .into_iter()
+            .filter(|id| !name_lookup.contains_key(id))
+            .collect();
+        if !missing_ids.is_empty() {
+            name_lookup.extend(fetch_steam_app_names(&missing_ids).await);
+        }
+    }
+
+    let mut analytics = steam_path
+        .as_ref()
+        .map(|p| read_steam_playtime_analytics(p, &name_lookup))
         .unwrap_or_default();
 
     let mut total_session_mins: u64 = analytics
