@@ -14,6 +14,8 @@ namespace GameLauncher.PlayniteExporter
 {
     public class PlayniteGameLauncherExporter : GenericPlugin
     {
+        public override Guid Id { get; } = Guid.Parse("7f4e3b2a-9d8c-4a6b-bf51-2c3d4e5f6071");
+
         public PlayniteGameLauncherExporter(IPlayniteAPI api) : base(api)
         {
             Properties = new GenericPluginProperties { HasSettings = false };
