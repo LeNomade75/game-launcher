@@ -466,18 +466,49 @@ pub fn launch_game(
     } else {
         Command::new(path)
     };
-    #[cfg(not(target_os = "linux"))]
+    // macOS application bundles are directories, not executable files. Launch
+    // them through LaunchServices ("open -a") instead of spawning the .app path.
+    #[cfg(target_os = "macos")]
+    let is_app_bundle = path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("app"))
+        .unwrap_or(false);
+
+    #[cfg(target_os = "macos")]
+    let mut cmd = if is_app_bundle {
+        let mut command = Command::new("open");
+        command.arg("-a").arg(path);
+        if let Some(ref extra) = custom_args {
+            command.arg("--args").args(extra.split_whitespace());
+        }
+        command
+    } else {
+        Command::new(path)
+    };
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let mut cmd = Command::new(path);
+
     let working_dir = settings.custom_games.iter()
         .find(|g| g.id == id)
         .and_then(|g| g.working_dir.as_deref())
         .filter(|dir| Path::new(dir).is_dir())
         .map(PathBuf::from)
-        .or_else(|| path.parent().map(PathBuf::from));
+        .or_else(|| {
+            // A .app bundle is a directory; using its parent as the fallback
+            // working directory avoids trying to use the bundle as a cwd.
+            if path.is_dir() { path.parent().map(PathBuf::from) }
+            else { path.parent().map(PathBuf::from) }
+        });
     if let Some(dir) = working_dir {
         cmd.current_dir(dir);
     }
     if let Some(ref extra) = custom_args {
+        #[cfg(target_os = "macos")]
+        if !is_app_bundle {
+            cmd.args(extra.split_whitespace());
+        }
+        #[cfg(not(target_os = "macos"))]
         cmd.args(extra.split_whitespace());
     }
     cmd.spawn()
