@@ -291,7 +291,7 @@ fn public_art_url(value: &str) -> String {
     if clean.starts_with("https://") || clean.starts_with("http://") { clean.to_string() } else { String::new() }
 }
 
-async fn steam_store_metadata(appid: &str) -> Option<(String, String)> {
+async fn steam_store_metadata(appid: &str) -> Option<(String, String, String)> {
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).build().ok()?;
     let response = client.get(format!("https://store.steampowered.com/api/appdetails?appids={appid}&l=french")).send().await.ok()?;
     if !response.status().is_success() { return None; }
@@ -300,7 +300,9 @@ async fn steam_store_metadata(appid: &str) -> Option<(String, String)> {
     if !json.get(appid)?.get("success")?.as_bool()? { return None; }
     let name = data.get("name")?.as_str()?.trim().to_string();
     let header = data.get("header_image").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    if name.is_empty() { None } else { Some((name, header)) }
+    let background = data.get("background_raw").or_else(|| data.get("background"))
+        .and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if name.is_empty() { None } else { Some((name, header, background)) }
 }
 
 #[derive(serde::Serialize)]
@@ -381,7 +383,7 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     let local_by_id: std::collections::HashMap<String, crate::models::Game> =
         local_games.into_iter().map(|game| (game.id.clone(), game)).collect();
 
-    let mut steam_metadata_cache = std::collections::HashMap::<String, (String, String)>::new();
+    let mut steam_metadata_cache = std::collections::HashMap::<String, (String, String, String)>::new();
     for item in &mut settings.tracked_sessions {
         if let Some(custom) = settings.custom_games.iter().find(|game| game.id == item.game_id) {
             if let Some(url) = custom.hero_url.as_deref() { item.hero_url = public_art_url(url); }
@@ -414,9 +416,10 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
                     }
                     fetched
                 };
-                if let Some((name, header)) = metadata {
+                if let Some((name, header, background)) = metadata {
                     item.game_name = name;
                     if !header.is_empty() { item.icon_url = header; }
+                    if !background.is_empty() { item.hero_url = background; }
                 }
             }
         }
