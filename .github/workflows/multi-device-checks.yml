@@ -5,6 +5,7 @@ on:
     branches:
       - feature/multi-device-playtime
       - intergration-ludusavi
+      - feature/playnite-import
   pull_request:
     branches:
       - game-launcher-v2.0.0
