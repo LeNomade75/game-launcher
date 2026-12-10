@@ -29,7 +29,7 @@ Adaptez `PlayniteInstallDir` si Playnite est installé ailleurs. Le dossier de s
 3. Dans Game Launcher, ouvrir **Paramètres > Jeux locaux > Importer depuis Playnite**.
 4. Sélectionner le JSON exporté.
 
-L'export inclut le nom, l'action de lancement principale, les arguments, les images (copiées à côté du JSON), le temps de jeu cumulé et la dernière activité. Game Launcher copie ensuite les images dans son propre dossier de données.
+L'export inclut le nom, l'UUID Playnite stable, l'action de lancement principale, les arguments, les images (copiées à côté du JSON), le temps de jeu cumulé et la dernière activité. Game Launcher conserve l'identifiant Playnite pour reconnaître le même jeu sur plusieurs PC : ce temps cumulé est utilisé dans la catégorie Total uniquement et n'est pas additionné plusieurs fois dans la vue Tous les appareils. Les périodes datées restent basées sur les sessions Game Launcher. Game Launcher copie ensuite les images dans son propre dossier de données.
 
 ## Limites
 
