@@ -1809,9 +1809,7 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
                 .or_default()
                 .entry(sess.date.clone())
                 .or_insert(0);
-            if sess.duration_mins > *day_entry {
-                *day_entry = sess.duration_mins;
-            }
+            *day_entry = day_entry.saturating_add(sess.duration_mins);
             total_session_mins = total_session_mins.saturating_add(sess.duration_mins as u64);
             analytics.total_sessions += 1;
         }
