@@ -1,3 +1,4 @@
+mod auth;
 mod capture;
 mod commands;
 mod discord_rpc;
@@ -88,6 +89,10 @@ pub fn run() {
             update_preferences,
             update_cloud_sync_settings,
             test_supabase_connection,
+            auth::game_launcher_sign_up,
+            auth::game_launcher_sign_in,
+            auth::game_launcher_auth_status,
+            auth::game_launcher_sign_out,
             update_profile_customization,
             update_discord_settings,
             get_discord_rpc_status,
