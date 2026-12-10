@@ -218,13 +218,19 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             }
         }
 
-        let tracked_total: u64 = settings
-            .game_daily_playtime
-            .get(&g.id)
-            .map(|m| m.values().map(|&v| v as u64).sum())
-            .unwrap_or(0);
-        if tracked_total > g.playtime_minutes {
-            g.playtime_minutes = tracked_total;
+        // Steam's account-level playtime already includes sessions played on
+        // every computer using this Steam account. Summing Game Launcher session
+        // minutes from synced devices on top of it can count the same play twice.
+        // Keep the session-derived fallback only for non-Steam games.
+        if g.source != "steam" {
+            let tracked_total: u64 = settings
+                .game_daily_playtime
+                .get(&g.id)
+                .map(|m| m.values().map(|&v| v as u64).sum())
+                .unwrap_or(0);
+            if tracked_total > g.playtime_minutes {
+                g.playtime_minutes = tracked_total;
+            }
         }
 
         if g.playtime_2weeks_minutes == 0 {
