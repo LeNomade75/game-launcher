@@ -729,6 +729,31 @@ pub fn parse_gameprocess_log(
     analytics
 }
 
+pub fn read_steam_log_appids(steam_path: &Path) -> Vec<String> {
+    let logs_dir = steam_path.join("logs");
+    let mut ids = HashSet::new();
+    for file in ["gameprocess_log.previous.txt", "gameprocess_log.txt"] {
+        let Ok(content) = fs::read_to_string(logs_dir.join(file)) else {
+            continue;
+        };
+        for line in content.lines() {
+            let Some((_, rest)) = line.trim().split_once("] ") else {
+                continue;
+            };
+            let appid = rest
+                .strip_prefix("AppID ")
+                .and_then(|s| s.split_whitespace().next())
+                .or_else(|| rest.strip_prefix("Remove ").and_then(|s| s.split_whitespace().next()));
+            if let Some(id) = appid.filter(|id| id.parse::<u32>().is_ok()) {
+                ids.insert(id.to_string());
+            }
+        }
+    }
+    let mut result: Vec<String> = ids.into_iter().collect();
+    result.sort();
+    result
+}
+
 pub fn read_steam_playtime_analytics(
     steam_path: &Path,
     name_lookup: &HashMap<String, String>,
