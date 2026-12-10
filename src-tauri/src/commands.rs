@@ -1763,11 +1763,6 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         .sum();
 
     let mut devices: HashMap<String, crate::models::DevicePlaytimeAnalytics> = HashMap::new();
-    // Steam's installed-client history is the aggregate source of truth. Keep
-    // tracked Steam sessions as a fallback for dates missing from that history,
-    // merging by max per game/day instead of adding the same playtime twice.
-    let mut tracked_steam_daily: HashMap<String, HashMap<String, u32>> = HashMap::new();
-
     for mut sess in settings.tracked_sessions {
         if sess.duration_mins == 0 {
             continue;
@@ -1808,14 +1803,6 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         // Steam's local playtime source remains authoritative for aggregate totals.
         // Tracked Steam sessions are retained for device-specific views but are not added twice.
         let is_steam_app_id = sess.game_id.parse::<u32>().is_ok();
-        if is_steam_app_id {
-            let day = tracked_steam_daily
-                .entry(sess.game_id.clone())
-                .or_default()
-                .entry(sess.date.clone())
-                .or_insert(0);
-            *day = day.saturating_add(sess.duration_mins);
-        }
         if !is_steam_app_id {
             if let Some((slot, weekday)) = parse_session_slot_weekday(&sess.date, &sess.start_time) {
                 analytics.hourly_matrix[slot][weekday] =
@@ -1838,10 +1825,13 @@ pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         analytics.recent_sessions.push(sess);
     }
 
-    for (game_id, day_map) in tracked_steam_daily
-        .into_iter()
-        .chain(settings.game_daily_playtime.into_iter())
-    {
+    for (game_id, day_map) in settings.game_daily_playtime {
+        // Steam's account-level total/history is already shared between the
+        // user's computers. Cloud sessions remain available in device_analytics,
+        // but must not be added to the global Steam daily history.
+        if game_id.parse::<u32>().is_ok() {
+            continue;
+        }
         let entry = analytics.game_daily_minutes.entry(game_id).or_default();
         for (date, mins) in day_map {
             let cur = entry.entry(date).or_insert(0);
