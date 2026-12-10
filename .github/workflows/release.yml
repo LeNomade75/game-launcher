@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to build (e.g. v2.1.0)"
+        description: "Release tag to create or build (e.g. v2.1.0)"
         required: true
         type: string
 
@@ -15,7 +15,42 @@ permissions:
   contents: write
 
 jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.release.outputs.tag }}
+      release_version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Validate tag and create it if missing
+        id: release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const tag = context.eventName === 'workflow_dispatch'
+              ? context.payload.inputs.tag.trim()
+              : context.ref.replace('refs/tags/', '');
+
+            if (!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag)) {
+              core.setFailed('Invalid release tag: ' + tag + '. Expected vMAJOR.MINOR.PATCH (for example v2.1.0).');
+              return;
+            }
+
+            if (context.eventName === 'workflow_dispatch') {
+              try {
+                await github.rest.git.getRef({ owner: context.repo.owner, repo: context.repo.repo, ref: 'tags/' + tag });
+                core.info('Tag ' + tag + ' already exists; keeping its existing target.');
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                await github.rest.git.createRef({ owner: context.repo.owner, repo: context.repo.repo, ref: 'refs/tags/' + tag, sha: context.sha });
+                core.info('Created tag ' + tag + ' at commit ' + context.sha + '.');
+              }
+            }
+
+            core.setOutput('tag', tag);
+            core.setOutput('version', tag.slice(1));
+
   publish-tauri:
+    needs: prepare-release
     strategy:
       fail-fast: false
       matrix:
@@ -29,18 +64,10 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
     env:
-      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+      RELEASE_VERSION: ${{ needs.prepare-release.outputs.release_version }}
 
     steps:
-      - name: Validate release tag
-        shell: bash
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Invalid release tag: $RELEASE_TAG (expected vMAJOR.MINOR.PATCH, for example v2.1.0)"
-            exit 1
-          fi
-          echo "RELEASE_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
-
       - name: Checkout release tag
         uses: actions/checkout@v4
         with:
