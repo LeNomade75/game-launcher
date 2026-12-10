@@ -268,6 +268,7 @@ export interface DevicePlaytimeAnalytics {
   device_name: string;
   daily_totals: Record<string, number>;
   game_daily_minutes: Record<string, Record<string, number>>;
+  daily_session_counts?: Record<string, number>;
   hourly_matrix: number[][];
   total_sessions: number;
   avg_session_mins: number;
@@ -278,6 +279,7 @@ export interface DevicePlaytimeAnalytics {
 export interface PlaytimeAnalytics {
   daily_totals: Record<string, number>;
   game_daily_minutes: Record<string, Record<string, number>>;
+  daily_session_counts?: Record<string, number>;
   hourly_matrix: number[][];
   total_sessions: number;
   avg_session_mins: number;
