@@ -29,8 +29,12 @@ const PALETTE_STEPS: Record<AccentPalette, [string, string, string, string]> = {
   amber: ["#664410", "#9c6818", "#d69429", "#f6c96c"],
 };
 
-function toUtcYmd(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
+function toLocalYmd(ms: number): string {
+  const date = new Date(ms);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 function weekStart(t: number): number {
@@ -74,6 +78,10 @@ export function ActivityHeatmap({
   const [hovered, setHovered] = useState<ActivityDay | null>(null);
 
   useEffect(() => {
+    setHovered(null);
+  }, [dailyMinutes]);
+
+  useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
     const ro = new ResizeObserver((entries) => {
@@ -97,7 +105,7 @@ export function ActivityHeatmap({
     // Mark older Steam LastPlayed dates that precede log retention
     for (const g of games) {
       if (g.last_played > 0) {
-        const ymd = toUtcYmd(g.last_played * 1000);
+        const ymd = toLocalYmd(g.last_played * 1000);
         if (!minutesMap.has(ymd)) {
           estimatedDates.add(ymd);
         }
@@ -106,9 +114,9 @@ export function ActivityHeatmap({
 
     const now = new Date();
     const endUtc = Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate()
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
     );
     const totalDays = 371;
     const out: ActivityDay[] = [];
