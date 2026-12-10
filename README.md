@@ -29,6 +29,7 @@
   - Dual-track game audio + denoised microphone, custom video player with timeline bookmarks & trimming, and 1-click **Discord Webhook** sharing
 - **Activity Analytics & Monthly Wrapped** — 52-week playtime heatmap, weekly activity gauge, per-game breakdown, hourly habit matrix, storage donut, and monthly recap card.
 - **Native Discord Rich Presence** — Built-in local Discord IPC showing your active game and session timer, with **Join the Discord** and **Website** buttons.
+- **Background & Startup** — Closing the window keeps Game Launcher running in the macOS menu bar or Windows notification area; optional launch-at-login starts it hidden.
 - **Multi-Language UI** — Instant switching between **Français**, **English**, **Español**, and **Deutsch** in **Settings → System**.
 
 ---
