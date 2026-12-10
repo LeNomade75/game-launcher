@@ -479,6 +479,18 @@ pub struct PlaySession {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DevicePlaytimeAnalytics {
+    pub device_id: String,
+    pub device_name: String,
+    pub daily_totals: HashMap<String, u32>,
+    pub game_daily_minutes: HashMap<String, HashMap<String, u32>>,
+    pub hourly_matrix: [[u32; 7]; 4],
+    pub total_sessions: usize,
+    pub avg_session_mins: u32,
+    pub recent_sessions: Vec<PlaySession>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlaytimeAnalytics {
     pub daily_totals: HashMap<String, u32>,
     pub game_daily_minutes: HashMap<String, HashMap<String, u32>>,
@@ -486,6 +498,8 @@ pub struct PlaytimeAnalytics {
     pub total_sessions: usize,
     pub avg_session_mins: u32,
     pub recent_sessions: Vec<PlaySession>,
+    #[serde(default)]
+    pub device_analytics: Vec<DevicePlaytimeAnalytics>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
