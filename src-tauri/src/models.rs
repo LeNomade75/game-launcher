@@ -261,6 +261,9 @@ pub struct AppSettings {
     pub synced_sessions: Vec<PlaySession>,
     #[serde(default)]
     pub synced_game_stats: Vec<DeviceGameStat>,
+    // Persistent lookup cache for Steam AppIDs found in local and remote playtime data.
+    #[serde(default)]
+    pub steam_app_name_cache: HashMap<String, String>,
     #[serde(default)]
     pub session_ownership_migrated: bool,
     #[serde(default = "default_sync_mode")]
@@ -333,6 +336,7 @@ impl Default for AppSettings {
             tracked_sessions: Vec::new(),
             synced_sessions: Vec::new(),
             synced_game_stats: Vec::new(),
+            steam_app_name_cache: HashMap::new(),
             session_ownership_migrated: false,
             sync_mode: default_sync_mode(),
             supabase_url: String::new(),
