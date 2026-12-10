@@ -206,6 +206,24 @@ pub async fn game_launcher_resend_confirmation(
 }
 
 
+
+fn public_art_url(value: &str) -> String {
+    let clean = value.trim();
+    if clean.starts_with("https://") || clean.starts_with("http://") { clean.to_string() } else { String::new() }
+}
+
+async fn steam_store_metadata(appid: &str) -> Option<(String, String)> {
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).build().ok()?;
+    let response = client.get(format!("https://store.steampowered.com/api/appdetails?appids={appid}&l=french")).send().await.ok()?;
+    if !response.status().is_success() { return None; }
+    let json: serde_json::Value = response.json().await.ok()?;
+    let data = json.get(appid)?.get("data")?;
+    if !json.get(appid)?.get("success")?.as_bool()? { return None; }
+    let name = data.get("name")?.as_str()?.trim().to_string();
+    let header = data.get("header_image").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if name.is_empty() { None } else { Some((name, header)) }
+}
+
 #[derive(serde::Serialize)]
 struct CloudDevice<'a> {
     user_id: &'a str,
@@ -221,6 +239,10 @@ struct CloudSession {
     device_id: String,
     game_id: String,
     game_name: String,
+    hero_url: String,
+    logo_url: String,
+    cover_url: String,
+    icon_url: String,
     started_at: chrono::DateTime<chrono::Utc>,
     ended_at: chrono::DateTime<chrono::Utc>,
     duration_seconds: i64,
@@ -232,6 +254,10 @@ struct CloudSessionRow {
     device_id: String,
     game_id: String,
     game_name: String,
+    hero_url: String,
+    logo_url: String,
+    cover_url: String,
+    icon_url: String,
     started_at: String,
     duration_seconds: i64,
 }
