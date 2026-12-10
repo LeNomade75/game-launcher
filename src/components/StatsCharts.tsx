@@ -1865,11 +1865,14 @@ export function MonthlyWrappedCard({
       }
       if (gm > 0) {
         const g = gameById.get(gameId);
+        const sessionMeta = analytics.recent_sessions.find((session) => session.game_id === gameId);
         perGame.push({
           game: g,
           id: gameId,
-          name: g?.name ?? analytics.recent_sessions.find((session) => session.game_id === gameId)?.game_name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`,
+          name: g?.name ?? sessionMeta?.game_name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`,
           mins: gm,
+          heroUrl: sessionMeta?.hero_url || "",
+          coverUrl: sessionMeta?.cover_url || sessionMeta?.icon_url || "",
         });
       }
     }
@@ -1931,7 +1934,7 @@ export function MonthlyWrappedCard({
   }, [analytics, currentMonth, prevMonth, gameById, lang, pick]);
 
   const topBackdrop = resolveImageSrc(
-    wrapped.topGame?.game?.hero_url || wrapped.topGame?.game?.icon_url
+    wrapped.topGame?.game?.hero_url || wrapped.topGame?.heroUrl || wrapped.topGame?.game?.icon_url
   );
 
   return (
@@ -2028,6 +2031,7 @@ export function MonthlyWrappedCard({
                 <div className="flex items-center gap-3">
                   <GameThumb
                     game={wrapped.topGame.game}
+                    imageUrl={wrapped.topGame.coverUrl}
                     className="w-12 h-12 rounded-xl ring-1 ring-white/15 shrink-0"
                   />
                   <div className="min-w-0 flex-1">
@@ -2116,6 +2120,7 @@ export function MonthlyWrappedCard({
                     </span>
                     <GameThumb
                       game={item.game}
+                      imageUrl={item.coverUrl}
                       className="w-8 h-8 rounded-lg shrink-0"
                     />
                     <div className="min-w-0 flex-1">
