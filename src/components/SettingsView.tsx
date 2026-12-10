@@ -337,6 +337,7 @@ export function SettingsView({
         ...analytics,
         daily_totals: selectedDeviceAnalytics.daily_totals,
         game_daily_minutes: selectedDeviceAnalytics.game_daily_minutes,
+        daily_session_counts: selectedDeviceAnalytics.daily_session_counts ?? {},
         hourly_matrix: selectedDeviceAnalytics.hourly_matrix,
         total_sessions: selectedDeviceAnalytics.total_sessions,
         avg_session_mins: selectedDeviceAnalytics.avg_session_mins,
@@ -750,8 +751,7 @@ export function SettingsView({
                   games={activityGames}
                   gameDailyMinutes={activityAnalytics.game_daily_minutes}
                   dailyTotals={activityAnalytics.daily_totals}
-                  totalSessions={activityAnalytics.total_sessions}
-                  avgSessionMins={activityAnalytics.avg_session_mins}
+                  dailySessionCounts={activityAnalytics.daily_session_counts ?? {}}
                   palette={settings.accent_palette ?? "mono"}
                 />
 
