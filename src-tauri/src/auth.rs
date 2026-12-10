@@ -184,7 +184,7 @@ pub async fn game_launcher_sign_in(
         .send().await.map_err(|e| format!("Connexion impossible : {e}"))?;
     let status = response.status();
     let body: AuthResponse = response.json().await.unwrap_or(AuthResponse {
-        access_token: None, user: None, msg: None, message: None,
+        access_token: None, refresh_token: None, expires_in: None, user: None, msg: None, message: None,
         error_description: None, error: None,
     });
     if !status.is_success() {
