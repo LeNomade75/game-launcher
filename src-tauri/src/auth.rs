@@ -70,6 +70,7 @@ pub async fn game_launcher_sign_up(
     let (base, key) = config(&app)?;
     let response = reqwest::Client::new()
         .post(format!("{base}/auth/v1/signup"))
+        .query(&[("redirect_to", "gamelauncher://auth/callback")])
         .header("apikey", &key)
         .json(&serde_json::json!({"email": email, "password": password}))
         .send().await.map_err(|e| format!("Inscription impossible : {e}"))?;
@@ -142,4 +143,35 @@ pub async fn game_launcher_sign_out(app: tauri::AppHandle) -> Result<(), String>
         }
     }
     Ok(())
+}
+
+pub async fn handle_deep_link(app: tauri::AppHandle, raw_url: String) {
+    let parsed = match url::Url::parse(&raw_url) {
+        Ok(value) if value.scheme() == "gamelauncher" && value.host_str() == Some("auth") => value,
+        _ => return,
+    };
+    let params: std::collections::HashMap<String, String> =
+        url::form_urlencoded::parse(parsed.fragment().unwrap_or("").as_bytes())
+            .into_owned().collect();
+    if let Some(error) = params.get("error_description").or_else(|| params.get("error")) {
+        eprintln!("Game Launcher email confirmation failed: {error}");
+        return;
+    }
+    let Some(token) = params.get("access_token").cloned() else { return; };
+    let Ok((base, key)) = config(&app) else { return; };
+    let response = reqwest::Client::new()
+        .get(format!("{base}/auth/v1/user"))
+        .header("apikey", key)
+        .bearer_auth(&token)
+        .send().await;
+    let Ok(response) = response else { return; };
+    if !response.status().is_success() { return; }
+    let Ok(user) = response.json::<AuthUser>().await else { return; };
+    if let Ok(mut guard) = session().lock() {
+        *guard = Some(AuthSession {
+            access_token: token,
+            email: user.email,
+            user_id: Some(user.id),
+        });
+    }
 }
