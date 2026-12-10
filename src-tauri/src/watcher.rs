@@ -69,6 +69,7 @@ fn local_device_identity(configured_name: &str) -> (String, String) {
     let detected_name = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "Game Launcher PC".to_string());
+    let identity_name = detected_name.clone();
     let name = if configured_name.trim().is_empty() {
         detected_name
     } else {
@@ -78,7 +79,7 @@ fn local_device_identity(configured_name: &str) -> (String, String) {
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_default();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    name.to_ascii_lowercase().hash(&mut hasher);
+    identity_name.to_ascii_lowercase().hash(&mut hasher);
     user.to_ascii_lowercase().hash(&mut hasher);
     (format!("{:016x}", hasher.finish()), name)
 }
@@ -839,7 +840,7 @@ pub fn start_background_watcher(app: AppHandle) {
     std::thread::spawn(move || {
         let mut active_secs: HashMap<String, u64> = HashMap::new();
         let mut game_started_at: HashMap<String, Instant> = HashMap::new();
-        let mut active_non_steam_sessions: HashMap<String, (u64, String, String, String)> =
+        let mut active_tracked_sessions: HashMap<String, (u64, String, String, String)> =
             HashMap::new();
         let mut stat_mtimes: HashMap<String, SystemTime> = HashMap::new();
         let mut scanned_segments: HashMap<String, SystemTime> = HashMap::new();
@@ -890,7 +891,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 );
                 active_secs.clear();
                 game_started_at.clear();
-                active_non_steam_sessions.clear();
+                active_tracked_sessions.clear();
                 stat_mtimes.clear();
                 scanned_segments.clear();
                 lol_seen_events.clear();
@@ -943,9 +944,7 @@ pub fn start_background_watcher(app: AppHandle) {
             let mut dirty = false;
             for id in &running_ids {
                 game_started_at.entry(id.clone()).or_insert_with(Instant::now);
-                let is_non_steam =
-                    id.starts_with("epic_") || id.starts_with("local_") || is_external_launcher_id(id);
-                if !active_non_steam_sessions.contains_key(id) {
+                if !active_tracked_sessions.contains_key(id) {
                     let gname = cached_games
                         .iter()
                         .find(|g| &g.id == id)
@@ -956,7 +955,7 @@ pub fn start_background_watcher(app: AppHandle) {
                         .map(|d| d.as_secs())
                         .unwrap_or(0);
                     let (loc_date, loc_hhmm) = current_local_date_time();
-                    active_non_steam_sessions
+                    active_tracked_sessions
                         .insert(id.clone(), (now_secs, gname, loc_date, loc_hhmm));
                 }
 
@@ -983,7 +982,7 @@ pub fn start_background_watcher(app: AppHandle) {
                     }
 
                     if let Some((started_at, gname, s_date, s_time)) =
-                        active_non_steam_sessions.get(id)
+                        active_tracked_sessions.get(id)
                     {
                         if let Some(existing) = settings
                             .tracked_sessions
@@ -1012,7 +1011,7 @@ pub fn start_background_watcher(app: AppHandle) {
             }
             active_secs.retain(|id, _| running_ids.contains(id));
             game_started_at.retain(|id, _| running_ids.contains(id));
-            active_non_steam_sessions.retain(|id, _| running_ids.contains(id));
+            active_tracked_sessions.retain(|id, _| running_ids.contains(id));
 
             if dirty {
                 let _ = save_settings_to_disk(&app, &settings);
