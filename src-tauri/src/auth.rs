@@ -18,6 +18,8 @@ struct AuthUser {
 #[derive(Debug, Deserialize)]
 struct AuthResponse {
     access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
     user: Option<AuthUser>,
     msg: Option<String>,
     message: Option<String>,
@@ -27,6 +29,8 @@ struct AuthResponse {
 
 struct AuthSession {
     access_token: String,
+    refresh_token: String,
+    expires_at: u64,
     email: Option<String>,
     user_id: Option<String>,
 }
@@ -36,6 +40,77 @@ static SESSION: OnceLock<Mutex<Option<AuthSession>>> = OnceLock::new();
 fn session() -> &'static Mutex<Option<AuthSession>> {
     SESSION.get_or_init(|| Mutex::new(None))
 }
+
+fn refresh_token_entry(app: &tauri::AppHandle) -> Result<keyring::Entry, String> {
+    let (base, _) = config(app)?;
+    keyring::Entry::new("com.gamelauncher.supabase", &base)
+        .map_err(|e| format!("Coffre sécurisé indisponible : {e}"))
+}
+
+fn persist_refresh_token(app: &tauri::AppHandle, token: &str) -> Result<(), String> {
+    refresh_token_entry(app)?.set_password(token)
+        .map_err(|e| format!("Impossible de protéger la session dans le coffre système : {e}"))
+}
+
+fn remove_persisted_refresh_token(app: &tauri::AppHandle) {
+    if let Ok(entry) = refresh_token_entry(app) { let _ = entry.delete_credential(); }
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn set_session(app: &tauri::AppHandle, body: AuthResponse) -> Result<AuthStatus, String> {
+    let token = body.access_token.ok_or_else(|| "Supabase n'a pas retourné de jeton d'accès.".to_string())?;
+    let refresh = body.refresh_token.ok_or_else(|| "Supabase n'a pas retourné de jeton de renouvellement.".to_string())?;
+    let user = body.user.ok_or_else(|| "Supabase n'a pas retourné le profil utilisateur.".to_string())?;
+    persist_refresh_token(app, &refresh)?;
+    let result = AuthStatus { authenticated: true, email: user.email.clone(), user_id: Some(user.id.clone()) };
+    *session().lock().map_err(|_| "Session indisponible".to_string())? = Some(AuthSession {
+        access_token: token,
+        refresh_token: refresh,
+        expires_at: now_unix().saturating_add(body.expires_in.unwrap_or(3600)),
+        email: user.email,
+        user_id: Some(user.id),
+    });
+    Ok(result)
+}
+
+pub async fn restore_session(app: tauri::AppHandle) -> Result<AuthStatus, String> {
+    let entry = refresh_token_entry(&app)?;
+    let refresh = match entry.get_password() {
+        Ok(value) => value,
+        Err(keyring::Error::NoEntry) => return Ok(game_launcher_auth_status()),
+        Err(error) => return Err(format!("Lecture du coffre sécurisé impossible : {error}")),
+    };
+    let (base, key) = config(&app)?;
+    let response = reqwest::Client::new()
+        .post(format!("{base}/auth/v1/token?grant_type=refresh_token"))
+        .header("apikey", &key)
+        .json(&serde_json::json!({ "refresh_token": refresh }))
+        .send().await.map_err(|e| format!("Restauration de session impossible : {e}"))?;
+    let status = response.status();
+    let body: AuthResponse = response.json().await.unwrap_or(AuthResponse {
+        access_token: None, refresh_token: None, expires_in: None, user: None,
+        msg: None, message: None, error_description: None, error: None,
+    });
+    if !status.is_success() {
+        remove_persisted_refresh_token(&app);
+        return Err(parse_error(status, &body));
+    }
+    set_session(&app, body)
+}
+
+async fn ensure_valid_session(app: &tauri::AppHandle) -> Result<(String, String), String> {
+    let needs_refresh = session().lock().map_err(|_| "Session indisponible".to_string())?
+        .as_ref().map(|s| s.expires_at <= now_unix().saturating_add(90)).unwrap_or(true);
+    if needs_refresh { restore_session(app.clone()).await?; }
+    let guard = session().lock().map_err(|_| "Session indisponible".to_string())?;
+    let current = guard.as_ref().ok_or_else(|| "Connectez-vous à votre compte Game Launcher.".to_string())?;
+    Ok((current.access_token.clone(), current.user_id.clone().ok_or_else(|| "Identifiant du compte absent.".to_string())?))
+}
+
 
 fn config(app: &tauri::AppHandle) -> Result<(String, String), String> {
     let settings = crate::storage::load_settings(app);
@@ -77,15 +152,18 @@ pub async fn game_launcher_sign_up(
         .send().await.map_err(|e| format!("Inscription impossible : {e}"))?;
     let status = response.status();
     let body: AuthResponse = response.json().await.unwrap_or(AuthResponse {
-        access_token: None, user: None, msg: None, message: None,
+        access_token: None, refresh_token: None, expires_in: None, user: None, msg: None, message: None,
         error_description: None, error: None,
     });
     if !status.is_success() {
         return Err(parse_error(status, &body));
     }
     if let (Some(token), Some(user)) = (body.access_token, body.user) {
+        let refresh_token = body.refresh_token.ok_or_else(|| "Supabase n'a pas retourné de jeton de renouvellement.".to_string())?;
+        let expires_at = now_unix().saturating_add(body.expires_in.unwrap_or(3600));
+        persist_refresh_token(&app, &refresh_token)?;
         *session().lock().map_err(|_| "Session indisponible".to_string())? =
-            Some(AuthSession { access_token: token, email: user.email, user_id: Some(user.id) });
+            Some(AuthSession { access_token: token, refresh_token, expires_at, email: user.email, user_id: Some(user.id) });
         Ok("Compte créé et connexion effectuée.".into())
     } else {
         Ok("Compte créé. Vérifiez votre boîte e-mail pour confirmer l'adresse, puis connectez-vous.".into())
@@ -112,12 +190,7 @@ pub async fn game_launcher_sign_in(
     if !status.is_success() {
         return Err(parse_error(status, &body));
     }
-    let token = body.access_token.ok_or_else(|| "Supabase n'a pas retourné de jeton de session.".to_string())?;
-    let user = body.user.ok_or_else(|| "Supabase n'a pas retourné le profil utilisateur.".to_string())?;
-    let result = AuthStatus { authenticated: true, email: user.email.clone(), user_id: Some(user.id.clone()) };
-    *session().lock().map_err(|_| "Session indisponible".to_string())? =
-        Some(AuthSession { access_token: token, email: user.email, user_id: Some(user.id) });
-    Ok(result)
+    set_session(&app, body)
 }
 
 #[tauri::command]
@@ -137,12 +210,13 @@ pub async fn game_launcher_sign_out(app: tauri::AppHandle) -> Result<(), String>
     if let Some(current) = current {
         if let Ok((base, key)) = config(&app) {
             let _ = reqwest::Client::new()
-                .post(format!("{base}/auth/v1/logout"))
+                .post(format!("{base}/auth/v1/logout?scope=local"))
                 .header("apikey", key)
                 .bearer_auth(current.access_token)
                 .send().await;
         }
     }
+    remove_persisted_refresh_token(&app);
     Ok(())
 }
 
