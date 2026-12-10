@@ -41,7 +41,7 @@ import type {
   SteamProfile,
   VideoCodec,
 } from "../types";
-import { api, type PlayniteImportResult } from "../lib/tauri";
+import { api, resolveImageSrc, type PlayniteImportResult } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
@@ -558,6 +558,7 @@ export function SettingsView({
   const [igdbClientSecret, setIgdbClientSecret] = useState("");
   const [igdbCredentialsBusy, setIgdbCredentialsBusy] = useState(false);
   const [igdbCredentialsNotice, setIgdbCredentialsNotice] = useState<string | null>(null);
+  const [igdbCredentialsError, setIgdbCredentialsError] = useState(false);
   const [addingGame, setAddingGame] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [playniteImportBusy, setPlayniteImportBusy] = useState(false);
@@ -584,6 +585,7 @@ export function SettingsView({
 
   const handleSaveIgdbCredentials = async () => {
     if (!igdbClientId.trim() || !igdbClientSecret.trim()) {
+      setIgdbCredentialsError(true);
       setIgdbCredentialsNotice(pick(
         "Renseignez le Client ID et le Client Secret Twitch.",
         "Enter both the Twitch Client ID and Client Secret.",
@@ -594,6 +596,7 @@ export function SettingsView({
     }
     setIgdbCredentialsBusy(true);
     setIgdbCredentialsNotice(null);
+    setIgdbCredentialsError(false);
     try {
       await api.setIgdbCredentials(igdbClientId, igdbClientSecret);
       await api.testIgdbConnection();
@@ -609,6 +612,7 @@ export function SettingsView({
     } catch (error) {
       const status = await api.getIgdbStatus().catch(() => ({ configured: false }));
       setIgdbConfigured(status.configured);
+      setIgdbCredentialsError(true);
       setIgdbCredentialsNotice(String(error));
     } finally {
       setIgdbCredentialsBusy(false);
@@ -618,6 +622,7 @@ export function SettingsView({
   const handleClearIgdbCredentials = async () => {
     setIgdbCredentialsBusy(true);
     setIgdbCredentialsNotice(null);
+    setIgdbCredentialsError(false);
     try {
       await api.clearIgdbCredentials();
       setIgdbConfigured(false);
@@ -631,6 +636,7 @@ export function SettingsView({
         "IGDB-Zugangsdaten aus dem sicheren Systemspeicher entfernt."
       ));
     } catch (error) {
+      setIgdbCredentialsError(true);
       setIgdbCredentialsNotice(String(error));
     } finally {
       setIgdbCredentialsBusy(false);
@@ -2984,7 +2990,7 @@ export function SettingsView({
                     </div>
                   )}
                   {igdbCredentialsNotice && (
-                    <p className={`break-words text-[11px] ${igdbConfigured ? "text-emerald-300/85" : "text-amber-300"}`}>{igdbCredentialsNotice}</p>
+                    <p className={`break-words text-[11px] ${igdbCredentialsError ? "text-amber-300" : "text-emerald-300/85"}`}>{igdbCredentialsNotice}</p>
                   )}
                   <p className="text-[10px] leading-relaxed text-white/30">
                     {pick(
@@ -3214,7 +3220,7 @@ export function SettingsView({
                       {settings.custom_games.map((cg) => (
                         <div key={cg.id} className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/[0.06] bg-black/15 p-3">
                           <div className="h-[62px] w-[46px] flex-none overflow-hidden rounded-lg bg-white/[0.06]">
-                            {cg.cover_url ? <img src={cg.cover_url} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><Gamepad2 className="h-5 w-5 text-white/25" /></div>}
+                            {cg.cover_url ? <img src={resolveImageSrc(cg.cover_url)} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><Gamepad2 className="h-5 w-5 text-white/25" /></div>}
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-semibold text-white">{cg.name}</div>
