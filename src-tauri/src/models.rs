@@ -525,6 +525,7 @@ pub struct DeviceGameStat {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GameActivityMetadata {
     pub game_name: String,
+    pub source: String,
     pub hero_url: String,
     pub logo_url: String,
     pub cover_url: String,
