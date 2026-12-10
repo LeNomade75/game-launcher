@@ -122,6 +122,7 @@ pub fn run() {
             auth::game_launcher_sync_now,
             auth::game_launcher_resend_confirmation,
             auth::game_launcher_sign_in,
+            auth::game_launcher_restore_session,
             auth::game_launcher_auth_status,
             auth::game_launcher_sign_out,
             update_profile_customization,
