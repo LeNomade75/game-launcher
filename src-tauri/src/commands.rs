@@ -2545,36 +2545,68 @@ pub async fn download_and_install_update(app: AppHandle, url: String, filename: 
     }
     fs::write(&target_path, &bytes).map_err(|e| format!("Écriture fichier échouée: {e}"))?;
 
+    // Start a tiny detached helper which waits for this process to exit before
+    // opening the installer. The installer therefore never needs permission to
+    // terminate Game Launcher or replace files while they are still in use.
+    let launcher_pid = std::process::id();
+
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &target_path.to_string_lossy()])
+        let helper_path = update_dir.join(format!("install-update-after-exit-{launcher_pid}.ps1"));
+        let installer_path = target_path.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "$launcherPid = {launcher_pid}\n$installerPath = '{installer_path}'\nwhile (Get-Process -Id $launcherPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 250 }}\nStart-Process -FilePath $installerPath\nRemove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n"
+        );
+        fs::write(&helper_path, script)
+            .map_err(|e| format!("Écriture du programme de mise à jour impossible: {e}"))?;
+        std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(&helper_path)
             .spawn()
-            .map_err(|e| format!("Lancement installeur échoué: {e}"))?;
+            .map_err(|e| format!("Démarrage du programme de mise à jour impossible: {e}"))?;
     }
 
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
-            .arg(&target_path)
+        let helper_path = update_dir.join(format!("install-update-after-exit-{launcher_pid}.sh"));
+        let installer_path = target_path.to_string_lossy().replace('\'', "'\\''");
+        let script = format!(
+            "#!/bin/sh\\nlauncher_pid={launcher_pid}\\ninstaller_path='{installer_path}'\\nwhile kill -0 \"$launcher_pid\" 2>/dev/null; do sleep 0.25; done\\nopen \"$installer_path\" >/dev/null 2>&1 || true\\nrm -f -- \"$0\"\\n"
+        );
+        fs::write(&helper_path, script)
+            .map_err(|e| format!("Écriture du programme de mise à jour impossible: {e}"))?;
+        std::process::Command::new("sh")
+            .arg(&helper_path)
             .spawn()
-            .map_err(|e| format!("Ouverture installeur échouée: {e}"))?;
+            .map_err(|e| format!("Démarrage du programme de mise à jour impossible: {e}"))?;
     }
 
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open")
-            .arg(&target_path)
+        let helper_path = update_dir.join(format!("install-update-after-exit-{launcher_pid}.sh"));
+        let installer_path = target_path.to_string_lossy().replace('\'', "'\\''");
+        let script = format!(
+            "#!/bin/sh\\nlauncher_pid={launcher_pid}\\ninstaller_path='{installer_path}'\\nwhile kill -0 \"$launcher_pid\" 2>/dev/null; do sleep 0.25; done\\nxdg-open \"$installer_path\" >/dev/null 2>&1 || true\\nrm -f -- \"$0\"\\n"
+        );
+        fs::write(&helper_path, script)
+            .map_err(|e| format!("Écriture du programme de mise à jour impossible: {e}"))?;
+        std::process::Command::new("sh")
+            .arg(&helper_path)
             .spawn()
-            .map_err(|e| format!("Ouverture installeur échouée: {e}"))?;
+            .map_err(|e| format!("Démarrage du programme de mise à jour impossible: {e}"))?;
     }
 
-    // The application closes itself after handing the installer to the OS.
-    // This releases the executable and application files without asking the
-    // external installer to terminate a process it may not have permission to stop.
     let app_to_exit = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(900));
+        std::thread::sleep(std::time::Duration::from_millis(250));
         app_to_exit.exit(0);
     });
 
