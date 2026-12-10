@@ -1857,8 +1857,15 @@ export function MonthlyWrappedCard({
       }
     }
 
-    const perGame: { game: Game | undefined; id: string; name: string; mins: number }[] =
-      [];
+    const perGame: {
+      game: Game | undefined;
+      id: string;
+      name: string;
+      mins: number;
+      heroUrl: string;
+      coverUrl: string;
+      iconUrl: string;
+    }[] = [];
     for (const [gameId, dayMap] of Object.entries(
       analytics.game_daily_minutes ?? {}
     )) {
