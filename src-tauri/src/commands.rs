@@ -1779,6 +1779,17 @@ pub fn install_dota2_gsi() -> Result<String, String> {
     watcher::install_dota2_gsi_config()
 }
 
+fn record_longest_session_by_month(
+    sessions: &mut HashMap<String, PlaySession>,
+    session: &PlaySession,
+) {
+    let Some(month) = session.date.get(0..7) else { return; };
+    let entry = sessions.entry(month.to_string()).or_insert_with(|| session.clone());
+    if session.duration_mins > entry.duration_mins {
+        *entry = session.clone();
+    }
+}
+
 fn parse_session_slot_weekday(date: &str, start_time: &str) -> Option<(usize, usize)> {
     let mut dp = date.trim().split('-');
     let y: i64 = dp.next()?.parse().ok()?;
@@ -1931,6 +1942,7 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             device.hourly_matrix[slot][weekday] =
                 device.hourly_matrix[slot][weekday].saturating_add(session.duration_mins);
         }
+        record_longest_session_by_month(&mut device.longest_session_by_month, &session);
         device.recent_sessions.push(session);
     }
 
@@ -1972,6 +1984,10 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
                     current_device.hourly_matrix[slot][weekday]
                         .saturating_add(session.duration_mins);
             }
+            record_longest_session_by_month(
+                &mut current_device.longest_session_by_month,
+                &session,
+            );
             current_device.recent_sessions.push(session.clone());
         }
 
@@ -2051,6 +2067,14 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
                 analytics.hourly_matrix[row][col].saturating_add(device.hourly_matrix[row][col]);
         }}
         analytics.recent_sessions.extend(device.recent_sessions.iter().cloned());
+
+        for (month, session) in &device.longest_session_by_month {
+            let current = analytics.longest_session_by_month
+                .entry(month.clone()).or_insert_with(|| session.clone());
+            if session.duration_mins > current.duration_mins {
+                *current = session.clone();
+            }
+        }
 
         for (game_id, metadata) in &device.game_metadata {
             let target = analytics.game_metadata.entry(game_id.clone()).or_insert_with(|| metadata.clone());
