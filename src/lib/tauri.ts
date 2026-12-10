@@ -12,6 +12,8 @@ import type {
   GameAchievementsSummary,
   GameDetails,
   GameSource,
+  IgdbGameMetadata,
+  IgdbStatus,
   LauncherPreferences,
   OverlayToastPayload,
   PlatformInfo,
@@ -133,17 +135,26 @@ export const api = {
     invoke<AppSettings>("update_capture_settings", { captureSettings }),
   toggleFavorite: (gameId: string) =>
     invoke<string[]>("toggle_favorite", { gameId }),
+  getIgdbStatus: () => invoke<IgdbStatus>("get_igdb_status"),
+  setIgdbCredentials: (clientId: string, clientSecret: string) =>
+    invoke<IgdbStatus>("set_igdb_credentials", { clientId, clientSecret }),
+  clearIgdbCredentials: () => invoke<IgdbStatus>("clear_igdb_credentials"),
+  testIgdbConnection: () => invoke<string>("test_igdb_connection"),
+  searchIgdbGames: (query: string) =>
+    invoke<IgdbGameMetadata[]>("search_igdb_games", { query }),
   addCustomGame: (
     name: string,
     exePath: string,
     heroUrl?: string,
-    coverUrl?: string
+    coverUrl?: string,
+    igdbMetadata?: IgdbGameMetadata | null
   ) =>
     invoke<CustomGame>("add_custom_game", {
       name,
       exePath,
       heroUrl: heroUrl || null,
       coverUrl: coverUrl || null,
+      igdbMetadata: igdbMetadata ?? null,
     }),
   removeCustomGame: (gameId: string) =>
     invoke<void>("remove_custom_game", { gameId }),
