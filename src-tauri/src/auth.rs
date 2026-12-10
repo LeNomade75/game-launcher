@@ -300,6 +300,35 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         return Err(format!("Supabase gl_devices HTTP {status} : {body}"));
     }
 
+    // Resolve game names and public artwork before uploading. Local filesystem paths
+    // are intentionally excluded: only http(s) URLs can be used on another PC.
+    let local_games = crate::commands::get_games(app.clone());
+    let local_by_id: std::collections::HashMap<String, crate::models::Game> =
+        local_games.into_iter().map(|game| (game.id.clone(), game)).collect();
+
+    for item in &mut settings.tracked_sessions {
+        if let Some(game) = local_by_id.get(&item.game_id) {
+            if !game.name.trim().is_empty() { item.game_name = game.name.clone(); }
+            if item.hero_url.is_empty() { item.hero_url = public_art_url(&game.hero_url); }
+            if item.logo_url.is_empty() { item.logo_url = public_art_url(&game.logo_url); }
+            if item.cover_url.is_empty() { item.cover_url = public_art_url(&game.cover_url); }
+            if item.icon_url.is_empty() { item.icon_url = public_art_url(&game.icon_url); }
+        }
+        if item.game_id.parse::<u32>().is_ok() {
+            let (hero, logo, cover, icon) = crate::steam_local::steam_cdn_urls(&item.game_id);
+            if item.hero_url.is_empty() { item.hero_url = hero; }
+            if item.logo_url.is_empty() { item.logo_url = logo; }
+            if item.cover_url.is_empty() { item.cover_url = cover; }
+            if item.icon_url.is_empty() { item.icon_url = icon; }
+            if item.game_name == item.game_id || item.game_name == format!("Jeu {}", item.game_id) {
+                if let Some((name, header)) = steam_store_metadata(&item.game_id).await {
+                    item.game_name = name;
+                    if item.icon_url.is_empty() { item.icon_url = header; }
+                }
+            }
+        }
+    }
+
     // Give legacy local sessions stable identifiers before uploading.
     for item in &mut settings.tracked_sessions {
         if item.device_id.is_empty() { item.device_id = device_id.clone(); }
@@ -319,6 +348,10 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
             device_id: item.device_id.clone(),
             game_id: item.game_id.clone(),
             game_name: item.game_name.clone(),
+            hero_url: public_art_url(&item.hero_url),
+            logo_url: public_art_url(&item.logo_url),
+            cover_url: public_art_url(&item.cover_url),
+            icon_url: public_art_url(&item.icon_url),
             started_at: started,
             ended_at: ended,
             duration_seconds: duration,
