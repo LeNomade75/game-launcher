@@ -626,9 +626,15 @@ pub fn parse_gameprocess_log(
     let mut analytics = PlaytimeAnalytics::default();
     let mut active_starts: HashMap<String, (String, String, u32, usize, u64)> = HashMap::new();
     let mut total_session_mins: u64 = 0;
+    // Steam may copy overlapping events into both gameprocess_log files during rotation.
+    // Ignore identical log records so the same start/stop pair cannot be counted twice.
+    let mut seen_log_lines: HashSet<String> = HashSet::new();
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
+        if line.is_empty() || !seen_log_lines.insert(line.to_string()) {
+            continue;
+        }
         let Some((date, hh_mm, hour, weekday, unix_ts)) = parse_log_timestamp(line) else {
             continue;
         };
@@ -858,6 +864,21 @@ mod tests {
         // 2026-12-05 is Saturday (index 5 in Mon=0..Sun=6), hour 21/22 -> slot 3 (18h-00h)
         assert_eq!(analytics.hourly_matrix[3][5], 44);
         assert_eq!(analytics.recent_sessions[0].game_name, "Dead as Disco");
+    }
+
+    #[test]
+    fn test_parse_gameprocess_log_deduplicates_overlapping_log_files() {
+        let log = r#"
+[2026-12-05 21:53:07] AppID 3404260 adding PID 28668 as a tracked process "Pagoda.exe"
+[2026-12-05 22:16:08] Remove 3404260 from running list
+"#;
+        let duplicated_logs = format!("{log}\n{log}");
+        let mut names = HashMap::new();
+        names.insert("3404260".to_string(), "Dead as Disco".to_string());
+
+        let analytics = parse_gameprocess_log(&duplicated_logs, &names);
+        assert_eq!(analytics.total_sessions, 1);
+        assert_eq!(analytics.daily_totals.get("2026-12-05"), Some(&23));
     }
 
     #[test]
