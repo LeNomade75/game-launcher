@@ -2166,7 +2166,18 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         }
         for (game_id, minutes) in &device.game_lifetime_minutes {
             let current = analytics.game_lifetime_minutes.entry(game_id.clone()).or_insert(0);
-            *current = current.saturating_add(*minutes);
+            let is_steam = device.game_metadata.get(game_id)
+                .map(|metadata| metadata.source.eq_ignore_ascii_case("steam"))
+                .unwrap_or_else(|| game_id.parse::<u32>().is_ok());
+
+            if is_steam {
+                // Steam playtime is account-wide and synchronized between PCs.
+                // Keep one cumulative value per AppID instead of adding it per device.
+                *current = (*current).max(*minutes);
+            } else {
+                // Non-Steam launchers have device-owned counters, so their totals add up.
+                *current = current.saturating_add(*minutes);
+            }
         }
         for (date, count) in &device.daily_session_counts {
             let current = analytics.daily_session_counts.entry(date.clone()).or_insert(0);
