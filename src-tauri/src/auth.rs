@@ -737,6 +737,65 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         return Err(format!("Supabase gl_devices HTTP {status} : {body}"));
     }
 
+    // Load this installation's catalogue once. Steam process logs can recover sessions
+    // that the watcher missed during a launcher interruption; merge them locally before
+    // publishing so every device receives the same dated session history.
+    let local_games = crate::commands::get_games(app.clone());
+    let local_by_id: std::collections::HashMap<String, crate::models::Game> =
+        local_games.iter().cloned().map(|game| (game.id.clone(), game)).collect();
+    let name_lookup: std::collections::HashMap<String, String> =
+        local_games.iter().map(|game| (game.id.clone(), game.name.clone())).collect();
+
+    if let Some(steam_path) = crate::steam_local::detect_steam_path() {
+        let steam_log = crate::steam_local::read_steam_playtime_analytics(&steam_path, &name_lookup);
+        for mut steam_session in steam_log.recent_sessions {
+            steam_session.device_id = device_id.clone();
+            steam_session.device_name = device_name.clone();
+
+            let existing_index = settings.tracked_sessions.iter().position(|existing| {
+                existing.game_id == steam_session.game_id
+                    && existing.started_at.abs_diff(steam_session.started_at) <= 120
+            });
+            if let Some(index) = existing_index {
+                let existing = &mut settings.tracked_sessions[index];
+                if steam_session.duration_mins > existing.duration_mins {
+                    let delta = steam_session.duration_mins - existing.duration_mins;
+                    existing.duration_mins = steam_session.duration_mins;
+                    let days = settings.game_daily_playtime
+                        .entry(existing.game_id.clone()).or_default();
+                    let minutes = days.entry(existing.date.clone()).or_insert(0);
+                    *minutes = minutes.saturating_add(delta);
+                }
+                if existing.game_name.is_empty() || existing.game_name.starts_with("AppID ") {
+                    if !steam_session.game_name.is_empty() {
+                        existing.game_name = steam_session.game_name.clone();
+                    }
+                }
+                if existing.hero_url.is_empty() { existing.hero_url = steam_session.hero_url.clone(); }
+                if existing.logo_url.is_empty() { existing.logo_url = steam_session.logo_url.clone(); }
+                if existing.cover_url.is_empty() { existing.cover_url = steam_session.cover_url.clone(); }
+                if existing.icon_url.is_empty() { existing.icon_url = steam_session.icon_url.clone(); }
+            } else {
+                steam_session.session_id = crate::watcher::local_session_identity(
+                    &device_id,
+                    &steam_session.game_id,
+                    steam_session.started_at,
+                );
+                let days = settings.game_daily_playtime
+                    .entry(steam_session.game_id.clone()).or_default();
+                let minutes = days.entry(steam_session.date.clone()).or_insert(0);
+                *minutes = minutes.saturating_add(steam_session.duration_mins);
+                settings.tracked_sessions.push(steam_session.clone());
+            }
+
+            let ended = steam_session.started_at
+                .saturating_add((steam_session.duration_mins as u64).saturating_mul(60));
+            let last_played = settings.game_last_played
+                .entry(steam_session.game_id.clone()).or_insert(0);
+            *last_played = (*last_played).max(ended);
+        }
+    }
+
     // Upload this device's own complete counter snapshot. Steam lifetime values come
     // from this installation's localconfig; non-Steam values come from local sessions.
     let mut local_stats = build_local_device_game_stats(&app, &settings, &device_id, &device_name);
@@ -762,9 +821,6 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     }
 
     // Resolve public metadata for locally owned sessions only.
-    let local_games = crate::commands::get_games(app.clone());
-    let local_by_id: std::collections::HashMap<String, crate::models::Game> =
-        local_games.into_iter().map(|game| (game.id.clone(), game)).collect();
     let mut steam_metadata_cache =
         std::collections::HashMap::<String, (String, String, String, String, String)>::new();
 
