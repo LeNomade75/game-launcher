@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use chrono::TimeZone;
 #[cfg(target_os = "windows")]
 use winreg::enums::HKEY_CURRENT_USER;
 #[cfg(target_os = "windows")]
@@ -608,7 +609,22 @@ fn parse_log_timestamp(line: &str) -> Option<(String, String, u32, usize, u64)> 
     }
     // 1970-01-01 was Thursday (index 3 in Mon=0..Sun=6)
     let weekday_mon0 = ((days + 3).rem_euclid(7)) as usize;
-    let unix_secs = (days as u64) * 86_400 + (hh as u64) * 3600 + (mm as u64) * 60 + (ss as u64);
+
+    // Steam log timestamps are written in the machine's local timezone. Convert
+    // them as local wall-clock values so they match watcher timestamps and cloud sessions.
+    let local_date = chrono::NaiveDate::from_ymd_opt(y as i32, m as u32, d as u32)?;
+    let local_time = local_date.and_hms_opt(hh, mm, ss)?;
+    let unix_secs = match chrono::Local.from_local_datetime(&local_time) {
+        chrono::LocalResult::Single(value) => value.timestamp(),
+        chrono::LocalResult::Ambiguous(first, second) => {
+            first.timestamp().min(second.timestamp())
+        }
+        chrono::LocalResult::None => return None,
+    };
+    if unix_secs < 0 {
+        return None;
+    }
+    let unix_secs = unix_secs as u64;
 
     Some((
         ts[0..10].to_string(),
