@@ -58,49 +58,48 @@ function GameThumb({
   game,
   imageUrl,
   fallbackImageUrl,
+  steamAppId,
   alt,
   className = "w-9 h-9 rounded-xl",
 }: {
   game: Game | undefined;
   imageUrl?: string;
   fallbackImageUrl?: string;
+  steamAppId?: string;
   alt?: string;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  const steamCoverFallback = /^\\d+$/.test(game?.id ?? "")
-    ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${game?.id}/library_600x900.jpg`
-    : "";
-  const rawSrc = imageUrl || game?.cover_url || game?.icon_url || steamCoverFallback;
-  const src = resolveImageSrc(rawSrc);
-  const fallbackSrc = resolveImageSrc(fallbackImageUrl || game?.icon_url || "");
+  const [imageStage, setImageStage] = useState(0);
+  const appId = steamAppId || (/^\d+$/.test(game?.id ?? "") ? game?.id : "");
+  const candidates = [
+    imageUrl,
+    game?.cover_url,
+    game?.icon_url,
+    appId ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/library_600x900.jpg` : "",
+    appId ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/header.jpg` : "",
+    fallbackImageUrl,
+    game ? fallbackArt(game) : "",
+  ]
+    .map((url) => resolveImageSrc(url || ""))
+    .filter((url, index, all) => Boolean(url) && all.indexOf(url) === index);
 
   useEffect(() => {
-    setFailed(false);
-  }, [src]);
+    setImageStage(0);
+  }, [candidates.join("|")]);
 
-  const resolvedFallback = fallbackSrc || (game ? fallbackArt(game) : "");
+  const src = candidates[imageStage];
 
   return (
     <div
       className={`${className} overflow-hidden bg-white/10 shrink-0 flex items-center justify-center`}
     >
-      {src && !failed ? (
+      {src ? (
         <img
           src={src}
           alt={alt || game?.name || ""}
           loading="lazy"
           decoding="async"
-          onError={() => setFailed(true)}
-          className="w-full h-full object-cover"
-        />
-      ) : resolvedFallback && !failed ? (
-        <img
-          src={resolvedFallback}
-          alt={alt || game?.name || ""}
-          loading="lazy"
-          decoding="async"
-          onError={() => setFailed(true)}
+          onError={() => setImageStage((stage) => stage + 1)}
           className="w-full h-full object-cover"
         />
       ) : (
@@ -2072,6 +2071,7 @@ export function MonthlyWrappedCard({
                 <div className="flex items-center gap-3">
                   <GameThumb
                     game={wrapped.topGame.game}
+                    steamAppId={wrapped.topGame.id}
                     imageUrl={wrapped.topGame.coverUrl}
                     fallbackImageUrl={wrapped.topGame.iconUrl}
                     className="w-12 h-12 rounded-xl ring-1 ring-white/15 shrink-0"
@@ -2162,6 +2162,7 @@ export function MonthlyWrappedCard({
                     </span>
                     <GameThumb
                       game={item.game}
+                      steamAppId={item.id}
                       imageUrl={item.coverUrl}
                       fallbackImageUrl={item.iconUrl}
                       className="w-8 h-8 rounded-lg shrink-0"
