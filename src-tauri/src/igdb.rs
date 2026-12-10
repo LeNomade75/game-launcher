@@ -264,7 +264,7 @@ pub fn get_igdb_status() -> Result<IgdbStatus, String> {
 }
 
 #[tauri::command]
-pub fn set_igdb_credentials(client_id: String, client_secret: String) -> Result<IgdbStatus, String> {
+pub async fn set_igdb_credentials(client_id: String, client_secret: String) -> Result<IgdbStatus, String> {
     let client_id = client_id.trim();
     let client_secret = client_secret.trim();
     if client_id.is_empty() || client_secret.is_empty() {
