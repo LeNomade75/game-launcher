@@ -496,6 +496,16 @@ pub struct PlaySession {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GameActivityMetadata {
+    pub game_name: String,
+    pub hero_url: String,
+    pub logo_url: String,
+    pub cover_url: String,
+    pub icon_url: String,
+    pub last_played: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DevicePlaytimeAnalytics {
     pub device_id: String,
     pub device_name: String,
@@ -505,6 +515,8 @@ pub struct DevicePlaytimeAnalytics {
     pub total_sessions: usize,
     pub avg_session_mins: u32,
     pub recent_sessions: Vec<PlaySession>,
+    #[serde(default)]
+    pub game_metadata: HashMap<String, GameActivityMetadata>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -517,6 +529,12 @@ pub struct PlaytimeAnalytics {
     pub recent_sessions: Vec<PlaySession>,
     #[serde(default)]
     pub device_analytics: Vec<DevicePlaytimeAnalytics>,
+    #[serde(default)]
+    pub game_metadata: HashMap<String, GameActivityMetadata>,
+    #[serde(default)]
+    pub current_device_id: String,
+    #[serde(default)]
+    pub current_device_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
