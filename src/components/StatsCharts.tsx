@@ -57,16 +57,19 @@ export function AnimatedCount({
 function GameThumb({
   game,
   imageUrl,
+  fallbackImageUrl,
   alt,
   className = "w-9 h-9 rounded-xl",
 }: {
   game: Game | undefined;
   imageUrl?: string;
+  fallbackImageUrl?: string;
   alt?: string;
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
   const src = resolveImageSrc(imageUrl || game?.cover_url || game?.icon_url || "");
+  const fallbackSrc = resolveImageSrc(fallbackImageUrl || game?.icon_url || "");
 
   useEffect(() => {
     setFailed(false);
@@ -78,7 +81,7 @@ function GameThumb({
     >
       {game || src ? (
         <img
-          src={src && !failed ? src : game ? fallbackArt(game) : ""}
+          src={src && !failed ? src : fallbackSrc || (game ? fallbackArt(game) : "")}
           alt={alt || game?.name || ""}
           loading="lazy"
           decoding="async"
@@ -1747,7 +1750,7 @@ export function RecentSessionsList({
               className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.03] px-3 py-2.5"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <GameThumb game={g} imageUrl={s.cover_url || s.icon_url} alt={s.game_name} className="w-9 h-9 rounded-lg" />
+                <GameThumb game={g} imageUrl={s.cover_url} fallbackImageUrl={s.icon_url} alt={s.game_name} className="w-9 h-9 rounded-lg" />
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-white truncate">
                     {g?.name ?? s.game_name}
@@ -1872,7 +1875,8 @@ export function MonthlyWrappedCard({
           name: g?.name ?? sessionMeta?.game_name ?? `${pick("Jeu", "Game", "Juego", "Spiel")} ${gameId}`,
           mins: gm,
           heroUrl: sessionMeta?.hero_url || "",
-          coverUrl: sessionMeta?.cover_url || sessionMeta?.icon_url || "",
+          coverUrl: sessionMeta?.cover_url || "",
+          iconUrl: sessionMeta?.icon_url || "",
         });
       }
     }
@@ -2032,6 +2036,7 @@ export function MonthlyWrappedCard({
                   <GameThumb
                     game={wrapped.topGame.game}
                     imageUrl={wrapped.topGame.coverUrl}
+                    fallbackImageUrl={wrapped.topGame.iconUrl}
                     className="w-12 h-12 rounded-xl ring-1 ring-white/15 shrink-0"
                   />
                   <div className="min-w-0 flex-1">
@@ -2121,6 +2126,7 @@ export function MonthlyWrappedCard({
                     <GameThumb
                       game={item.game}
                       imageUrl={item.coverUrl}
+                      fallbackImageUrl={item.iconUrl}
                       className="w-8 h-8 rounded-lg shrink-0"
                     />
                     <div className="min-w-0 flex-1">
