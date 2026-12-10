@@ -1186,6 +1186,52 @@ fn normalized_import_path(value: &str) -> String {
     value.trim().replace('\\', "/").to_ascii_lowercase()
 }
 
+// When a Playnite entry matches a manually-created local custom game, migrate
+// its references to Playnite's stable UUID-derived ID so other PCs deduplicate it.
+fn migrate_custom_game_id_references(
+    settings: &mut crate::models::AppSettings,
+    old_id: &str,
+    new_id: &str,
+) {
+    if old_id == new_id { return; }
+
+    for favorite in &mut settings.favorites {
+        if favorite == old_id { *favorite = new_id.to_string(); }
+    }
+    let mut seen = HashSet::new();
+    settings.favorites.retain(|favorite| seen.insert(favorite.clone()));
+
+    if let Some(old_count) = settings.activity_log.remove(old_id) {
+        let current = settings.activity_log.entry(new_id.to_string()).or_insert(0);
+        *current = current.saturating_add(old_count);
+    }
+    if let Some(old_last) = settings.game_last_played.remove(old_id) {
+        let current = settings.game_last_played.entry(new_id.to_string()).or_insert(0);
+        *current = (*current).max(old_last);
+    }
+    if let Some(old_days) = settings.game_daily_playtime.remove(old_id) {
+        let target = settings.game_daily_playtime.entry(new_id.to_string()).or_default();
+        for (date, minutes) in old_days {
+            let current = target.entry(date).or_insert(0);
+            *current = current.saturating_add(minutes);
+        }
+    }
+
+    for session in settings.tracked_sessions.iter_mut().chain(settings.synced_sessions.iter_mut()) {
+        if session.game_id == old_id { session.game_id = new_id.to_string(); }
+    }
+
+    if let Some(value) = settings.custom_heroes.remove(old_id) {
+        settings.custom_heroes.entry(new_id.to_string()).or_insert(value);
+    }
+    if let Some(value) = settings.game_boost_profiles.remove(old_id) {
+        settings.game_boost_profiles.entry(new_id.to_string()).or_insert(value);
+    }
+    if let Some(value) = settings.game_launch_args.remove(old_id) {
+        settings.game_launch_args.entry(new_id.to_string()).or_insert(value);
+    }
+}
+
 fn copy_playnite_art(value: Option<String>, import_dir: &Path, app_data_dir: &Path, game_id: &str, kind: &str) -> Option<String> {
     let value = value?.trim().to_string();
     if value.is_empty() { return None; }
@@ -1232,15 +1278,28 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         if !Path::new(&exe_path).exists() { result.skipped_invalid += 1; continue; }
         let path_key = normalized_import_path(&exe_path);
         let title_key = normalize_game_title(&game.name);
+        let suffix = game.id.trim().replace('-', "");
+        let id = format!("playnite_{}", if suffix.is_empty() { now_unix().to_string() } else { suffix });
         if known_paths.contains(&path_key) || (!title_key.is_empty() && known_titles.contains(&title_key)) {
-            if let Some(existing) = settings.custom_games.iter_mut().find(|g| normalized_import_path(&g.exe_path) == path_key) {
+            // Prefer an existing stable Playnite identity; otherwise promote the
+            // matching manually-created custom game to the UUID from this export.
+            let existing_index = settings.custom_games.iter().position(|g| g.id == id)
+                .or_else(|| settings.custom_games.iter().position(|g| normalized_import_path(&g.exe_path) == path_key));
+            if let Some(index) = existing_index {
+                let old_id = settings.custom_games[index].id.clone();
                 let mut changed = false;
+                if old_id != id {
+                    migrate_custom_game_id_references(&mut settings, &old_id, &id);
+                    settings.custom_games[index].id = id.clone();
+                    changed = true;
+                }
+                let existing = &mut settings.custom_games[index];
                 if existing.hero_url.as_deref().unwrap_or("").is_empty() {
-                    existing.hero_url = copy_playnite_art(game.background_path.clone(), import_dir, &app_data_dir, &existing.id, "background");
+                    existing.hero_url = copy_playnite_art(game.background_path.clone(), import_dir, &app_data_dir, &id, "background");
                     changed |= existing.hero_url.is_some();
                 }
                 if existing.cover_url.as_deref().unwrap_or("").is_empty() {
-                    existing.cover_url = copy_playnite_art(game.cover_path.clone(), import_dir, &app_data_dir, &existing.id, "cover");
+                    existing.cover_url = copy_playnite_art(game.cover_path.clone(), import_dir, &app_data_dir, &id, "cover");
                     changed |= existing.cover_url.is_some();
                 }
                 let minutes = game.playtime_seconds / 60;
@@ -1260,8 +1319,6 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
             } else { result.skipped_duplicates += 1; }
             continue;
         }
-        let suffix = game.id.trim().replace('-', "");
-        let id = format!("playnite_{}", if suffix.is_empty() { now_unix().to_string() } else { suffix });
         let hero_url = copy_playnite_art(game.background_path, import_dir, &app_data_dir, &id, "background");
         let cover_url = copy_playnite_art(game.cover_path, import_dir, &app_data_dir, &id, "cover");
         let last_played = game.last_activity.as_deref().and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok()).map(|v| v.timestamp().max(0) as u64).unwrap_or(0);
