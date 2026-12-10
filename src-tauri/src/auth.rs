@@ -425,31 +425,9 @@ struct CloudDeviceRow {
 }
 
 
-/// Same deterministic identity algorithm as the watcher, kept here so cloud
-/// authentication does not depend on the watcher's module visibility.
+// Use the watcher's identity helper so device filtering and cloud sync cannot drift.
 fn cloud_device_identity(configured_name: &str) -> (String, String) {
-    let detected_name = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "Game Launcher PC".to_string());
-    let identity_name = detected_name.clone();
-    let name = if configured_name.trim().is_empty() {
-        detected_name
-    } else {
-        configured_name.trim().to_string()
-    };
-    let user = std::env::var("USERNAME")
-        .or_else(|_| std::env::var("USER"))
-        .unwrap_or_default();
-    let mut hash = 0xcbf29ce484222325u64;
-    for part in [&identity_name.to_ascii_lowercase(), &user.to_ascii_lowercase()] {
-        for byte in part.as_bytes() {
-            hash ^= *byte as u64;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        hash ^= 0xff;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    (format!("{hash:016x}"), name)
+    crate::watcher::local_device_identity(configured_name)
 }
 
 pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> {
