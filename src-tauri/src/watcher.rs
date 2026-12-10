@@ -899,7 +899,7 @@ pub fn start_background_watcher(app: AppHandle) {
             // Finalize sessions as soon as their process disappears. This keeps
             // the complete duration on the owning PC and gives cloud sync one stable row.
             let stopped_ids: Vec<String> = active_tracked_sessions.keys()
-                .filter(|id| !running_ids.iter().any(|running| running == **id))
+                .filter(|id| !running_ids.contains(*id))
                 .cloned()
                 .collect();
             let mut finalized_any = false;
