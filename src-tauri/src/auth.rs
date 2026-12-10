@@ -572,7 +572,8 @@ fn build_local_device_game_stats(
             game_name: game.name.clone(),
             source: game.source.clone(),
             playtime_minutes: game.playtime_minutes,
-            playtime_2weeks_minutes: game.playtime_2weeks_minutes,
+            // Recent-period UI is session-only; do not publish Steam's 14-day counter.
+            playtime_2weeks_minutes: 0,
             last_played: game.last_played,
             hero_url: public_art_url(&game.hero_url),
             logo_url: public_art_url(&game.logo_url),
@@ -610,7 +611,8 @@ fn build_local_device_game_stats(
                 captured_at: now,
             });
             entry.playtime_minutes = playtime.playtime_minutes;
-            entry.playtime_2weeks_minutes = playtime.playtime_2weeks_minutes;
+            // Keep Steam data strictly cumulative. All periods use Game Launcher sessions.
+            entry.playtime_2weeks_minutes = 0;
             entry.last_played = entry.last_played.max(playtime.last_played);
             if let Some(game) = by_id.get(&game_id) {
                 entry.game_name = game.name.clone();
