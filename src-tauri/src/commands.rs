@@ -2420,6 +2420,11 @@ fn pick_platform_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
 }
 
 #[tauri::command]
+pub fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
 pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let client = reqwest::Client::builder()
@@ -2466,7 +2471,7 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
 }
 
 #[tauri::command]
-pub async fn download_and_install_update(url: String, filename: String) -> Result<String, String> {
+pub async fn download_and_install_update(app: AppHandle, url: String, filename: String) -> Result<String, String> {
     let parsed_url = reqwest::Url::parse(&url)
         .map_err(|_| "URL de mise à jour invalide.".to_string())?;
     let allowed_initial_url = parsed_url.scheme() == "https"
@@ -2563,6 +2568,15 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
             .spawn()
             .map_err(|e| format!("Ouverture installeur échouée: {e}"))?;
     }
+
+    // The application closes itself after handing the installer to the OS.
+    // This releases the executable and application files without asking the
+    // external installer to terminate a process it may not have permission to stop.
+    let app_to_exit = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        app_to_exit.exit(0);
+    });
 
     Ok(target_path.to_string_lossy().to_string())
 }
