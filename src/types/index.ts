@@ -273,6 +273,7 @@ export interface DevicePlaytimeAnalytics {
   total_sessions: number;
   avg_session_mins: number;
   recent_sessions: PlaySession[];
+  longest_session_by_month?: Record<string, PlaySession>;
   game_metadata?: Record<string, GameActivityMetadata>;
 }
 
@@ -284,6 +285,7 @@ export interface PlaytimeAnalytics {
   total_sessions: number;
   avg_session_mins: number;
   recent_sessions: PlaySession[];
+  longest_session_by_month?: Record<string, PlaySession>;
   device_analytics?: DevicePlaytimeAnalytics[];
   game_metadata?: Record<string, GameActivityMetadata>;
   current_device_id?: string;
