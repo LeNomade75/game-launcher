@@ -756,10 +756,10 @@ export function SettingsView({
                 </div>
                 <p className="px-1 text-[11px] leading-relaxed text-white/35">
                   {pick(
-                    "Les durées reflètent les sessions enregistrées par Game Launcher. Le temps Steam historique est partagé au niveau du compte et ne permet pas d'identifier le PC utilisé.",
-                    "Playtime reflects sessions recorded by Game Launcher. Historical Steam playtime is shared at account level and cannot identify which PC was used.",
-                    "El tiempo refleja las sesiones registradas por Game Launcher. El tiempo histórico de Steam es compartido por cuenta y no permite identificar qué PC se utilizó.",
-                    "Die Spielzeit basiert auf von Game Launcher erfassten Sitzungen. Der historische Steam-Zähler ist kontoweit und lässt sich keinem bestimmten PC zuordnen."
+                    "Les compteurs Steam et sessions du PC courant sont lus localement. Les autres appareils sont récupérés depuis le cloud.",
+                    "Steam counters and sessions for this PC are read locally. Other devices are pulled from the cloud.",
+                    "Los contadores de Steam y las sesiones de este PC se leen localmente. Los demás dispositivos se obtienen de la nube.",
+                    "Steam-Zähler und Sitzungen dieses PCs werden lokal gelesen. Andere Geräte werden aus der Cloud geladen."
                   )}
                 </p>
                 {/* 4 Editorial Mini-Chart KPI Cards (Frosted Glass + Interactive) */}
