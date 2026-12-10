@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/multi-device-playtime
+      - intergration-ludusavi
   pull_request:
     branches:
       - game-launcher-v2.0.0
