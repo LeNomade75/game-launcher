@@ -508,7 +508,10 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
                 !has_hashed_steam_asset(&item.hero_url, &item.game_id)
                 && !has_hashed_steam_asset(&item.cover_url, &item.game_id)
                 && !has_hashed_steam_asset(&item.icon_url, &item.game_id);
-            if needs_steam_assets {
+            let needs_steam_name =
+                item.game_name.trim().is_empty()
+                || item.game_name.trim() == format!("Jeu {}", item.game_id);
+            if needs_steam_assets || needs_steam_name {
                 let metadata = if let Some(cached) = steam_metadata_cache.get(&item.game_id) {
                     Some(cached.clone())
                 } else {
