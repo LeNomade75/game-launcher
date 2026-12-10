@@ -884,14 +884,12 @@ pub fn start_background_watcher(app: AppHandle) {
             // Sync in the background even while the user is not playing a game.
             if settings.sync_mode == "custom" && last_cloud_sync.elapsed() >= Duration::from_secs(30) {
                 last_cloud_sync = Instant::now();
-                if crate::auth::game_launcher_auth_status().authenticated {
-                    let sync_app = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(error) = crate::auth::sync_play_sessions(sync_app).await {
-                            eprintln!("Game Launcher cloud sync: {error}");
-                        }
-                    });
-                }
+                let sync_app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = crate::auth::sync_play_sessions(sync_app).await {
+                        eprintln!("Game Launcher cloud sync: {error}");
+                    }
+                });
             }
 
             // 1. Auto-Record GPU Replay Buffer whenever a Steam or external game runs
