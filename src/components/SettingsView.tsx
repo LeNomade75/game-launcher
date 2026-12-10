@@ -102,10 +102,12 @@ function CorbelSwitch({
   on,
   onChange,
   label,
+  disabled = false,
 }: {
   on: boolean;
   onChange: (next: boolean) => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -113,8 +115,9 @@ function CorbelSwitch({
       role="switch"
       aria-checked={on}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`relative inline-flex h-7 w-12 flex-none items-center rounded-full p-[3px] transition-colors duration-300 ${
+      className={`relative inline-flex h-7 w-12 flex-none items-center rounded-full p-[3px] transition-colors duration-300 disabled:opacity-50 ${
         on ? "bg-white" : "bg-white/20"
       }`}
     >
@@ -328,6 +331,9 @@ export function SettingsView({
   const [resetNotice, setResetNotice] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authStatus, setAuthStatus] = useState<{ authenticated: boolean; email: string | null; user_id: string | null }>({ authenticated: false, email: null, user_id: null });
+  const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [autostartLoading, setAutostartLoading] = useState(false);
+  const [autostartNotice, setAutostartNotice] = useState<string | null>(null);
   const [selectedDeviceId, setSelectedDeviceId] = useState("all");
   const selectedDeviceAnalytics = selectedDeviceId === "all"
     ? undefined
@@ -445,6 +451,28 @@ export function SettingsView({
     setWebhookUrl(settings.discord_webhook_url ?? "");
     setDiscordEnabled(settings.discord_rpc_enabled ?? false);
   }, [settings.discord_webhook_url, settings.discord_rpc_enabled]);
+
+  useEffect(() => {
+    if (tab !== "system") return;
+    let active = true;
+    setAutostartLoading(true);
+    void api.getAutostartEnabled()
+      .then((enabled) => {
+        if (active) {
+          setAutostartEnabled(enabled);
+          setAutostartNotice(null);
+        }
+      })
+      .catch((error) => {
+        if (active) setAutostartNotice(String(error));
+      })
+      .finally(() => {
+        if (active) setAutostartLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -590,6 +618,18 @@ export function SettingsView({
       setFormError(String(err));
     } finally {
       setAddingGame(false);
+    }
+  };
+
+  const handleAutostartChange = async (enabled: boolean) => {
+    setAutostartLoading(true);
+    setAutostartNotice(null);
+    try {
+      setAutostartEnabled(await api.setAutostartEnabled(enabled));
+    } catch (error) {
+      setAutostartNotice(String(error));
+    } finally {
+      setAutostartLoading(false);
     }
   };
 
@@ -3232,6 +3272,55 @@ export function SettingsView({
 
             {tab === "system" && (
               <div className="flex flex-col gap-5 pb-6">
+                {/* Startup & background behavior */}
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-4">
+                  <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
+                    {pick("Démarrage & arrière-plan", "Startup & background", "Inicio y segundo plano", "Start & Hintergrund")}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="max-w-3xl">
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Lancer Game Launcher à l'ouverture de session",
+                          "Launch Game Launcher at login",
+                          "Iniciar Game Launcher al iniciar sesión",
+                          "Game Launcher bei der Anmeldung starten"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Démarre automatiquement avec votre session et reste masqué jusqu'à ce que vous ouvriez l'icône.",
+                          "Starts with your session and stays hidden until you open it from its tray icon.",
+                          "Se inicia con tu sesión y permanece oculto hasta que lo abras desde su icono.",
+                          "Startet mit deiner Sitzung und bleibt verborgen, bis du es über das Symbol öffnest."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={autostartEnabled}
+                      disabled={autostartLoading}
+                      label={pick("Lancer Game Launcher à l'ouverture de session", "Launch Game Launcher at login", "Iniciar Game Launcher al iniciar sesión", "Game Launcher bei der Anmeldung starten")}
+                      onChange={(next) => void handleAutostartChange(next)}
+                    />
+                  </div>
+                  {autostartNotice && (
+                    <p className="text-xs text-amber-300 break-words">{autostartNotice}</p>
+                  )}
+                  <div className="border-t border-white/10 pt-4">
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Fonctionnement en arrière-plan", "Background behavior", "Funcionamiento en segundo plano", "Hintergrundbetrieb")}
+                    </div>
+                    <div className="text-xs text-white/50 mt-0.5">
+                      {pick(
+                        "Fermer la fenêtre masque Game Launcher : il reste actif dans la barre des menus de macOS ou la zone de notification de Windows. Cliquez sur l'icône pour le rouvrir ; utilisez « Quitter » dans son menu pour fermer complètement l'application.",
+                        "Closing the window hides Game Launcher: it keeps running in the macOS menu bar or Windows notification area. Click the icon to reopen it, or use Quit in its menu to fully exit.",
+                        "Al cerrar la ventana, Game Launcher permanece activo en la barra de menús de macOS o el área de notificación de Windows. Pulsa el icono para abrirlo o usa Salir para cerrar la aplicación.",
+                        "Beim Schließen des Fensters bleibt Game Launcher in der macOS-Menüleiste oder im Windows-Infobereich aktiv. Klicke zum Öffnen auf das Symbol oder wähle Beenden, um die App vollständig zu schließen."
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 {/* Language Selector */}
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-wrap items-center justify-between gap-4">
                   <div>
