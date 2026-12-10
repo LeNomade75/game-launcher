@@ -22,7 +22,7 @@ use crate::launchers_local::{
 use crate::models::{
     AppSettings, BoostSettings, BoostStatus, CacheCleanResult, CaptureItem, CaptureSettings,
     CustomGame, DevicePlaytimeAnalytics, DiscordRpcStatus, Game, GameAchievementsSummary,
-    GameActivityMetadata, GameDetails, PlaySession, PlaytimeAnalytics, PreferencesPayload,
+    GameDetails, PlaySession, PlaytimeAnalytics, PreferencesPayload,
     ProfileCustomization, ReplayStatus, ShareLinkResult, SteamSocialData,
 };
 use crate::optimizer;
@@ -1991,6 +1991,31 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         device.recent_sessions.push(session);
     }
 
+    // Other computers' lifetime counters come exclusively from their cloud snapshots.
+    for stat in &settings.synced_game_stats {
+        if stat.device_id == current_device_id { continue; }
+        let device = devices.entry(stat.device_id.clone())
+            .or_insert_with(|| DevicePlaytimeAnalytics {
+                device_id: stat.device_id.clone(),
+                device_name: stat.device_name.clone(),
+                ..Default::default()
+            });
+        if !stat.device_name.trim().is_empty() {
+            device.device_name = stat.device_name.clone();
+        }
+        device.game_lifetime_minutes.insert(stat.game_id.clone(), stat.playtime_minutes);
+        let metadata = device.game_metadata.entry(stat.game_id.clone()).or_default();
+        if !stat.game_name.is_empty() {
+            metadata.game_name = stat.game_name.clone();
+        }
+        if metadata.source.is_empty() { metadata.source = stat.source.clone(); }
+        if metadata.hero_url.is_empty() { metadata.hero_url = stat.hero_url.clone(); }
+        if metadata.logo_url.is_empty() { metadata.logo_url = stat.logo_url.clone(); }
+        if metadata.cover_url.is_empty() { metadata.cover_url = stat.cover_url.clone(); }
+        if metadata.icon_url.is_empty() { metadata.icon_url = stat.icon_url.clone(); }
+        metadata.last_played = metadata.last_played.max(stat.last_played);
+    }
+
     // Always include this machine, including before its first tracked session.
     let current_device = devices.entry(current_device_id.clone())
         .or_insert_with(|| DevicePlaytimeAnalytics {
@@ -2038,31 +2063,6 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
                 if metadata.icon_url.is_empty() { metadata.icon_url = icon; }
             }
         }
-    }
-
-    // Other computers' lifetime counters come exclusively from their cloud snapshots.
-    for stat in &settings.synced_game_stats {
-        if stat.device_id == current_device_id { continue; }
-        let device = devices.entry(stat.device_id.clone())
-            .or_insert_with(|| DevicePlaytimeAnalytics {
-                device_id: stat.device_id.clone(),
-                device_name: stat.device_name.clone(),
-                ..Default::default()
-            });
-        if !stat.device_name.trim().is_empty() {
-            device.device_name = stat.device_name.clone();
-        }
-        device.game_lifetime_minutes.insert(stat.game_id.clone(), stat.playtime_minutes);
-        let metadata = device.game_metadata.entry(stat.game_id.clone()).or_default();
-        if !stat.game_name.is_empty() {
-            metadata.game_name = stat.game_name.clone();
-        }
-        if metadata.source.is_empty() { metadata.source = stat.source.clone(); }
-        if metadata.hero_url.is_empty() { metadata.hero_url = stat.hero_url.clone(); }
-        if metadata.logo_url.is_empty() { metadata.logo_url = stat.logo_url.clone(); }
-        if metadata.cover_url.is_empty() { metadata.cover_url = stat.cover_url.clone(); }
-        if metadata.icon_url.is_empty() { metadata.icon_url = stat.icon_url.clone(); }
-        metadata.last_played = metadata.last_played.max(stat.last_played);
     }
 
     // Reconcile Steam process logs with watcher sessions on this computer only.
@@ -2216,7 +2216,7 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         }
     }
 
-    for (game_id, days) in &analytics.game_daily_minutes {
+    for days in analytics.game_daily_minutes.values() {
         for (date, minutes) in days {
             let day = analytics.daily_totals.entry(date.clone()).or_insert(0);
             *day = day.saturating_add(*minutes);
