@@ -1966,6 +1966,9 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             || metadata.game_name.starts_with("AppID ")) {
             metadata.game_name = name.to_string();
         }
+        if metadata.source.is_empty() {
+            metadata.source = if session.game_id.parse::<u32>().is_ok() { "steam" } else { "local" }.to_string();
+        }
         if metadata.hero_url.is_empty() { metadata.hero_url = session.hero_url.clone(); }
         if metadata.logo_url.is_empty() { metadata.logo_url = session.logo_url.clone(); }
         if metadata.cover_url.is_empty() { metadata.cover_url = session.cover_url.clone(); }
@@ -2008,6 +2011,7 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         if metadata.game_name.is_empty() || metadata.game_name.starts_with("AppID ") {
             metadata.game_name = game.name.clone();
         }
+        if metadata.source.is_empty() { metadata.source = game.source.clone(); }
         if metadata.hero_url.is_empty() { metadata.hero_url = game.hero_url.clone(); }
         if metadata.logo_url.is_empty() { metadata.logo_url = game.logo_url.clone(); }
         if metadata.cover_url.is_empty() { metadata.cover_url = game.cover_url.clone(); }
@@ -2024,6 +2028,7 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
                 metadata.game_name = name_lookup.get(&game_id).cloned()
                     .unwrap_or_else(|| format!("AppID {game_id}"));
             }
+            if metadata.source.is_empty() { metadata.source = "steam".to_string(); }
             metadata.last_played = metadata.last_played.max(playtime.last_played);
             if game_id.parse::<u32>().is_ok() {
                 let (hero, logo, cover, icon) = crate::steam_local::steam_cdn_urls(&game_id);
@@ -2052,6 +2057,7 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         if !stat.game_name.is_empty() {
             metadata.game_name = stat.game_name.clone();
         }
+        if metadata.source.is_empty() { metadata.source = stat.source.clone(); }
         if metadata.hero_url.is_empty() { metadata.hero_url = stat.hero_url.clone(); }
         if metadata.logo_url.is_empty() { metadata.logo_url = stat.logo_url.clone(); }
         if metadata.cover_url.is_empty() { metadata.cover_url = stat.cover_url.clone(); }
@@ -2201,6 +2207,7 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
                 || target.game_name.starts_with("AppID ")) && !metadata.game_name.is_empty() {
                 target.game_name = metadata.game_name.clone();
             }
+            if target.source.is_empty() { target.source = metadata.source.clone(); }
             if target.hero_url.is_empty() { target.hero_url = metadata.hero_url.clone(); }
             if target.logo_url.is_empty() { target.logo_url = metadata.logo_url.clone(); }
             if target.cover_url.is_empty() { target.cover_url = metadata.cover_url.clone(); }
