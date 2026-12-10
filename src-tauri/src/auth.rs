@@ -551,12 +551,11 @@ fn build_local_device_game_stats(
     settings: &crate::models::AppSettings,
     device_id: &str,
     device_name: &str,
+    active_game_ids: &std::collections::HashSet<String>,
 ) -> Vec<CloudDeviceGameStat> {
     let now = chrono::Utc::now().timestamp().max(0) as u64;
     // A close event for one game may happen while another is still running.
     // Do not publish a possibly stale Steam localconfig value for that active game.
-    let active_game_ids: std::collections::HashSet<String> =
-        crate::commands::collect_running_games_and_pids(app).0.into_iter().collect();
     let games = crate::commands::get_games(app.clone());
     let by_id: std::collections::HashMap<String, crate::models::Game> =
         games.into_iter().map(|game| (game.id.clone(), game)).collect();
@@ -796,9 +795,20 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
         }
     }
 
+    // Only closed games are eligible for a cloud publication. A different game may
+    // still be running when this close-triggered sync starts.
+    let active_game_ids: std::collections::HashSet<String> =
+        crate::commands::collect_running_games_and_pids(&app).0.into_iter().collect();
+
     // Upload this device's own complete counter snapshot. Steam lifetime values come
     // from this installation's localconfig; non-Steam values come from local sessions.
-    let mut local_stats = build_local_device_game_stats(&app, &settings, &device_id, &device_name);
+    let mut local_stats = build_local_device_game_stats(
+        &app,
+        &settings,
+        &device_id,
+        &device_name,
+        &active_game_ids,
+    );
     for stat in &mut local_stats {
         stat.user_id = user_id.clone();
     }
@@ -883,7 +893,7 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
 
     // Upload only finalized local sessions. A retry is safe because session_id is stable.
     let payload: Vec<CloudSession> = settings.tracked_sessions.iter()
-        .filter(|item| item.duration_mins > 0)
+        .filter(|item| item.duration_mins > 0 && !active_game_ids.contains(&item.game_id))
         .filter_map(|item| {
             let started = chrono::DateTime::<chrono::Utc>::from_timestamp(item.started_at as i64, 0)?;
             let duration = (item.duration_mins as i64).saturating_mul(60);
