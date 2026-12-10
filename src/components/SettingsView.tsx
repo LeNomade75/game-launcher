@@ -275,6 +275,8 @@ export function SettingsView({
     switch (id) {
       case "activity":
         return pick("Activité", "Activity", "Actividad", "Aktivität");
+      case "account":
+        return pick("Compte", "Account", "Cuenta", "Konto");
       case "captures":
         return pick("Captures", "Captures", "Capturas", "Aufnahmen");
       case "boost":
