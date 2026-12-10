@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
+use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::{AppHandle, Emitter, Manager};
@@ -196,7 +197,7 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             source: "local".to_string(),
             size_on_disk,
             last_played: custom.last_played,
-            playtime_minutes: 0,
+            playtime_minutes: custom.playtime_minutes,
             playtime_2weeks_minutes: 0,
             exe_path: Some(custom.exe_path),
             install_dir: None,
@@ -1173,12 +1174,130 @@ pub fn add_custom_game(
         hero_url: hero_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         cover_url: cover_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         last_played: 0,
+        playtime_minutes: 0,
+        launch_args: None,
     };
 
     let mut settings = load_settings(&app);
     settings.custom_games.push(custom.clone());
     save_settings_to_disk(&app, &settings)?;
     Ok(custom)
+}
+
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayniteExportPayload { schema_version: u32, source: String, games: Vec<PlayniteExportGame> }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayniteExportGame {
+    id: String, name: String, is_custom_game: bool, executable_path: String,
+    #[serde(default)] arguments: Option<String>,
+    #[serde(default)] cover_path: Option<String>,
+    #[serde(default)] background_path: Option<String>,
+    #[serde(default)] playtime_seconds: u64,
+    #[serde(default)] last_activity: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PlayniteImportResult {
+    pub imported: usize, pub enriched: usize, pub skipped_duplicates: usize,
+    pub skipped_invalid: usize, pub already_completed: bool,
+}
+
+fn normalized_import_path(value: &str) -> String {
+    value.trim().replace('\\', "/").to_ascii_lowercase()
+}
+
+fn copy_playnite_art(value: Option<String>, import_dir: &Path, app_data_dir: &Path, game_id: &str, kind: &str) -> Option<String> {
+    let value = value?.trim().to_string();
+    if value.is_empty() { return None; }
+    if value.starts_with("https://") || value.starts_with("http://") { return Some(value); }
+    let source = PathBuf::from(&value);
+    let source = if source.is_absolute() { source } else { import_dir.join(source) };
+    if !source.is_file() { return None; }
+    let extension = source.extension().and_then(|v| v.to_str()).unwrap_or("img");
+    let safe_id: String = game_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
+    let target_dir = app_data_dir.join("playnite-import-media");
+    fs::create_dir_all(&target_dir).ok()?;
+    let target = target_dir.join(format!("{safe_id}_{kind}.{extension}"));
+    fs::copy(&source, &target).ok()?;
+    Some(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result<PlayniteImportResult, String> {
+    let mut settings = load_settings(&app);
+    if settings.playnite_import_completed {
+        return Ok(PlayniteImportResult { imported: 0, enriched: 0, skipped_duplicates: 0, skipped_invalid: 0, already_completed: true });
+    }
+    let json_path = PathBuf::from(file_path.trim());
+    if !json_path.is_file() { return Err("Fichier d'export Playnite introuvable.".to_string()); }
+    let size = fs::metadata(&json_path).map_err(|e| e.to_string())?.len();
+    if size > 50 * 1024 * 1024 { return Err("Le fichier d'export dépasse la limite de 50 Mo.".to_string()); }
+    let raw = fs::read_to_string(&json_path).map_err(|e| format!("Impossible de lire l'export Playnite: {e}"))?;
+    let payload: PlayniteExportPayload = serde_json::from_str(&raw).map_err(|e| format!("Export Playnite invalide: {e}"))?;
+    if payload.schema_version != 1 || payload.source != "playnite" { return Err("Format d'export Playnite non pris en charge.".to_string()); }
+    if payload.games.len() > 20_000 { return Err("L'export contient trop d'entrées (maximum 20 000).".to_string()); }
+
+    let import_dir = json_path.parent().unwrap_or_else(|| Path::new("."));
+    let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let existing_library = get_games(app.clone());
+    let mut known_paths: HashSet<String> = existing_library.iter().filter_map(|g| g.exe_path.as_deref()).map(normalized_import_path).collect();
+    let mut known_titles: HashSet<String> = existing_library.iter().map(|g| normalize_game_title(&g.name)).filter(|s| !s.is_empty()).collect();
+    let mut result = PlayniteImportResult { imported: 0, enriched: 0, skipped_duplicates: 0, skipped_invalid: 0, already_completed: false };
+
+    for game in payload.games {
+        if !game.is_custom_game || game.name.trim().is_empty() || game.executable_path.trim().is_empty() {
+            result.skipped_invalid += 1; continue;
+        }
+        let exe_path = game.executable_path.trim().to_string();
+        if !Path::new(&exe_path).exists() { result.skipped_invalid += 1; continue; }
+        let path_key = normalized_import_path(&exe_path);
+        let title_key = normalize_game_title(&game.name);
+        if known_paths.contains(&path_key) || (!title_key.is_empty() && known_titles.contains(&title_key)) {
+            if let Some(existing) = settings.custom_games.iter_mut().find(|g| normalized_import_path(&g.exe_path) == path_key) {
+                let mut changed = false;
+                if existing.hero_url.as_deref().unwrap_or("").is_empty() {
+                    existing.hero_url = copy_playnite_art(game.background_path.clone(), import_dir, &app_data_dir, &existing.id, "background");
+                    changed |= existing.hero_url.is_some();
+                }
+                if existing.cover_url.as_deref().unwrap_or("").is_empty() {
+                    existing.cover_url = copy_playnite_art(game.cover_path.clone(), import_dir, &app_data_dir, &existing.id, "cover");
+                    changed |= existing.cover_url.is_some();
+                }
+                let minutes = game.playtime_seconds / 60;
+                if minutes > existing.playtime_minutes { existing.playtime_minutes = minutes; changed = true; }
+                if let Some(last) = game.last_activity.as_deref().and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok()).map(|v| v.timestamp().max(0) as u64) {
+                    if last > existing.last_played { existing.last_played = last; changed = true; }
+                }
+                if existing.launch_args.as_deref().unwrap_or("").is_empty() {
+                    existing.launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
+                    changed |= existing.launch_args.is_some();
+                }
+                if changed { result.enriched += 1; } else { result.skipped_duplicates += 1; }
+            } else { result.skipped_duplicates += 1; }
+            continue;
+        }
+        let suffix = game.id.trim().replace('-', "");
+        let id = format!("playnite_{}", if suffix.is_empty() { now_unix().to_string() } else { suffix });
+        let hero_url = copy_playnite_art(game.background_path, import_dir, &app_data_dir, &id, "background");
+        let cover_url = copy_playnite_art(game.cover_path, import_dir, &app_data_dir, &id, "cover");
+        let last_played = game.last_activity.as_deref().and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok()).map(|v| v.timestamp().max(0) as u64).unwrap_or(0);
+        let launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
+        if let Some(args) = launch_args.clone() { settings.game_launch_args.insert(id.clone(), args); }
+        settings.custom_games.push(CustomGame {
+            id: id.clone(), name: game.name.trim().to_string(), exe_path, hero_url, cover_url,
+            last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
+        });
+        known_paths.insert(path_key);
+        if !title_key.is_empty() { known_titles.insert(title_key); }
+        result.imported += 1;
+    }
+    settings.playnite_import_completed = true;
+    save_settings_to_disk(&app, &settings)?;
+    Ok(result)
 }
 
 #[tauri::command]

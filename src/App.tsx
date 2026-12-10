@@ -857,6 +857,14 @@ export default function App() {
     );
   };
 
+  const handleImportPlaynite = async (filePath: string) => {
+    const result = await api.importPlayniteCustomGames(filePath);
+    await loadLibrary();
+    const updatedSettings = await api.getSettings();
+    setSettings(updatedSettings);
+    return result;
+  };
+
   const handleRemoveCustomGame = async (gameId: string) => {
     await api.removeCustomGame(gameId);
     await loadLibrary();
@@ -1125,6 +1133,7 @@ export default function App() {
               onRefreshBoostStatus={() => void loadRunningGames()}
               onAddCustomGame={handleAddCustomGame}
               onRemoveCustomGame={handleRemoveCustomGame}
+              onImportPlaynite={handleImportPlaynite}
               onRescanSteam={() => void loadLibrary()}
               onClose={() => setViewMode("hero")}
             />

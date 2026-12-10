@@ -32,7 +32,7 @@ import type {
   SteamProfile,
   VideoCodec,
 } from "../types";
-import { api } from "../lib/tauri";
+import { api, type PlayniteImportResult } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
@@ -243,6 +243,7 @@ interface SettingsViewProps {
     coverUrl?: string
   ) => Promise<void>;
   onRemoveCustomGame: (gameId: string) => Promise<void>;
+  onImportPlaynite: (filePath: string) => Promise<PlayniteImportResult>;
   onRescanSteam: () => void;
   onClose: () => void;
 }
@@ -265,6 +266,7 @@ export function SettingsView({
   onRefreshBoostStatus,
   onAddCustomGame,
   onRemoveCustomGame,
+  onImportPlaynite,
   onRescanSteam,
   onClose,
 }: SettingsViewProps) {
@@ -487,6 +489,8 @@ export function SettingsView({
   const [coverUrl, setCoverUrl] = useState("");
   const [addingGame, setAddingGame] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [playniteImportBusy, setPlayniteImportBusy] = useState(false);
+  const [playniteImportNotice, setPlayniteImportNotice] = useState<string | null>(null);
   const perGameChartRef = useRef<HTMLDivElement>(null);
 
   const handleBrowseExe = async () => {
@@ -500,6 +504,29 @@ export function SettingsView({
         const base = selected.split(/[/\\]/).pop() ?? "";
         setGameName(base.replace(/\.exe$/i, ""));
       }
+    }
+  };
+
+  const handleImportPlaynite = async () => {
+    setPlayniteImportNotice(null);
+    const selected = await open({
+      multiple: false,
+      title: "Sélectionner l'export Playnite",
+      filters: [{ name: "Export Playnite", extensions: ["json"] }],
+    });
+    if (typeof selected !== "string" || !selected) return;
+    setPlayniteImportBusy(true);
+    try {
+      const result = await onImportPlaynite(selected);
+      setPlayniteImportNotice(
+        result.already_completed
+          ? "L'import Playnite a déjà été effectué sur cette installation."
+          : `Import terminé : ${result.imported} ajouté(s), ${result.enriched} complété(s), ${result.skipped_duplicates} doublon(s) ignoré(s), ${result.skipped_invalid} entrée(s) invalide(s).`
+      );
+    } catch (error) {
+      setPlayniteImportNotice(`Échec de l'import Playnite : ${String(error)}`);
+    } finally {
+      setPlayniteImportBusy(false);
     }
   };
 
@@ -2638,6 +2665,32 @@ export function SettingsView({
 
             {tab === "local" && (
               <div className="flex flex-col gap-6">
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Migration Playnite</div>
+                    <p className="text-xs text-white/50 mt-1">
+                      Importe une seule fois les jeux personnalisés Playnite (IsCustomGame), leur exécutable,
+                      leurs arguments, leur temps de jeu, leur dernière activité et leurs images.
+                      Les jeux issus de Steam, Epic et des autres plateformes sont ignorés.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleImportPlaynite()}
+                      disabled={playniteImportBusy || !!settings.playnite_import_completed}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white text-zinc-950 text-xs font-semibold disabled:opacity-50"
+                    >
+                      {playniteImportBusy ? "Import en cours…" : settings.playnite_import_completed ? "Import déjà effectué" : "Importer depuis Playnite"}
+                    </button>
+                    {settings.playnite_import_completed && (
+                      <span className="text-[11px] text-emerald-300">Migration terminée sur cet appareil</span>
+                    )}
+                  </div>
+                  {playniteImportNotice && (
+                    <p className="text-xs text-white/70 break-words">{playniteImportNotice}</p>
+                  )}
+                </div>
                 <form
                   onSubmit={submitCustomGame}
                   className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-4"

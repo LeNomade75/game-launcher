@@ -57,6 +57,8 @@ export interface CustomGame {
   hero_url: string | null;
   cover_url: string | null;
   last_played: number;
+  playtime_minutes?: number;
+  launch_args?: string | null;
 }
 
 export interface GameDetails {
@@ -135,6 +137,7 @@ export interface AppSettings {
   steam_id: string;
   favorites: string[];
   custom_games: CustomGame[];
+  playnite_import_completed?: boolean;
   activity_log: Record<string, number>;
   game_daily_playtime: Record<string, Record<string, number>>;
   game_last_played?: Record<string, number>;

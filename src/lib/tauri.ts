@@ -47,6 +47,14 @@ export interface SaveManagerCommandResult {
   stderr: string;
 }
 
+export interface PlayniteImportResult {
+  imported: number;
+  enriched: number;
+  skipped_duplicates: number;
+  skipped_invalid: number;
+  already_completed: boolean;
+}
+
 export const api = {
   getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
   saveManagerStatus: () => invoke<SaveManagerStatus>("save_manager_status"),
@@ -136,6 +144,8 @@ export const api = {
     }),
   removeCustomGame: (gameId: string) =>
     invoke<void>("remove_custom_game", { gameId }),
+  importPlayniteCustomGames: (filePath: string) =>
+    invoke<PlayniteImportResult>("import_playnite_custom_games", { filePath }),
   getSteamSocial: () => invoke<SteamSocialData | null>("get_steam_social"),
   getHdBackdrop: (appid: string) =>
     invoke<string | null>("get_hd_backdrop", { appid }),
