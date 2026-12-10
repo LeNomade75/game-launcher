@@ -1891,8 +1891,6 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         .unwrap_or_default();
 
     let mut devices: HashMap<String, DevicePlaytimeAnalytics> = HashMap::new();
-    let mut current_tracked_steam_sessions = 0usize;
-    let mut current_tracked_steam_hours = [[0u32; 7]; 4];
 
     for mut session in settings.tracked_sessions {
         if session.duration_mins == 0 { continue; }
@@ -1901,16 +1899,6 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         if session.device_name.trim().is_empty() { session.device_name = current_device_name.clone(); }
         if let Some(name) = name_lookup.get(&session.game_id) { session.game_name = name.clone(); }
 
-        let is_steam = session.game_id.parse::<u32>().is_ok();
-        let is_current = session.device_id == current_device_id;
-        if is_current && is_steam {
-            current_tracked_steam_sessions += 1;
-            if let Some((slot, weekday)) = parse_session_slot_weekday(&session.date, &session.start_time) {
-                current_tracked_steam_hours[slot][weekday] =
-                    current_tracked_steam_hours[slot][weekday].saturating_add(session.duration_mins);
-            }
-        }
-
         let device = devices.entry(session.device_id.clone()).or_insert_with(|| DevicePlaytimeAnalytics {
             device_id: session.device_id.clone(),
             device_name: session.device_name.clone(),
@@ -1918,6 +1906,8 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
         });
         if !session.device_name.trim().is_empty() { device.device_name = session.device_name.clone(); }
         device.total_sessions += 1;
+        let session_count = device.daily_session_counts.entry(session.date.clone()).or_insert(0);
+        *session_count = session_count.saturating_add(1);
 
         let metadata = device.game_metadata.entry(session.game_id.clone()).or_default();
         let name = session.game_name.trim();
@@ -1937,12 +1927,9 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
             .or_default().entry(session.date.clone()).or_insert(0);
         *day = day.saturating_add(session.duration_mins);
 
-        // These Steam minutes are max-merged with the local Steam log below.
-        if !(is_current && is_steam) {
-            if let Some((slot, weekday)) = parse_session_slot_weekday(&session.date, &session.start_time) {
-                device.hourly_matrix[slot][weekday] =
-                    device.hourly_matrix[slot][weekday].saturating_add(session.duration_mins);
-            }
+        if let Some((slot, weekday)) = parse_session_slot_weekday(&session.date, &session.start_time) {
+            device.hourly_matrix[slot][weekday] =
+                device.hourly_matrix[slot][weekday].saturating_add(session.duration_mins);
         }
         device.recent_sessions.push(session);
     }
@@ -1955,41 +1942,38 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
     });
     current_device.device_name = current_device_name.clone();
 
-    let tracked_total = current_device.total_sessions;
-    let non_steam_sessions = tracked_total.saturating_sub(current_tracked_steam_sessions);
-    current_device.total_sessions =
-        non_steam_sessions + current_tracked_steam_sessions.max(steam_local.total_sessions);
-
-    // Per game/day, take the larger local source to avoid double-counting Steam sessions.
-    for (game_id, days) in &steam_local.game_daily_minutes {
-        let target = current_device.game_daily_minutes.entry(game_id.clone()).or_default();
-        for (date, minutes) in days {
-            let current = target.entry(date.clone()).or_insert(0);
-            *current = (*current).max(*minutes);
-        }
-    }
-
-    if steam_local.total_sessions > 0 {
-        for row in 0..4 { for col in 0..7 {
-            current_device.hourly_matrix[row][col] =
-                current_device.hourly_matrix[row][col].saturating_add(steam_local.hourly_matrix[row][col]);
-        }}
-    } else {
-        for row in 0..4 { for col in 0..7 {
-            current_device.hourly_matrix[row][col] =
-                current_device.hourly_matrix[row][col].saturating_add(current_tracked_steam_hours[row][col]);
-        }}
-    }
-
-    // Keep recent Steam log sessions unless the watcher already captured that launch.
+    // Merge every parsed Steam log session individually. A matching watcher session
+    // remains authoritative; unmatched log sessions are added exactly once to every
+    // corresponding aggregate instead of max-merging a whole day and losing minutes.
     for mut session in steam_local.recent_sessions {
         session.device_id = current_device_id.clone();
         session.device_name = current_device_name.clone();
         if let Some(name) = name_lookup.get(&session.game_id) { session.game_name = name.clone(); }
+
         let duplicate = current_device.recent_sessions.iter().any(|tracked| {
-            tracked.game_id == session.game_id && tracked.started_at.abs_diff(session.started_at) <= 120
+            tracked.game_id == session.game_id
+                && tracked.started_at.abs_diff(session.started_at) <= 120
         });
-        if !duplicate { current_device.recent_sessions.push(session.clone()); }
+        if !duplicate {
+            current_device.total_sessions += 1;
+            let session_count = current_device.daily_session_counts
+                .entry(session.date.clone()).or_insert(0);
+            *session_count = session_count.saturating_add(1);
+
+            let day = current_device.game_daily_minutes
+                .entry(session.game_id.clone()).or_default()
+                .entry(session.date.clone()).or_insert(0);
+            *day = day.saturating_add(session.duration_mins);
+
+            if let Some((slot, weekday)) =
+                parse_session_slot_weekday(&session.date, &session.start_time)
+            {
+                current_device.hourly_matrix[slot][weekday] =
+                    current_device.hourly_matrix[slot][weekday]
+                        .saturating_add(session.duration_mins);
+            }
+            current_device.recent_sessions.push(session.clone());
+        }
 
         let metadata = current_device.game_metadata.entry(session.game_id.clone()).or_default();
         if metadata.game_name.is_empty() || metadata.game_name.starts_with("Jeu ")
@@ -2057,6 +2041,10 @@ pub async fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
                 let current = target.entry(date.clone()).or_insert(0);
                 *current = current.saturating_add(*minutes);
             }
+        }
+        for (date, count) in &device.daily_session_counts {
+            let current = analytics.daily_session_counts.entry(date.clone()).or_insert(0);
+            *current = current.saturating_add(*count);
         }
         for row in 0..4 { for col in 0..7 {
             analytics.hourly_matrix[row][col] =
