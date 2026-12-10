@@ -619,6 +619,15 @@ fn parse_log_timestamp(line: &str) -> Option<(String, String, u32, usize, u64)> 
     ))
 }
 
+fn steam_app_fallback_name(appid: &str) -> Option<&'static str> {
+    // Names for games that may appear in Steam's logs even when they are not
+    // currently installed and therefore absent from scan_steam_games().
+    match appid {
+        "1091500" => Some("Cyberpunk 2077"),
+        _ => None,
+    }
+}
+
 pub fn parse_gameprocess_log(
     content: &str,
     name_lookup: &HashMap<String, String>,
@@ -682,6 +691,7 @@ pub fn parse_gameprocess_log(
                             let game_name = name_lookup
                                 .get(&appid)
                                 .cloned()
+                                .or_else(|| steam_app_fallback_name(&appid).map(str::to_string))
                                 .unwrap_or_else(|| format!("AppID {appid}"));
 
                             analytics.recent_sessions.push(PlaySession {
@@ -864,6 +874,16 @@ mod tests {
         // 2026-12-05 is Saturday (index 5 in Mon=0..Sun=6), hour 21/22 -> slot 3 (18h-00h)
         assert_eq!(analytics.hourly_matrix[3][5], 44);
         assert_eq!(analytics.recent_sessions[0].game_name, "Dead as Disco");
+    }
+
+    #[test]
+    fn test_parse_gameprocess_log_resolves_uninstalled_steam_game_name() {
+        let log = r#"
+[2026-12-05 21:53:07] AppID 1091500 adding PID 28668 as a tracked process "Cyberpunk2077.exe"
+[2026-12-05 21:57:07] Remove 1091500 from running list
+"#;
+        let analytics = parse_gameprocess_log(log, &HashMap::new());
+        assert_eq!(analytics.recent_sessions[0].game_name, "Cyberpunk 2077");
     }
 
     #[test]
