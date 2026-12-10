@@ -443,6 +443,11 @@ struct CloudDeviceGameStat {
 }
 
 #[derive(serde::Deserialize)]
+struct CloudDeviceGameStatKeyRow {
+    game_id: String,
+}
+
+#[derive(serde::Deserialize)]
 struct CloudDeviceGameStatRow {
     device_id: String,
     game_id: String,
@@ -779,6 +784,22 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
     for stat in &mut local_stats {
         stat.user_id = user_id.clone();
     }
+
+    // Read the previous full snapshot for this device. After successful upserts,
+    // stale IDs can be removed (for example after promoting a local game to its
+    // stable Playnite UUID). Active games are retained until their own close event.
+    let existing_stats_response = headers(client.get(format!(
+        "{base}/rest/v1/gl_device_game_stats?select=game_id&device_id=eq.{device_id}"
+    )))
+        .send().await.map_err(|e| format!("Lecture des anciens snapshots appareil impossible : {e}"))?;
+    if !existing_stats_response.status().is_success() {
+        let status = existing_stats_response.status();
+        let body = existing_stats_response.text().await.unwrap_or_default();
+        return Err(format!("Lecture des snapshots appareil HTTP {status} : {body}"));
+    }
+    let existing_stat_keys: Vec<CloudDeviceGameStatKeyRow> = existing_stats_response.json().await
+        .map_err(|e| format!("Réponse des clés de snapshots invalide : {e}"))?;
+
     let mut snapshot_pages = 0usize;
     for page in local_stats.chunks(250) {
         if page.is_empty() { continue; }
@@ -795,6 +816,35 @@ pub async fn sync_play_sessions(app: tauri::AppHandle) -> Result<usize, String> 
             return Err(format!("Supabase gl_device_game_stats HTTP {status} : {body}"));
         }
         snapshot_pages += page.len();
+    }
+
+    let current_stat_ids: std::collections::HashSet<String> =
+        local_stats.iter().map(|stat| stat.game_id.clone()).collect();
+    let stale_stat_ids: Vec<String> = existing_stat_keys.into_iter()
+        .map(|row| row.game_id)
+        .filter(|game_id| {
+            !current_stat_ids.contains(game_id)
+                && !active_game_ids.contains(game_id)
+        })
+        .collect();
+    for stale_batch in stale_stat_ids.chunks(100) {
+        if stale_batch.is_empty() { continue; }
+        let values = stale_batch.iter()
+            .map(|game_id| format!("\\"{}\\"", game_id.replace('\\', "\\\\").replace('"', "\\\\"")))
+            .collect::<Vec<_>>()
+            .join(",");
+        let filter = format!("in.({values})");
+        let response = headers(client.delete(format!("{base}/rest/v1/gl_device_game_stats")))
+            .query(&[
+                ("device_id", format!("eq.{device_id}")),
+                ("game_id", filter),
+            ])
+            .send().await.map_err(|e| format!("Nettoyage des anciens snapshots appareil impossible : {e}"))?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(format!("Suppression des anciens snapshots HTTP {status} : {body}"));
+        }
     }
 
     // Resolve public metadata for locally owned sessions only.
