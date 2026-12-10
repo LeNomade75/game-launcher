@@ -210,10 +210,10 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             }
         }
 
-        // Steam's account-level playtime already includes sessions played on
-        // every computer using this Steam account. Summing Game Launcher session
-        // minutes from synced devices on top of it can count the same play twice.
-        // Keep the session-derived fallback only for non-Steam games.
+        // Steam's localconfig is the cumulative lifetime counter for this installation.
+        // Dated sessions feed recent-period charts and must not be added on top of it.
+        // Non-Steam launchers have no equivalent local lifetime counter, so use this
+        // computer's own session-derived minutes as their cumulative fallback.
         if g.source != "steam" {
             let tracked_total: u64 = settings
                 .game_daily_playtime
