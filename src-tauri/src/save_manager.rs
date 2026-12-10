@@ -128,6 +128,119 @@ pub fn save_manager_set_ludusavi_path(app: AppHandle, path: String) -> Result<Sa
     Ok(save_manager_status(app))
 }
 
+
+#[derive(Debug, Deserialize)]
+struct LudusaviRelease { assets: Vec<LudusaviReleaseAsset> }
+#[derive(Debug, Deserialize)]
+struct LudusaviReleaseAsset { name: String, browser_download_url: String }
+
+fn ludusavi_asset_matches(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    #[cfg(target_os = "windows")]
+    { lower.ends_with(".zip") && (lower.contains("windows") || lower.contains("win")) }
+    #[cfg(target_os = "macos")]
+    { lower.ends_with(".zip") || lower.ends_with(".tar.gz") }
+    #[cfg(target_os = "linux")]
+    { lower.ends_with(".appimage") || lower.ends_with(".tar.gz") || lower.ends_with(".zip") }
+}
+
+fn extract_zip(bytes: &[u8], target: &Path) -> Result<(), String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("Archive Ludusavi invalide : {e}"))?;
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index).map_err(|e| e.to_string())?;
+        let relative = match file.enclosed_name() { Some(path) => path.to_path_buf(), None => continue };
+        let output = target.join(relative);
+        if file.is_dir() {
+            fs::create_dir_all(&output).map_err(|e| e.to_string())?;
+        } else {
+            if let Some(parent) = output.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+            let mut out = fs::File::create(&output).map_err(|e| e.to_string())?;
+            std::io::copy(&mut file, &mut out).map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&output, fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn save_manager_install_ludusavi(app: AppHandle) -> Result<SaveManagerStatus, String> {
+    if let Some(current) = resolve_ludusavi(&app) {
+        if version(&current).is_some() { return Ok(save_manager_status(app)); }
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .user_agent(concat!("GameLauncher/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .build().map_err(|e| e.to_string())?;
+    let release: LudusaviRelease = client.get("https://api.github.com/repos/mtkennerly/ludusavi/releases/latest")
+        .send().await.map_err(|e| format!("Lecture des releases Ludusavi impossible : {e}"))?
+        .error_for_status().map_err(|e| e.to_string())?
+        .json().await.map_err(|e| format!("Réponse des releases Ludusavi invalide : {e}"))?;
+    let asset = release.assets.iter().find(|asset| ludusavi_asset_matches(&asset.name))
+        .ok_or_else(|| "Aucun paquet Ludusavi compatible avec cette plateforme n'a été publié.".to_string())?;
+    let bytes = client.get(&asset.browser_download_url).send().await
+        .map_err(|e| format!("Téléchargement de Ludusavi impossible : {e}"))?
+        .error_for_status().map_err(|e| e.to_string())?
+        .bytes().await.map_err(|e| e.to_string())?;
+    if bytes.is_empty() || bytes.len() > 350 * 1024 * 1024 {
+        return Err("Archive Ludusavi vide ou trop volumineuse.".to_string());
+    }
+    let data_dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let install_dir = data_dir.join("tools").join("ludusavi");
+    fs::create_dir_all(&install_dir).map_err(|e| e.to_string())?;
+    if asset.name.to_ascii_lowercase().ends_with(".zip") {
+        extract_zip(&bytes, &install_dir)?;
+    } else {
+        return Err("Le format de l'archive publiée n'est pas encore pris en charge automatiquement.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    let executable = install_dir.join("ludusavi.exe");
+    #[cfg(not(target_os = "windows"))]
+    let executable = install_dir.join("ludusavi");
+    if !executable.is_file() {
+        return Err("L'exécutable attendu n'a pas été trouvé dans l'archive Ludusavi.".to_string());
+    }
+    let check = Command::new(&executable).arg("--version").output()
+        .map_err(|e| format!("Ludusavi téléchargé ne peut pas être exécuté : {e}"))?;
+    if !check.status.success() { return Err("La vérification de l'exécutable Ludusavi a échoué.".to_string()); }
+    let config = SaveManagerConfig { ludusavi_path: Some(executable.to_string_lossy().to_string()) };
+    fs::write(config_file(&app)?, serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let manifest = Command::new(&executable).args(["manifest", "update"]).output()
+        .map_err(|e| format!("Initialisation du manifeste Ludusavi impossible : {e}"))?;
+    if !manifest.status.success() {
+        return Err(format!("Ludusavi est installé, mais l'initialisation du manifeste a échoué : {}", String::from_utf8_lossy(&manifest.stderr)));
+    }
+    Ok(save_manager_status(app))
+}
+
+#[tauri::command]
+pub async fn download_playnite_exporter() -> Result<String, String> {
+    let version = env!("CARGO_PKG_VERSION");
+    let url = format!("https://github.com/LeNomade75/game-launcher/releases/download/v{version}/GameLauncherCustomGamesExporter.pext");
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(60))
+        .user_agent(concat!("GameLauncher/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::limited(5)).build().map_err(|e| e.to_string())?;
+    let response = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("Plugin Playnite indisponible pour la release v{version} (HTTP {}). Vérifiez que le fichier .pext est publié dans cette release.", response.status()));
+    }
+    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
+    if bytes.is_empty() || bytes.len() > 30 * 1024 * 1024 {
+        return Err("Fichier du plugin Playnite vide ou trop volumineux.".to_string());
+    }
+    let dir = std::env::temp_dir().join("game-launcher-playnite");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let target = dir.join("GameLauncherCustomGamesExporter.pext");
+    fs::write(&target, bytes).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 pub fn save_manager_launch_gui(app: AppHandle) -> Result<(), String> {
     let executable = resolve_ludusavi(&app)
