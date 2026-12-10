@@ -390,7 +390,7 @@ export function SettingsView({
         id: gameId,
         appid: current?.appid ?? (isSteamId ? gameId : null),
         name: resolvedName,
-        source: current?.source ?? (metadata ? (isSteamId ? "steam" : "local") : (isSteamId ? "steam" : "local")),
+        source: current?.source ?? metadata?.source ?? (isSteamId ? "steam" : "local"),
         size_on_disk: current?.size_on_disk ?? 0,
         last_played: metadata?.last_played ?? current?.last_played ?? 0,
         playtime_minutes: lifetimeMinutes,
