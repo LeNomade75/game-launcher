@@ -139,22 +139,12 @@ fn http_client() -> Result<Client, String> {
         .map_err(|error| format!("Client HTTP indisponible : {error}"))
 }
 
-async fn access_token() -> Result<(String, String), String> {
-    let (client_id, client_secret) = credentials()?;
-    {
-        let cache = token_cache().lock().await;
-        if let Some(cached) = cache.as_ref() {
-            if cached.expires_at > now_unix().saturating_add(60) {
-                return Ok((client_id, cached.value.clone()));
-            }
-        }
-    }
-
+async fn request_access_token(client_id: &str, client_secret: &str) -> Result<CachedToken, String> {
     let response = http_client()?
         .post(TOKEN_URL)
         .query(&[
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
+            ("client_id", client_id),
+            ("client_secret", client_secret),
             ("grant_type", "client_credentials"),
         ])
         .send()
@@ -173,13 +163,34 @@ async fn access_token() -> Result<(String, String), String> {
         .await
         .map_err(|error| format!("Réponse OAuth Twitch invalide : {error}"))?;
 
-    let expires_at = now_unix().saturating_add(token.expires_in);
-    *token_cache().lock().await = Some(CachedToken {
-        value: token.access_token.clone(),
-        expires_at,
-    });
+    Ok(CachedToken {
+        value: token.access_token,
+        expires_at: now_unix().saturating_add(token.expires_in),
+    })
+}
 
-    Ok((client_id, token.access_token))
+fn restore_credential(account: &str, previous: Option<&str>) -> Result<(), String> {
+    match previous {
+        Some(value) => save_credential(account, value),
+        None => delete_credential(account),
+    }
+}
+
+async fn access_token() -> Result<(String, String), String> {
+    let (client_id, client_secret) = credentials()?;
+    {
+        let cache = token_cache().lock().await;
+        if let Some(cached) = cache.as_ref() {
+            if cached.expires_at > now_unix().saturating_add(60) {
+                return Ok((client_id, cached.value.clone()));
+            }
+        }
+    }
+
+    let token = request_access_token(&client_id, &client_secret).await?;
+    let value = token.value.clone();
+    *token_cache().lock().await = Some(token);
+    Ok((client_id, value))
 }
 
 fn image_url(image_id: &str, size: &str) -> String {
@@ -265,8 +276,8 @@ pub fn get_igdb_status() -> Result<IgdbStatus, String> {
 
 #[tauri::command]
 pub async fn set_igdb_credentials(client_id: String, client_secret: String) -> Result<IgdbStatus, String> {
-    let client_id = client_id.trim();
-    let client_secret = client_secret.trim();
+    let client_id = client_id.trim().to_string();
+    let client_secret = client_secret.trim().to_string();
     if client_id.is_empty() || client_secret.is_empty() {
         return Err("Le Client ID et le Client Secret Twitch sont requis.".to_string());
     }
@@ -274,13 +285,25 @@ pub async fn set_igdb_credentials(client_id: String, client_secret: String) -> R
         return Err("Les identifiants Twitch sont trop longs.".to_string());
     }
 
-    save_credential(CLIENT_ID_ACCOUNT, client_id)?;
-    if let Err(error) = save_credential(CLIENT_SECRET_ACCOUNT, client_secret) {
-        let _ = delete_credential(CLIENT_ID_ACCOUNT);
+    // Validate the new pair first. Existing valid credentials remain untouched
+    // when the user enters a typo or Twitch temporarily rejects the request.
+    let validated_token = request_access_token(&client_id, &client_secret).await?;
+    let previous_client_id = read_credential(CLIENT_ID_ACCOUNT)?;
+    let previous_client_secret = read_credential(CLIENT_SECRET_ACCOUNT)?;
+
+    save_credential(CLIENT_ID_ACCOUNT, &client_id)?;
+    if let Err(error) = save_credential(CLIENT_SECRET_ACCOUNT, &client_secret) {
+        let restore_id = restore_credential(CLIENT_ID_ACCOUNT, previous_client_id.as_deref());
+        let restore_secret = restore_credential(CLIENT_SECRET_ACCOUNT, previous_client_secret.as_deref());
+        if restore_id.is_err() || restore_secret.is_err() {
+            return Err(format!(
+                "{error} Les anciens identifiants n'ont pas pu être entièrement restaurés."
+            ));
+        }
         return Err(error);
     }
-    *token_cache().lock().await = None;
 
+    *token_cache().lock().await = Some(validated_token);
     Ok(IgdbStatus { configured: true })
 }
 
@@ -302,7 +325,7 @@ pub async fn test_igdb_connection() -> Result<String, String> {
 pub async fn search_igdb_games(query: String) -> Result<Vec<IgdbGame>, String> {
     let query = query
         .chars()
-        .filter(|character| !character.is_control() && *character != '"' && *character != '\\')
+        .filter(|character| !character.is_control() && *character != '"' && *character != '\\' && *character != ';')
         .collect::<String>()
         .trim()
         .to_string();
