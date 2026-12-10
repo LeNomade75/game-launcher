@@ -240,6 +240,10 @@ export interface PlaySession {
   device_name?: string;
   game_id: string;
   game_name: string;
+  hero_url?: string;
+  logo_url?: string;
+  cover_url?: string;
+  icon_url?: string;
   date: string;
   start_time: string;
   duration_mins: number;
