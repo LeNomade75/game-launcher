@@ -56,7 +56,6 @@ export default function SaveManagerPanel() {
   const [result, setResult] = useState<SaveManagerCommandResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [installingLudusavi, setInstallingLudusavi] = useState(false);
-  const [installingLudusavi, setInstallingLudusavi] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -131,20 +130,7 @@ export default function SaveManagerPanel() {
     }
   };
 
-  const installLudusavi = async () => {
-    setInstallingLudusavi(true);
-    setNotice(null);
-    try {
-      const next = await api.saveManagerInstallLudusavi();
-      setStatus(next);
-      setNotice(pick("Ludusavi est installé et son manifeste a été initialisé.", "Ludusavi is installed and its manifest has been initialized."));
-    } catch (error) {
-      setNotice(String(error));
-      await refresh();
-    } finally {
-      setInstallingLudusavi(false);
-    }
-  };
+
 
   const chooseExecutable = async () => {
     const selectedPath = await open({ multiple: false, title: pick("Sélectionner l'exécutable Ludusavi", "Select the Ludusavi executable") });
