@@ -460,7 +460,7 @@ struct CloudDeviceGameStatRow {
 // Split data imported by the previous sync implementation. This migration runs once.
 // A session's device_id is the ownership boundary; only this machine's sessions stay
 // in tracked_sessions and only their minutes remain in the local daily aggregates.
-fn migrate_legacy_session_ownership(
+pub(crate) fn migrate_legacy_session_ownership(
     settings: &mut crate::models::AppSettings,
     current_device_id: &str,
     current_device_name: &str,
