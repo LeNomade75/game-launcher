@@ -157,16 +157,22 @@ function switchTab(delta: number) {
   focusElement(next);
 }
 
-function dispatch(action: Action, onMenu: () => void) {
+function dispatch(
+  action: Action,
+  onMenu: () => void,
+  onHeroNavigate?: (delta: number) => boolean
+) {
   if (["up", "down", "left", "right"].includes(action)) navigate(action as Direction);
   else if (action === "confirm") (document.activeElement as HTMLElement | null)?.click();
   else if (action === "back") {
     (document.activeElement as HTMLElement | null)?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })
     );
-  } else if (action === "prev_tab") switchTab(-1);
-  else if (action === "next_tab") switchTab(1);
-  else if (action === "menu") onMenu();
+  } else if (action === "prev_tab") {
+    if (!onHeroNavigate?.(-1)) switchTab(-1);
+  } else if (action === "next_tab") {
+    if (!onHeroNavigate?.(1)) switchTab(1);
+  } else if (action === "menu") onMenu();
   else if (action === "favorite" || action === "secondary") {
     const card = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-pad-card]");
     card?.querySelector<HTMLElement>(`[data-pad-action='${action === "favorite" ? "favorite" : "play"}']`)?.click();
@@ -174,9 +180,15 @@ function dispatch(action: Action, onMenu: () => void) {
 }
 
 /** Standard Gamepad API mapping works with Xbox, PlayStation and Switch Pro pads. */
-export function useGamepadNavigation(enabled: boolean, onMenu: () => void) {
+export function useGamepadNavigation(
+  enabled: boolean,
+  onMenu: () => void,
+  onHeroNavigate?: (delta: number) => boolean
+) {
   const menuRef = useRef(onMenu);
   menuRef.current = onMenu;
+  const heroNavigateRef = useRef(onHeroNavigate);
+  heroNavigateRef.current = onHeroNavigate;
 
   useEffect(() => {
     if (!enabled || typeof navigator.getGamepads !== "function") return;
@@ -191,7 +203,11 @@ export function useGamepadNavigation(enabled: boolean, onMenu: () => void) {
 
     const act = (action: Action) => {
       root.classList.add("pad-mode");
-      dispatch(action, () => menuRef.current());
+      dispatch(
+        action,
+        () => menuRef.current(),
+        (delta) => heroNavigateRef.current?.(delta) ?? false
+      );
     };
 
     const tick = (now: number) => {
