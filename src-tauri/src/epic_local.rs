@@ -627,6 +627,22 @@ pub fn native_linux_dir() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
+fn load_native_linux_catalog(dir: &Path) -> HashMap<String, EpicCatalogEntry> {
+    fs::read(dir.join("cache/prod/catalog-cache.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|value| value.get("items").and_then(|items| items.as_object()).cloned())
+        .map(|items| {
+            let list: Vec<serde_json::Value> = items
+                .into_values()
+                .filter_map(|entry| entry.get("item").cloned())
+                .collect();
+            parse_epic_catalog_json(&serde_json::to_vec(&list).unwrap_or_default())
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
 fn latest_native_install_records(raw: &str) -> Vec<(String, serde_json::Value)> {
     let mut latest: Vec<(String, serde_json::Value)> = Vec::new();
     for line in raw.lines() {
@@ -656,19 +672,7 @@ fn scan_native_linux_games() -> Vec<Game> {
     };
     let latest = latest_native_install_records(&raw);
 
-    let cache = dir.join("cache/prod");
-    let catalog = fs::read(cache.join("catalog-cache.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v| v.get("items").and_then(|i| i.as_object()).cloned())
-        .map(|items| {
-            let list: Vec<serde_json::Value> = items
-                .into_values()
-                .filter_map(|i| i.get("item").cloned())
-                .collect();
-            parse_epic_catalog_json(&serde_json::to_vec(&list).unwrap_or_default())
-        })
-        .unwrap_or_default();
+    let catalog = load_native_linux_catalog(&dir);
     let mut titles: HashMap<String, String> = HashMap::new();
     if let Ok(accounts) = fs::read_dir(cache.join("account")) {
         for acc in accounts.flatten() {
@@ -942,9 +946,17 @@ pub fn build_epic_game_details(
 }
 
 pub fn get_epic_game_details(appid: &str) -> Option<GameDetails> {
-    let data_path = detect_epic_data_path()?;
-    let catalog = load_epic_catalog(&data_path);
-    build_epic_game_details(appid, &catalog)
+    if let Some(data_path) = detect_epic_data_path() {
+        let catalog = load_epic_catalog(&data_path);
+        return build_epic_game_details(appid, &catalog);
+    }
+
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = native_linux_dir() {
+        return build_epic_game_details(appid, &load_native_linux_catalog(&dir));
+    }
+
+    None
 }
 
 #[cfg(test)]
