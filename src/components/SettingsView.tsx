@@ -52,6 +52,7 @@ import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { usePlatformInfo } from "../lib/platformInfo";
 import { ActivityHeatmap } from "./ActivityHeatmap";
+import { LauncherDiagnosticsPanel } from "./LauncherDiagnosticsPanel";
 import SaveManagerPanel from "./SaveManagerPanel";
 import {
   ActivityKpiGrid,

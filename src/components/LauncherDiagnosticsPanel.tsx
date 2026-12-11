@@ -26,7 +26,7 @@ export function LauncherDiagnosticsPanel() {
     if (!diag) return;
     try {
       await navigator.clipboard.writeText(diag.text);
-      setMsg(pick("Copié", "Copied", "Copiado", "Kopiert", "Skopiowano"));
+      setMsg(pick("Copié", "Copied", "Copiado", "Kopiert"));
     } catch (e) {
       setMsg(String(e));
     }
@@ -40,7 +40,7 @@ export function LauncherDiagnosticsPanel() {
       });
       if (!path) return;
       await api.exportLauncherDiagnostics(path);
-      setMsg(pick("Exporté", "Exported", "Exportado", "Exportiert", "Wyeksportowano"));
+      setMsg(pick("Exporté", "Exported", "Exportado", "Exportiert"));
     } catch (e) {
       setMsg(String(e));
     }
@@ -54,30 +54,29 @@ export function LauncherDiagnosticsPanel() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="text-sm font-semibold text-white">
-            {pick("Diagnostic des launchers", "Launcher diagnostics", "Diagnóstico de launchers", "Launcher-Diagnose", "Diagnostyka launcherów")}
+            {pick("Diagnostic des launchers", "Launcher diagnostics", "Diagnóstico de launchers", "Launcher-Diagnose")}
           </div>
           <div className="text-xs text-white/55 mt-0.5">
             {pick(
               "Liste les launchers détectés et les emplacements vérifiés. Les données personnelles sont masquées à l’export.",
               "Lists detected launchers and checked locations. Personal data is masked on export.",
               "Muestra los launchers detectados y las ubicaciones comprobadas.",
-              "Zeigt erkannte Launcher und geprüfte Speicherorte.",
-              "Pokazuje wykryte launchery i sprawdzone lokalizacje."
+              "Zeigt erkannte Launcher und geprüfte Speicherorte."
             )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={btn} disabled={busy} onClick={() => void run()}>
             <RefreshCw className={`w-3.5 h-3.5 ${busy ? "animate-spin" : ""}`} />
-            {pick("Vérifier", "Check", "Comprobar", "Prüfen", "Sprawdź")}
+            {pick("Vérifier", "Check", "Comprobar", "Prüfen")}
           </button>
           <button type="button" className={btn} disabled={!diag} onClick={() => void copy()}>
             <Copy className="w-3.5 h-3.5" />
-            {pick("Copier", "Copy", "Copiar", "Kopieren", "Kopiuj")}
+            {pick("Copier", "Copy", "Copiar", "Kopieren")}
           </button>
           <button type="button" className={btn} disabled={!diag} onClick={() => void exportFile()}>
             <Download className="w-3.5 h-3.5" />
-            {pick("Exporter", "Export", "Exportar", "Exportieren", "Eksportuj")}
+            {pick("Exporter", "Export", "Exportar", "Exportieren")}
           </button>
         </div>
       </div>
@@ -91,8 +90,8 @@ export function LauncherDiagnosticsPanel() {
                 <span className="font-semibold">{launcher.name}</span>
                 <span className="text-white/50">
                   {!launcher.supported
-                    ? pick("Non pris en charge", "Not supported", "No compatible", "Nicht unterstützt", "Nieobsługiwane")
-                    : `${launcher.games} ${pick("jeux", "games", "juegos", "Spiele", "gier")}`}
+                    ? pick("Non pris en charge", "Not supported", "No compatible", "Nicht unterstützt")
+                    : `${launcher.games} ${pick("jeux", "games", "juegos", "Spiele")}`}
                 </span>
               </summary>
               <div className="mt-2 space-y-1 text-[11px] text-white/60 break-all">
