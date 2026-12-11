@@ -32,6 +32,7 @@ url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sysinfo = "0.33"
+sha1 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
