@@ -341,8 +341,6 @@ pub struct AppSettings {
     pub glass_intensity: String,
     #[serde(default = "default_hero_vignette")]
     pub hero_vignette: String,
-    #[serde(default = "default_true")]
-    pub shuffle_hero_on_reselect: bool,
     #[serde(default)]
     pub reduced_motion: bool,
     #[serde(default = "default_sort")]
@@ -357,6 +355,8 @@ pub struct AppSettings {
     pub process_poll_secs: u32,
     #[serde(default)]
     pub custom_heroes: HashMap<String, String>,
+    #[serde(default)]
+    pub hero_shuffle_images: HashMap<String, Vec<String>>,
     #[serde(default)]
     pub capture: CaptureSettings,
     #[serde(default)]
@@ -410,7 +410,6 @@ impl Default for AppSettings {
             right_list_count: default_right_list_count(),
             glass_intensity: default_glass_intensity(),
             hero_vignette: default_hero_vignette(),
-            shuffle_hero_on_reselect: true,
             reduced_motion: false,
             default_sort: default_sort(),
             language: default_language(),
@@ -418,6 +417,7 @@ impl Default for AppSettings {
             minimize_on_launch: false,
             process_poll_secs: default_poll_secs(),
             custom_heroes: HashMap::new(),
+            hero_shuffle_images: HashMap::new(),
             capture: CaptureSettings::default(),
             boost: BoostSettings::default(),
             game_boost_profiles: HashMap::new(),
@@ -439,6 +439,8 @@ pub struct PreferencesPayload {
     pub right_list_count: u32,
     pub glass_intensity: String,
     pub hero_vignette: String,
+    #[serde(default)]
+    pub hero_shuffle_images: HashMap<String, Vec<String>>,
     pub reduced_motion: bool,
     pub default_sort: String,
     pub hide_unplayed_quick: bool,
