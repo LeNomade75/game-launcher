@@ -258,7 +258,7 @@ pub fn sync_discord_presence_with_profile(enabled: bool, client_id: &str, active
         return;
     }
 
-    let supplied_id = client_id.trim();
+    let supplied_id = profile.filter(|p| p.enabled).map(|p| p.application_id.trim()).filter(|id| !id.is_empty()).unwrap_or(client_id.trim());
     let clean_id = if supplied_id.is_empty() {
         DEFAULT_DISCORD_CLIENT_ID.trim()
     } else {
@@ -406,6 +406,7 @@ mod tests {
     fn test_custom_game_rpc_profile_overrides_activity_and_images() {
         let profile = GameDiscordRpcProfile {
             enabled: true,
+            application_id: String::new(),
             details: "Boss run".to_string(),
             state: "Phase 2".to_string(),
             large_image_url: "https://cdn.example.com/large.png".to_string(),
