@@ -66,6 +66,19 @@ fn curated_asset_for_key(key: &str) -> Option<&'static CuratedAsset> {
             ],
         });
     }
+    if norm.contains("roblox") {
+        return Some(&CuratedAsset {
+            hero_url: "https://images.rbxcdn.com/d66ae37d46e00a1ecacfe9531986690a.jpg",
+            cover_url: "https://images.rbxcdn.com/c83761712c58384892d63501cad3a1ee",
+            description: "Plateforme mondiale de création et d'expériences multijoueurs générées par la communauté.",
+            developer: "Roblox Corporation",
+            publisher: "Roblox Corporation",
+            genres: &["Sandbox", "Multijoueur", "Création"],
+            screenshots: &[
+                "https://images.rbxcdn.com/d66ae37d46e00a1ecacfe9531986690a.jpg",
+            ],
+        });
+    }
     if norm == "bacon" || norm.contains("runeterra") {
         return Some(&CuratedAsset {
             hero_url: "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/1a0c19d7924f8498e704f5c7e982b1d707f3f9a0-1920x1080.jpg",
@@ -185,6 +198,7 @@ pub fn get_external_game_details(appid: &str) -> Option<GameDetails> {
         "wow" => "World of Warcraft",
         "hs_beta" => "Hearthstone",
         "s2" => "StarCraft II",
+        "roblox" => "Roblox",
         other => other,
     };
     let mut shots: Vec<String> = asset.screenshots.iter().map(|s| s.to_string()).collect();
@@ -1575,6 +1589,262 @@ fn scan_xbox_games() -> Vec<Game> {
     out
 }
 
+/* -------------------------------------------------------------------------
+   7. Roblox (Windows Official/UWP/Bloxstrap/Fishstrap, macOS .app, Linux Sober)
+   ------------------------------------------------------------------------- */
+
+#[cfg(target_os = "windows")]
+fn find_latest_roblox_version_exe(versions_dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let entries = fs::read_dir(versions_dir).ok()?;
+    let mut best: Option<(std::time::SystemTime, PathBuf, PathBuf)> = None;
+
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !fname.starts_with("version-") {
+            continue;
+        }
+        let exe = [dir.join("RobloxPlayerBeta.exe"), dir.join("RobloxPlayerLauncher.exe")]
+            .into_iter()
+            .find(|p| p.is_file());
+        let Some(exe_path) = exe else {
+            continue;
+        };
+        let modified = fs::metadata(&exe_path)
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        if best.as_ref().map(|(t, _, _)| modified > *t).unwrap_or(true) {
+            best = Some((modified, exe_path, dir));
+        }
+    }
+
+    best.map(|(_, exe, dir)| (exe, dir))
+}
+
+#[cfg(target_os = "windows")]
+fn find_roblox_uwp_package() -> Option<(String, Option<PathBuf>)> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let repo_path = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    if let Ok(repo) = hkcu.open_subkey(repo_path) {
+        for key_name in repo.enum_keys().flatten() {
+            if !key_name.to_ascii_uppercase().starts_with("ROBLOXCORPORATION.ROBLOX_") {
+                continue;
+            }
+            // Package full name: ROBLOXCORPORATION.ROBLOX_<ver>_<arch>__<publisherId>
+            let pfn = key_name
+                .rsplit("__")
+                .next()
+                .filter(|pub_id| !pub_id.is_empty() && *pub_id != key_name)
+                .map(|pub_id| format!("ROBLOXCORPORATION.ROBLOX_{pub_id}"))
+                .unwrap_or_else(|| "ROBLOXCORPORATION.ROBLOX_55nm5eh3cm0pr".to_string());
+            let root_dir = repo
+                .open_subkey(&key_name)
+                .ok()
+                .and_then(|sub| sub.get_value::<String, _>("PackageRootFolder").ok())
+                .map(PathBuf::from)
+                .filter(|p| p.exists());
+            return Some((format!("uwp:{pfn}!App"), root_dir));
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn find_windows_roblox_install() -> Option<(String, Option<PathBuf>, String)> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+
+    // 1. Bloxstrap / Fishstrap (preferred when user explicitly installed a bootstrapper)
+    for (strap_name, exe_name, reg_subkey) in [
+        ("Bloxstrap", "Bloxstrap.exe", r"SOFTWARE\Bloxstrap"),
+        ("Fishstrap", "Fishstrap.exe", r"SOFTWARE\Fishstrap"),
+    ] {
+        if let Ok(key) = hkcu.open_subkey(reg_subkey) {
+            if let Ok(loc) = key.get_value::<String, _>("InstallLocation") {
+                let dir = PathBuf::from(loc.trim());
+                let exe = dir.join(exe_name);
+                if exe.is_file() {
+                    return Some((exe.to_string_lossy().to_string(), Some(dir), strap_name.to_string()));
+                }
+            }
+        }
+        if let Some(ref lad) = local_app_data {
+            let dir = lad.join(strap_name);
+            let exe = dir.join(exe_name);
+            if exe.is_file() {
+                return Some((exe.to_string_lossy().to_string(), Some(dir), strap_name.to_string()));
+            }
+        }
+    }
+
+    // 2. Official Roblox desktop client (%LOCALAPPDATA%\Roblox\Versions & Program Files)
+    let mut version_roots: Vec<PathBuf> = Vec::new();
+    if let Some(ref lad) = local_app_data {
+        version_roots.push(lad.join("Roblox").join("Versions"));
+    }
+    version_roots.push(PathBuf::from(r"C:\Program Files (x86)\Roblox\Versions"));
+    version_roots.push(PathBuf::from(r"C:\Program Files\Roblox\Versions"));
+
+    for vroot in version_roots {
+        if let Some((exe, dir)) = find_latest_roblox_version_exe(&vroot) {
+            return Some((exe.to_string_lossy().to_string(), Some(dir), "Roblox".to_string()));
+        }
+    }
+
+    // Fallback: Uninstall registry key for official roblox-player
+    if let Ok(sub) = hkcu.open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\roblox-player") {
+        if let Ok(icon) = sub.get_value::<String, _>("DisplayIcon") {
+            if let Some(exe) = clean_exe_path(&icon) {
+                if Path::new(&exe).is_file() {
+                    let dir = Path::new(&exe).parent().map(Path::to_path_buf);
+                    return Some((exe, dir, "Roblox".to_string()));
+                }
+            }
+        }
+    }
+
+    // 3. Microsoft Store UWP package
+    if let Some((uwp_uri, root_dir)) = find_roblox_uwp_package() {
+        return Some((uwp_uri, root_dir, "Microsoft Store".to_string()));
+    }
+
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn scan_roblox_games() -> Vec<Game> {
+    let Some((exe, install_dir, variant)) = find_windows_roblox_install() else {
+        return Vec::new();
+    };
+    let (hero_url, cover_url) = curated_external_artwork("roblox", "Roblox").unwrap_or_default();
+    let size_on_disk = install_dir
+        .as_deref()
+        .map(dir_size_quick)
+        .unwrap_or(0);
+    let tag = if variant == "Roblox" {
+        "Roblox".to_string()
+    } else {
+        format!("Roblox ({variant})")
+    };
+
+    vec![Game {
+        id: "roblox_player".to_string(),
+        appid: Some("roblox".to_string()),
+        name: "Roblox".to_string(),
+        source: "roblox".to_string(),
+        size_on_disk,
+        last_played: 0,
+        playtime_minutes: 0,
+        playtime_2weeks_minutes: 0,
+        exe_path: Some(exe),
+        install_dir: install_dir.map(|p| p.to_string_lossy().to_string()),
+        hero_url,
+        logo_url: String::new(),
+        cover_url: cover_url.clone(),
+        icon_url: cover_url,
+        is_favorite: false,
+        tag,
+    }]
+}
+
+#[cfg(target_os = "macos")]
+fn find_macos_roblox_app() -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from("/Applications/Roblox.app")];
+    if let Some(home) = crate::platform::home_dir() {
+        candidates.push(home.join("Applications").join("Roblox.app"));
+    }
+    candidates.into_iter().find(|p| p.exists())
+}
+
+#[cfg(target_os = "macos")]
+fn scan_roblox_games() -> Vec<Game> {
+    let Some(app_path) = find_macos_roblox_app() else {
+        return Vec::new();
+    };
+    let (hero_url, cover_url) = curated_external_artwork("roblox", "Roblox").unwrap_or_default();
+    let size_on_disk = dir_size_quick(&app_path);
+    let path_str = app_path.to_string_lossy().to_string();
+
+    vec![Game {
+        id: "roblox_player".to_string(),
+        appid: Some("roblox".to_string()),
+        name: "Roblox".to_string(),
+        source: "roblox".to_string(),
+        size_on_disk,
+        last_played: 0,
+        playtime_minutes: 0,
+        playtime_2weeks_minutes: 0,
+        exe_path: Some(path_str.clone()),
+        install_dir: Some(path_str),
+        hero_url,
+        logo_url: String::new(),
+        cover_url: cover_url.clone(),
+        icon_url: cover_url,
+        is_favorite: false,
+        tag: "Roblox".to_string(),
+    }]
+}
+
+#[cfg(target_os = "linux")]
+fn find_linux_sober_dir() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = vec![
+        PathBuf::from("/var/lib/flatpak/app/org.vinegarhq.Sober"),
+        PathBuf::from("/var/lib/flatpak/exports/share/applications/org.vinegarhq.Sober.desktop"),
+    ];
+    if let Some(home) = crate::platform::home_dir() {
+        candidates.push(home.join(".local/share/flatpak/app/org.vinegarhq.Sober"));
+        candidates.push(home.join(".local/share/flatpak/exports/share/applications/org.vinegarhq.Sober.desktop"));
+        candidates.push(home.join(".var/app/org.vinegarhq.Sober"));
+    }
+    candidates.into_iter().find(|p| p.exists())
+}
+
+#[cfg(target_os = "linux")]
+fn scan_roblox_games() -> Vec<Game> {
+    let Some(sober_path) = find_linux_sober_dir() else {
+        return Vec::new();
+    };
+    let (hero_url, cover_url) = curated_external_artwork("roblox", "Roblox").unwrap_or_default();
+    let install_dir = if sober_path.is_dir() {
+        Some(sober_path.to_string_lossy().to_string())
+    } else {
+        sober_path.parent().map(|p| p.to_string_lossy().to_string())
+    };
+    let size_on_disk = if sober_path.is_dir() {
+        dir_size_quick(&sober_path)
+    } else {
+        0
+    };
+
+    vec![Game {
+        id: "roblox_player".to_string(),
+        appid: Some("roblox".to_string()),
+        name: "Roblox".to_string(),
+        source: "roblox".to_string(),
+        size_on_disk,
+        last_played: 0,
+        playtime_minutes: 0,
+        playtime_2weeks_minutes: 0,
+        exe_path: Some("flatpak:org.vinegarhq.Sober".to_string()),
+        install_dir,
+        hero_url,
+        logo_url: String::new(),
+        cover_url: cover_url.clone(),
+        icon_url: cover_url,
+        is_favorite: false,
+        tag: "Roblox (Sober)".to_string(),
+    }]
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+fn scan_roblox_games() -> Vec<Game> {
+    Vec::new()
+}
+
+
 pub fn scan_other_launcher_games() -> Vec<Game> {
     let mut games = Vec::new();
     games.extend(scan_riot_games());
@@ -1591,7 +1861,7 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
 pub fn is_external_launcher_source(source: &str) -> bool {
     matches!(
         source,
-        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox"
+        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox" | "roblox"
     )
 }
 
@@ -1604,6 +1874,7 @@ pub fn is_external_launcher_id(id: &str) -> bool {
         || id.starts_with("rockstar_")
         || id.starts_with("recomp_")
         || id.starts_with("xbox_")
+        || id.starts_with("roblox_")
 }
 
 pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
@@ -1629,6 +1900,8 @@ pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
             | "galaxyclientservice.exe"
             | "crashpad_handler.exe"
             | "bootstrapper.exe"
+            | "bloxstrap.exe"
+            | "fishstrap.exe"
     )
 }
 
@@ -1657,6 +1930,8 @@ pub fn known_external_process_names(id: &str, name: &str) -> &'static [&'static 
         &["sc2_x64.exe", "sc2.exe"]
     } else if id_l == "bnet_osi" || name_l.contains("diablo ii") {
         &["d2r.exe"]
+    } else if id_l.starts_with("roblox_") || name_l.contains("roblox") {
+        &["robloxplayerbeta.exe", "windows10universal.exe", "robloxplayer", "sober"]
     } else {
         &[]
     }
@@ -1698,6 +1973,53 @@ pub fn launch_external_launcher_game(
     if source == "recomp" {
         let appid = id.strip_prefix("recomp_").unwrap_or(id);
         return launch_recomp_game(appid, exe_path, &extra_tokens);
+    }
+
+    if source == "roblox" {
+        let target = exe_path
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "Installation Roblox introuvable".to_string())?;
+
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(package_uri) = target.strip_prefix("uwp:") {
+                Command::new("explorer.exe")
+                    .arg(format!("shell:AppsFolder\\{package_uri}"))
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer Roblox (Microsoft Store): {error}"))?;
+                return Ok(());
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let mut command = Command::new("open");
+            command.arg("-a").arg(target);
+            if !extra_tokens.is_empty() {
+                command.arg("--args").args(&extra_tokens);
+            }
+            command.spawn().map_err(|error| format!("Impossible de lancer Roblox: {error}"))?;
+            return Ok(());
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            if target == "flatpak:org.vinegarhq.Sober" {
+                Command::new("flatpak")
+                    .args(["run", "org.vinegarhq.Sober"])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer Sober: {error}"))?;
+                return Ok(());
+            }
+        }
+
+        let mut command = Command::new(target);
+        if !extra_tokens.is_empty() {
+            command.args(&extra_tokens);
+        }
+        command.spawn().map_err(|error| format!("Impossible de lancer Roblox ({target}): {error}"))?;
+        return Ok(());
     }
 
     if source == "rockstar" {
