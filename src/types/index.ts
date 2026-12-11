@@ -79,6 +79,7 @@ export interface IgdbGameMetadata {
   summary: string | null;
   firstReleaseDate: number | null;
   coverUrl: string | null;
+  logoUrl: string | null;
   artworkUrls: string[];
   genres: string[];
   platforms: string[];
