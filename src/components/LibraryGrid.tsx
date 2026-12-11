@@ -449,6 +449,7 @@ export function LibraryGrid({
             <div className="flex flex-col gap-1 pb-6">
               {filteredGames.map((game) => {
                 const running = runningGameIds.has(game.id);
+                const isUninstalledSteam = game.source === "steam" && !game.install_dir;
                 const iconSrc = resolveImageSrc(game.cover_url || game.icon_url || game.hero_url) || fallbackArt(game);
                 return (
                   <div
@@ -493,6 +494,11 @@ export function LibraryGrid({
                       <span className="px-2 py-0.5 rounded-md bg-white/[0.07] text-[10px] font-semibold uppercase text-white/60 group-hover:text-white/85 shrink-0">
                         {PLATFORM_LABELS[game.source]}
                       </span>
+                      {isUninstalledSteam && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-400/10 text-[10px] font-semibold text-amber-300 shrink-0">
+                          {pick("Non installé", "Not installed")}
+                        </span>
+                      )}
                     </div>
 
                     <span className="hidden sm:inline text-xs font-mono text-white/45 group-hover:text-white/75 tabular-nums w-20 text-right shrink-0">
@@ -521,6 +527,7 @@ export function LibraryGrid({
                       </button>
                       <button
                         type="button"
+                        title={isUninstalledSteam ? pick("Installer via Steam", "Install via Steam") : undefined}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (running) onStopGame(game);
@@ -539,8 +546,8 @@ export function LibraryGrid({
                           </>
                         ) : (
                           <>
-                            <Play className="w-2.5 h-2.5 fill-current" />
-                            <span>{pick("Jouer", "Play", "Jugar", "Spielen")}</span>
+                            {isUninstalledSteam ? <Download className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5 fill-current" />}
+                            <span>{isUninstalledSteam ? pick("Installer", "Install") : pick("Jouer", "Play", "Jugar", "Spielen")}</span>
                           </>
                         )}
                       </button>
