@@ -987,10 +987,14 @@ pub fn stop_game(
             .map(|(expected_name, _)| {
                 settings.custom_games.iter()
                     .filter(|game| {
-                        macos_app_executable(Path::new(&game.exe_path))
-                            .map(|(name, _)| name == *expected_name)
+                        Path::new(&game.exe_path)
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext.eq_ignore_ascii_case("app"))
                             .unwrap_or(false)
                     })
+                    .filter_map(|game| macos_app_executable(Path::new(&game.exe_path)))
+                    .filter(|(name, _)| name == expected_name)
                     .count() == 1
             })
             .unwrap_or(false);
