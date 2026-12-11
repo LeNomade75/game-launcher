@@ -10,7 +10,7 @@ interface HeroBackdropProps {
   hasCustomHero?: boolean;
   reducedMotion?: boolean;
   selectionNonce?: number;
-  shuffleOnReselect?: boolean;
+  shuffleImages?: string[];
 }
 
 const GAME_SCREENSHOTS_CACHE = new Map<string, string[]>();
@@ -35,7 +35,7 @@ export function HeroBackdrop({
   hasCustomHero = false,
   reducedMotion = false,
   selectionNonce = 0,
-  shuffleOnReselect = true,
+  shuffleImages = [],
 }: HeroBackdropProps) {
   const [stage, setStage] = useState<number>(0);
   const [hdStoreUrl, setHdStoreUrl] = useState<string | null>(null);
@@ -54,7 +54,7 @@ export function HeroBackdrop({
     ? resolveImageSrc(game.icon_url || game.cover_url)
     : "";
 
-  const selectionKey = `${game?.id ?? "none"}:${selectionNonce}:${hasCustomHero ? "custom" : "auto"}`;
+  const selectionKey = `${game?.id ?? "none"}:${selectionNonce}:${hasCustomHero ? "custom" : "auto"}:${shuffleImages.join("|")}`;
 
   // Reset primary fallback stage cleanly when selected game or custom hero URL changes
   useEffect(() => {
@@ -90,7 +90,7 @@ export function HeroBackdrop({
   // Load HD screenshots pool (cached in memory so subsequent clicks randomize instantly)
   useEffect(() => {
     let cancelled = false;
-    if (!game || hasCustomHero || !appid) {
+    if (!game || hasCustomHero || !appid || shuffleImages.length > 0) {
       setScreenshots([]);
       setSlideIndex(0);
       pickedForKeyRef.current = selectionKey;
@@ -106,7 +106,7 @@ export function HeroBackdrop({
         )
       );
       if (initialPool.length > 1) {
-        setSlideIndex(shuffleOnReselect ? pickRandomIndex(initialPool, LAST_BG_BY_GAME.get(game.id)) : 0);
+        setSlideIndex(pickRandomIndex(initialPool, LAST_BG_BY_GAME.get(game.id)));
         pickedForKeyRef.current = selectionKey;
       } else {
         setSlideIndex(0);
@@ -129,7 +129,7 @@ export function HeroBackdrop({
     return () => {
       cancelled = true;
     };
-  }, [game?.id, appid, hasCustomHero, selectionNonce, primarySrc, selectionKey, shuffleOnReselect]);
+  }, [game?.id, appid, hasCustomHero, selectionNonce, primarySrc, selectionKey, shuffleImages.length]);
 
   let primaryActiveSrc = "";
   if (game) {
@@ -154,6 +154,11 @@ export function HeroBackdrop({
       ordered.push(resolved);
     };
 
+    if (shuffleImages.length > 0) {
+      for (const selected of shuffleImages) pushIfValid(selected);
+      return ordered;
+    }
+
     if (stage < 4 && primaryActiveSrc) {
       pushIfValid(primaryActiveSrc);
     }
@@ -166,19 +171,15 @@ export function HeroBackdrop({
     }
 
     return ordered;
-  }, [primaryActiveSrc, stage, hasCustomHero, screenshots, failedUrls]);
+  }, [primaryActiveSrc, stage, hasCustomHero, screenshots, failedUrls, shuffleImages]);
 
   // Once fresh screenshots arrive for a newly selected game, pick one random background once
   useEffect(() => {
-    if (!game || hasCustomHero || slides.length <= 1) return;
+    if (!game || (hasCustomHero && shuffleImages.length === 0) || slides.length <= 1) return;
     if (pickedForKeyRef.current === selectionKey) return;
     pickedForKeyRef.current = selectionKey;
-    setSlideIndex(
-      shuffleOnReselect
-        ? pickRandomIndex(slides, LAST_BG_BY_GAME.get(game.id))
-        : 0
-    );
-  }, [game?.id, hasCustomHero, slides, selectionKey, shuffleOnReselect]);
+    setSlideIndex(pickRandomIndex(slides, LAST_BG_BY_GAME.get(game.id)));
+  }, [game?.id, hasCustomHero, slides, selectionKey, shuffleImages.length]);
 
   const safeIdx = slides.length > 0 ? slideIndex % slides.length : 0;
   const activeSrc = slides[safeIdx] ?? "";
@@ -191,12 +192,12 @@ export function HeroBackdrop({
 
   // Auto-advance slideshow smoothly every 8s while viewing Hero (never when custom hero is set)
   useEffect(() => {
-    if (dimmed || hasCustomHero || slides.length <= 1) return;
+    if (dimmed || (hasCustomHero && shuffleImages.length === 0) || slides.length <= 1) return;
     const timer = window.setInterval(() => {
       setSlideIndex((prev) => (prev + 1) % slides.length);
     }, 8000);
     return () => window.clearInterval(timer);
-  }, [dimmed, hasCustomHero, slides.length]);
+  }, [dimmed, hasCustomHero, slides.length, shuffleImages.length]);
 
   // Preload upcoming slide so transitions stay instant and flicker-free
   useEffect(() => {
