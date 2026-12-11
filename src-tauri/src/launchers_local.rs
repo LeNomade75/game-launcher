@@ -1845,6 +1845,99 @@ fn scan_roblox_games() -> Vec<Game> {
 }
 
 
+
+/* -------------------------------------------------------------------------
+   Prism Launcher / MultiMC-compatible instances
+   ------------------------------------------------------------------------- */
+
+fn parse_prism_instance_name(raw: &str, fallback: &str) -> String {
+    raw.lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            if key.trim().eq_ignore_ascii_case("name") {
+                let value = value.trim().trim_matches('"').trim();
+                (!value.is_empty()).then(|| value.to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn prism_instances_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(target_os = "windows")]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(appdata).join("PrismLauncher/instances"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = crate::platform::home_dir() {
+        dirs.push(home.join("Library/Application Support/PrismLauncher/instances"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(data_home) = crate::platform::xdg_data_home() {
+            dirs.push(data_home.join("PrismLauncher/instances"));
+        }
+        if let Some(home) = crate::platform::home_dir() {
+            dirs.push(home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances"));
+        }
+    }
+    dirs
+}
+
+fn scan_prism_games() -> Vec<Game> {
+    let mut games = Vec::new();
+    let mut seen = HashSet::new();
+    let (hero_url, cover_url) =
+        curated_external_artwork("minecraft", "Minecraft").unwrap_or_default();
+
+    for instances_dir in prism_instances_dirs() {
+        let Ok(entries) = fs::read_dir(&instances_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let instance_dir = entry.path();
+            if !instance_dir.is_dir() {
+                continue;
+            }
+            let folder_name = entry.file_name().to_string_lossy().trim().to_string();
+            if folder_name.is_empty() || !seen.insert(folder_name.to_ascii_lowercase()) {
+                continue;
+            }
+            // Prism and MultiMC store instance metadata in instance.cfg.
+            if !instance_dir.join("mmc-pack.json").is_file()
+                && !instance_dir.join("instance.cfg").is_file()
+            {
+                continue;
+            }
+            let cfg = fs::read_to_string(instance_dir.join("instance.cfg")).unwrap_or_default();
+            let name = parse_prism_instance_name(&cfg, &folder_name);
+            let id = format!("prism_{folder_name}");
+            let path = instance_dir.to_string_lossy().to_string();
+            games.push(Game {
+                id,
+                appid: Some(folder_name),
+                name,
+                source: "prism".to_string(),
+                size_on_disk: dir_size_quick(&instance_dir),
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path: None,
+                install_dir: Some(path),
+                hero_url: hero_url.clone(),
+                logo_url: String::new(),
+                cover_url: cover_url.clone(),
+                icon_url: cover_url.clone(),
+                is_favorite: false,
+                tag: "Prism Launcher".to_string(),
+            });
+        }
+    }
+    games
+}
+
 pub fn scan_other_launcher_games() -> Vec<Game> {
     let mut games = Vec::new();
     games.extend(scan_riot_games());
@@ -1856,13 +1949,14 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
     games.extend(scan_recomp_games());
     games.extend(scan_xbox_games());
     games.extend(scan_roblox_games());
+    games.extend(scan_prism_games());
     games
 }
 
 pub fn is_external_launcher_source(source: &str) -> bool {
     matches!(
         source,
-        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox" | "roblox"
+        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox" | "roblox" | "prism"
     )
 }
 
@@ -1876,6 +1970,7 @@ pub fn is_external_launcher_id(id: &str) -> bool {
         || id.starts_with("recomp_")
         || id.starts_with("xbox_")
         || id.starts_with("roblox_")
+        || id.starts_with("prism_")
 }
 
 pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
@@ -1974,6 +2069,64 @@ pub fn launch_external_launcher_game(
     if source == "recomp" {
         let appid = id.strip_prefix("recomp_").unwrap_or(id);
         return launch_recomp_game(appid, exe_path, &extra_tokens);
+    }
+
+    if source == "prism" {
+        let instance = id.strip_prefix("prism_").unwrap_or(id);
+        #[cfg(target_os = "macos")]
+        {
+            Command::new("open")
+                .args(["-a", "Prism Launcher", "--args", "--launch", instance])
+                .spawn()
+                .map_err(|error| format!("Impossible de lancer l'instance Prism ({instance}): {error}"))?;
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if crate::platform::has_tool("prismlauncher") {
+                Command::new("prismlauncher")
+                    .args(["--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer Prism Launcher ({instance}): {error}"))?;
+                return Ok(());
+            }
+            if crate::platform::has_tool("flatpak") {
+                Command::new("flatpak")
+                    .args(["run", "org.prismlauncher.PrismLauncher", "--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer Prism Launcher via Flatpak ({instance}): {error}"))?;
+                return Ok(());
+            }
+            return Err("Prism Launcher est détecté, mais son exécutable est introuvable.".to_string());
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut candidates = Vec::new();
+            if let Some(appdata) = std::env::var_os("APPDATA") {
+                candidates.push(PathBuf::from(appdata).join("PrismLauncher/prismlauncher.exe"));
+            }
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                candidates.push(PathBuf::from(local).join("Programs/PrismLauncher/prismlauncher.exe"));
+            }
+            if let Some(program_files) = std::env::var_os("PROGRAMFILES") {
+                candidates.push(PathBuf::from(program_files).join("PrismLauncher/prismlauncher.exe"));
+            }
+            if let Some(exe) = candidates.into_iter().find(|path| path.is_file()) {
+                Command::new(exe)
+                    .args(["--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer Prism Launcher ({instance}): {error}"))?;
+                return Ok(());
+            }
+            if crate::platform::has_tool("prismlauncher") {
+                Command::new("prismlauncher")
+                    .args(["--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer Prism Launcher ({instance}): {error}"))?;
+                return Ok(());
+            }
+            return Err("Prism Launcher est détecté, mais son exécutable est introuvable.".to_string());
+        }
     }
 
     if source == "roblox" {
@@ -2113,6 +2266,21 @@ mod tests {
         );
         assert!(get_external_game_details("roblox").is_some());
         assert!(curated_external_artwork("roblox", "Roblox").is_some());
+    }
+
+    #[test]
+    fn test_parse_prism_instance_name() {
+        assert_eq!(
+            parse_prism_instance_name("name=Survie moddé\niconKey=default", "instance"),
+            "Survie moddé"
+        );
+        assert_eq!(parse_prism_instance_name("iconKey=default", "folder"), "folder");
+    }
+
+    #[test]
+    fn test_prism_is_registered_as_external_launcher() {
+        assert!(is_external_launcher_source("prism"));
+        assert!(is_external_launcher_id("prism_Survie moddé"));
     }
 
     #[test]
