@@ -1704,29 +1704,6 @@ pub fn add_custom_game(
 }
 
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PlayniteExportPayload { schema_version: u32, source: String, games: Vec<PlayniteExportGame> }
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PlayniteExportGame {
-    id: String, name: String, is_custom_game: bool, executable_path: String,
-    #[serde(default)] arguments: Option<String>,
-    #[serde(default)] working_directory: Option<String>,
-    #[serde(default)] cover_path: Option<String>,
-    #[serde(default)] background_path: Option<String>,
-    #[serde(default)] playtime_seconds: u64,
-    #[serde(default)] last_activity: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct PlayniteImportResult {
-    pub imported: usize, pub enriched: usize, pub skipped_duplicates: usize,
-    pub skipped_invalid: usize, pub already_completed: bool,
-}
-
-#[tauri::command]
 #[tauri::command]
 pub fn set_game_discord_rpc_profile(app: AppHandle, game_id: String, profile: GameDiscordRpcProfile) -> Result<AppSettings, String> {
     let mut settings = load_settings(&app);
