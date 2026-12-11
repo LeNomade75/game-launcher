@@ -244,6 +244,8 @@ interface SettingsViewProps {
   epicPath: string | null;
   profile: SteamProfile | null;
   hasFriendsDock: boolean;
+  gamepadNavigationEnabled: boolean;
+  onGamepadNavigationChange: (enabled: boolean) => void;
   onUpdatePreferences: (patch: Partial<LauncherPreferences>) => Promise<void>;
   onUpdateCaptureSettings: (capture: CaptureSettings) => Promise<void>;
   onUpdateBoostSettings: (boost: BoostSettings) => Promise<void>;
@@ -287,6 +289,8 @@ export function SettingsView({
   epicPath,
   profile,
   hasFriendsDock,
+  gamepadNavigationEnabled,
+  onGamepadNavigationChange,
   onUpdatePreferences,
   onUpdateCaptureSettings,
   onUpdateBoostSettings,
@@ -4201,6 +4205,41 @@ export function SettingsView({
                         );
                       })}
                     </div>
+                  </div>
+                </div>
+
+                {/* Navigation à la manette */}
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.08]">
+                        <Gamepad2 className="h-4 w-4 text-white/80" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Navigation à la manette", "Gamepad navigation", "Navegación con mando", "Gamepad-Navigation")}
+                        </div>
+                        <div className="mt-0.5 text-xs text-white/50">
+                          {pick(
+                            "Active ou désactive le déplacement dans l'interface avec la croix directionnelle ou le stick gauche.",
+                            "Enable or disable interface navigation with the D-pad or left stick.",
+                            "Activa o desactiva la navegación por la interfaz con la cruceta o el stick izquierdo.",
+                            "Aktiviert oder deaktiviert die Navigation mit Steuerkreuz oder linkem Stick."
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={gamepadNavigationEnabled}
+                      label={pick("Activer la navigation à la manette", "Enable gamepad navigation", "Activar navegación con mando", "Gamepad-Navigation aktivieren")}
+                      onChange={onGamepadNavigationChange}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between border-t border-white/10 pt-3 text-xs">
+                    <span className="text-white/45">{pick("Déplacement", "Movement", "Movimiento", "Bewegung")}</span>
+                    <span className="rounded-full bg-white/[0.08] px-3 py-1 font-medium text-white/75">
+                      {pick("Croix directionnelle / Stick gauche", "D-pad / Left stick", "Cruceta / Stick izquierdo", "Steuerkreuz / Linker Stick")}
+                    </span>
                   </div>
                 </div>
 

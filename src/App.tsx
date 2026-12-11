@@ -90,7 +90,8 @@ export default function App() {
     },
   });
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("activity");
-  useGamepadNavigation(true, () => {
+  const [gamepadNavigationEnabled, setGamepadNavigationEnabled] = useState(true);
+  useGamepadNavigation(gamepadNavigationEnabled, () => {
     setSettingsTab("system");
     setViewMode("settings");
   });
@@ -1160,6 +1161,8 @@ export default function App() {
               epicPath={epicPath}
               profile={social?.profile ?? null}
               hasFriendsDock={hasFriendsDock}
+              gamepadNavigationEnabled={gamepadNavigationEnabled}
+              onGamepadNavigationChange={setGamepadNavigationEnabled}
               onUpdatePreferences={handleUpdatePreferences}
               onUpdateCaptureSettings={handleUpdateCaptureSettings}
               onUpdateBoostSettings={handleUpdateBoostSettings}
