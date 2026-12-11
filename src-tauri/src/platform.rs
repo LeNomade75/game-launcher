@@ -13,6 +13,20 @@ pub fn home_dir() -> Option<PathBuf> {
     value.map(PathBuf::from).filter(|path| path.is_absolute())
 }
 
+/// Returns the XDG data directory, defaulting to ~/.local/share.
+#[cfg(target_os = "linux")]
+pub fn xdg_data_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| home_dir().map(|home| home.join(".local/share")))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn xdg_data_home() -> Option<PathBuf> {
+    None
+}
+
 /// Suppresses console window creation on Windows; no-op on Unix.
 pub fn no_window(cmd: &mut Command) -> &mut Command {
     #[cfg(target_os = "windows")]
