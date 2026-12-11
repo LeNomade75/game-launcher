@@ -10,7 +10,8 @@ on:
       - ".github/workflows/build-playnite-exporter.yml"
   pull_request:
     branches:
-      - feature/playnite-import
+      - master
+      - migration/native-local-games
     paths:
       - "tools/playnite-exporter/**"
       - ".github/workflows/build-playnite-exporter.yml"
