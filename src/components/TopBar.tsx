@@ -36,6 +36,7 @@ interface TopBarProps {
   profileCustom?: ProfileCustomization;
   socialLoading: boolean;
   showGameAndProfile?: boolean;
+  showFavorites?: boolean;
   showProfile?: boolean;
   heroScrolled?: boolean;
   onSelectGame: (game: Game) => void;
@@ -224,6 +225,7 @@ export function TopBar({
   profileCustom,
   socialLoading,
   showGameAndProfile = true,
+  showFavorites = true,
   showProfile = true,
   heroScrolled = false,
   onSelectGame,
@@ -515,7 +517,58 @@ export function TopBar({
           </div>
         )}
 
-{showGameAndProfile && showProfile && (
+{!showGameAndProfile && showFavorites && quickGames.length > 0 && (
+          <div className="pointer-events-auto h-11 flex items-center gap-2 px-2.5 rounded-full bg-black border-0 shadow-[0_10px_30px_rgba(0,0,0,0.65)]">
+            <button
+              type="button"
+              onClick={() => {
+                const index = quickGames.findIndex((game) => game.id === selectedGameId);
+                const current = index >= 0 ? index : 0;
+                onSelectGame(quickGames[(current - 1 + quickGames.length) % quickGames.length]);
+              }}
+              disabled={quickGames.length < 2}
+              aria-label={pick("Jeu précédent", "Previous game", "Juego anterior", "Vorheriges Spiel")}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 disabled:opacity-30 transition"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <div className="flex items-center gap-1.5">
+              {quickGames.map((game) => (
+                <GameDockIcon
+                  key={game.id}
+                  game={game}
+                  isSelected={game.id === selectedGameId}
+                  onClick={() => onSelectGame(game)}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const index = quickGames.findIndex((game) => game.id === selectedGameId);
+                const current = index >= 0 ? index : 0;
+                onSelectGame(quickGames[(current + 1) % quickGames.length]);
+              }}
+              disabled={quickGames.length < 2}
+              aria-label={pick("Jeu suivant", "Next game", "Siguiente juego", "Vorheriges Spiel")}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 disabled:opacity-30 transition"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+            <div className="h-5 border-l border-white/10 mx-0.5" />
+            <button
+              type="button"
+              onClick={onOpenLibrary}
+              title={pick("Voir toute la bibliothèque", "View full library", "Ver toda la biblioteca", "Gesamte Bibliothek anzeigen")}
+              aria-label={pick("Bibliothèque complète", "Full library", "Biblioteca completa", "Gesamte Bibliothek")}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 transition"
+            >
+              <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+          </div>
+        )}
+
+        {showGameAndProfile && showProfile && (
           <div ref={profileContainerRef} className="pointer-events-auto relative">
             <div
               role="button"
