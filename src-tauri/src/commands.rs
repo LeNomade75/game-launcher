@@ -364,19 +364,24 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             continue;
         }
         let title_key = normalize_game_title(&g.name);
-        if let Some(&existing_idx) = title_index.get(&title_key) {
-            let existing = &games[existing_idx];
-            // Replace only if the existing entry lacks cover art while the new one has valid art
-            let existing_has_art = !existing.cover_url.is_empty() || !existing.hero_url.is_empty();
-            let new_has_art = !g.cover_url.is_empty() || !g.hero_url.is_empty();
-            if !existing_has_art && new_has_art {
-                games[existing_idx] = g;
+        let is_minecraft_instance = matches!(g.source.as_str(), "prism" | "multimc" | "atlauncher");
+        if !is_minecraft_instance {
+            if let Some(&existing_idx) = title_index.get(&title_key) {
+                let existing = &games[existing_idx];
+                // Replace only if the existing entry lacks cover art while the new one has valid art
+                let existing_has_art = !existing.cover_url.is_empty() || !existing.hero_url.is_empty();
+                let new_has_art = !g.cover_url.is_empty() || !g.hero_url.is_empty();
+                if !existing_has_art && new_has_art {
+                    games[existing_idx] = g;
+                }
+                continue;
             }
-            continue;
+            if !title_key.is_empty() {
+                title_index.insert(title_key, games.len());
+            }
         }
-        if !title_key.is_empty() {
-            title_index.insert(title_key, games.len());
-        }
+        // Minecraft launcher instances are distinct playable profiles, even when
+        // their display names match the base Minecraft entry or another instance.
         games.push(g);
     }
     let steam_path_opt = detect_steam_path();
