@@ -3767,6 +3767,39 @@ export function SettingsView({
                     </div>
                   </div>
 
+                  <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Mélanger le fond d'écran à chaque retour sur un jeu",
+                          "Shuffle the wallpaper whenever you return to a game",
+                          "Mezclar el fondo cada vez que vuelvas a un juego",
+                          "Hintergrundbild bei jeder Rückkehr zu einem Spiel mischen"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Choisit une autre capture du jeu lors de sa nouvelle sélection ou du retour à l'accueil",
+                          "Picks another game screenshot when it is selected again or when you return home",
+                          "Elige otra captura del juego al volver a seleccionarlo o regresar al inicio",
+                          "Wählt beim erneuten Auswählen oder bei der Rückkehr zur Startseite einen anderen Screenshot"
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.shuffle_hero_on_reselect ?? true}
+                      label={pick(
+                        "Mélanger les fonds d'écran à chaque retour sur un jeu",
+                        "Shuffle wallpapers whenever returning to a game",
+                        "Mezclar fondos al volver a un juego",
+                        "Hintergrundbilder bei jeder Rückkehr mischen"
+                      )}
+                      onChange={(next) =>
+                        void onUpdatePreferences({ shuffle_hero_on_reselect: next })
+                      }
+                    />
+                  </div>
+
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">
