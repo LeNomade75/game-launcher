@@ -93,7 +93,7 @@ export function HeroBackdrop({
     if (!game || hasCustomHero || !appid || shuffleImages.length > 0) {
       setScreenshots([]);
       setSlideIndex(0);
-      pickedForKeyRef.current = selectionKey;
+      pickedForKeyRef.current = shuffleImages.length > 0 ? "" : selectionKey;
       return;
     }
 
@@ -194,10 +194,10 @@ export function HeroBackdrop({
   useEffect(() => {
     if (dimmed || (hasCustomHero && shuffleImages.length === 0) || slides.length <= 1) return;
     const timer = window.setInterval(() => {
-      setSlideIndex((prev) => (prev + 1) % slides.length);
+      setSlideIndex((prev) => shuffleImages.length > 0 ? pickRandomIndex(slides, slides[prev]) : (prev + 1) % slides.length);
     }, 8000);
     return () => window.clearInterval(timer);
-  }, [dimmed, hasCustomHero, slides.length, shuffleImages.length]);
+  }, [dimmed, hasCustomHero, slides, shuffleImages.length]);
 
   // Preload upcoming slide so transitions stay instant and flicker-free
   useEffect(() => {
