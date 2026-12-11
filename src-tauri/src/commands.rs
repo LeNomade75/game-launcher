@@ -1726,6 +1726,21 @@ pub struct PlayniteImportResult {
     pub skipped_invalid: usize, pub already_completed: bool,
 }
 
+fn normalize_game_title(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
+    game_id.parse::<u32>().is_ok()
+        || game_id.starts_with("playnite_")
+        || source.map(|value| {
+            value.eq_ignore_ascii_case("steam") || value.eq_ignore_ascii_case("playnite")
+        }).unwrap_or(false)
+}
+
 fn normalized_import_path(value: &str) -> String {
     let trimmed = value.trim();
     #[cfg(target_os = "macos")]
@@ -1894,8 +1909,6 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         if !title_key.is_empty() { known_titles.insert(title_key); }
         result.imported += 1;
     }
-    // A repeat import is now safe and only enriches existing entries; do not lock out later exports.
-    settings.playnite_import_completed = false;
     save_settings_to_disk(&app, &settings)?;
     Ok(result)
 }
