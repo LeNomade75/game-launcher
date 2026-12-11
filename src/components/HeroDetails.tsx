@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
   Clock3,
+  Download,
   FolderPlus,
   HardDrive,
   Play,
@@ -84,6 +85,7 @@ export function HeroDetails({
     );
   }
 
+  const isUninstalledSteam = game.source === "steam" && !game.install_dir;
   const logoSrc = game.logo_url ? resolveImageSrc(game.logo_url) : "";
   const showLogo = Boolean(logoSrc) && !logoError;
 
@@ -156,17 +158,23 @@ export function HeroDetails({
               disabled={launching}
               className="group inline-flex items-center gap-2.5 h-11 px-7 rounded-full bg-white text-zinc-950 font-bold text-xs tracking-wider uppercase shadow-[0_10px_30px_rgba(0,0,0,0.45)] hover:bg-zinc-100 active:scale-[0.98] transition disabled:opacity-70"
             >
-              {justLaunched ? (
+              {isUninstalledSteam ? (
+                <Download className="w-4 h-4" strokeWidth={2} />
+              ) : justLaunched ? (
                 <Check className="w-4 h-4" strokeWidth={2.2} />
               ) : (
                 <Play className="w-3.5 h-3.5 fill-current" strokeWidth={1.8} />
               )}
               <span>
-                {justLaunched
-                  ? pick("LANCÉ", "LAUNCHED", "INICIADO", "GESTARTET")
-                  : launching
-                    ? pick("LANCEMENT...", "LAUNCHING...", "INICIANDO...", "STARTET...")
-                    : pick("JOUER", "PLAY", "JUGAR", "SPIELEN")}
+                {isUninstalledSteam
+                  ? launching
+                    ? pick("OUVERTURE DE STEAM...", "OPENING STEAM...")
+                    : pick("INSTALLER", "INSTALL")
+                  : justLaunched
+                    ? pick("LANCÉ", "LAUNCHED", "INICIADO", "GESTARTET")
+                    : launching
+                      ? pick("LANCEMENT...", "LAUNCHING...", "INICIANDO...", "STARTET...")
+                      : pick("JOUER", "PLAY", "JUGAR", "SPIELEN")}
               </span>
             </button>
           )}
