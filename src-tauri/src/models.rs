@@ -284,8 +284,6 @@ pub struct AppSettings {
     pub steam_id: String,
     pub favorites: Vec<String>,
     pub custom_games: Vec<CustomGame>,
-    #[serde(default)]
-    pub playnite_import_completed: bool,
     pub activity_log: HashMap<String, u32>,
     #[serde(default)]
     pub game_daily_playtime: HashMap<String, HashMap<String, u32>>,
@@ -382,7 +380,6 @@ impl Default for AppSettings {
             steam_id: String::new(),
             favorites: Vec::new(),
             custom_games: Vec::new(),
-            playnite_import_completed: false,
             activity_log: HashMap::new(),
             game_daily_playtime: HashMap::new(),
             game_last_played: HashMap::new(),

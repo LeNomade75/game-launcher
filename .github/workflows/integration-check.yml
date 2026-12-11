@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - integration/kuro-1.8-upstream-full
+      - migration/native-local-games
   pull_request:
     branches:
       - integration/kuro-1.8-upstream-full

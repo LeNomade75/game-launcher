@@ -1,15 +1,17 @@
-name: Build Playnite exporter
+name: Build legacy Playnite exporter (compatibility)
 
 on:
   push:
     branches:
-      - feature/playnite-import
+      - master
+      - migration/native-local-games
     paths:
       - "tools/playnite-exporter/**"
       - ".github/workflows/build-playnite-exporter.yml"
   pull_request:
     branches:
-      - feature/playnite-import
+      - master
+      - migration/native-local-games
     paths:
       - "tools/playnite-exporter/**"
       - ".github/workflows/build-playnite-exporter.yml"
@@ -20,7 +22,7 @@ permissions:
 
 jobs:
   build:
-    name: Build and package Playnite extension
+    name: Build and package legacy Playnite extension
     runs-on: windows-latest
 
     steps:

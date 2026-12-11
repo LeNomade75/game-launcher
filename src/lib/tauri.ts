@@ -72,13 +72,7 @@ export interface SaveManagerCommandResult {
   stderr: string;
 }
 
-export interface PlayniteImportResult {
-  imported: number;
-  enriched: number;
-  skipped_duplicates: number;
-  skipped_invalid: number;
-  already_completed: boolean;
-}
+
 
 export const api = {
   getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
@@ -86,7 +80,6 @@ export const api = {
   saveManagerSetLudusaviPath: (path: string) =>
     invoke<SaveManagerStatus>("save_manager_set_ludusavi_path", { path }),
   saveManagerInstallLudusavi: () => invoke<SaveManagerStatus>("save_manager_install_ludusavi"),
-  downloadPlayniteExporter: () => invoke<string>("download_playnite_exporter"),
   saveManagerLaunchGui: () => invoke<void>("save_manager_launch_gui"),
   saveManagerRun: (action: string, gameName?: string) =>
     invoke<SaveManagerCommandResult>("save_manager_run", { action, gameName: gameName ?? null }),
@@ -198,8 +191,6 @@ export const api = {
     invoke<void>("set_custom_game_logo", { gameId, logoUrl }),
   removeCustomGame: (gameId: string) =>
     invoke<void>("remove_custom_game", { gameId }),
-  importPlayniteCustomGames: (filePath: string) =>
-    invoke<PlayniteImportResult>("import_playnite_custom_games", { filePath }),
   getSteamSocial: () => invoke<SteamSocialData | null>("get_steam_social"),
   getHdBackdrop: (appid: string) =>
     invoke<string | null>("get_hd_backdrop", { appid }),

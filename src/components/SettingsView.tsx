@@ -45,7 +45,7 @@ import type {
   VideoCodec,
   StorageOverview,
 } from "../types";
-import { api, formatSize, resolveImageSrc, type PlayniteImportResult, type UpdateCheckResult } from "../lib/tauri";
+import { api, formatSize, resolveImageSrc, type UpdateCheckResult } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
@@ -273,7 +273,6 @@ interface SettingsViewProps {
   onSetCustomGameLogo: (gameId: string, logoUrl: string | null) => Promise<void>;
   onSaveGameDiscordRpcProfile: (gameId: string, profile: GameDiscordRpcProfile) => Promise<void>;
   onRemoveCustomGame: (gameId: string) => Promise<void>;
-  onImportPlaynite: (filePath: string) => Promise<PlayniteImportResult>;
   availableUpdate: UpdateCheckResult | null;
   onCheckForUpdate: () => Promise<UpdateCheckResult>;
   onInstallUpdate: (update: UpdateCheckResult) => Promise<void>;
@@ -303,7 +302,6 @@ export function SettingsView({
   onSetCustomGameLogo,
   onSaveGameDiscordRpcProfile,
   onRemoveCustomGame,
-  onImportPlaynite,
   availableUpdate,
   onCheckForUpdate,
   onInstallUpdate,
@@ -672,8 +670,6 @@ export function SettingsView({
   const [igdbCredentialsError, setIgdbCredentialsError] = useState(false);
   const [addingGame, setAddingGame] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [playniteImportBusy, setPlayniteImportBusy] = useState(false);
-  const [playniteImportNotice, setPlayniteImportNotice] = useState<string | null>(null);
   const perGameChartRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -821,28 +817,6 @@ export function SettingsView({
     if (typeof selected === "string" && selected) setInstallDir(selected);
   };
 
-  const handleImportPlaynite = async () => {
-    setPlayniteImportNotice(null);
-    const selected = await open({
-      multiple: false,
-      title: "Sélectionner l'export Playnite",
-      filters: [{ name: "Export Playnite", extensions: ["json"] }],
-    });
-    if (typeof selected !== "string" || !selected) return;
-    setPlayniteImportBusy(true);
-    try {
-      const result = await onImportPlaynite(selected);
-      setPlayniteImportNotice(
-        result.already_completed
-          ? "L'import Playnite a déjà été effectué sur cette installation."
-          : `Import terminé : ${result.imported} ajouté(s), ${result.enriched} complété(s), ${result.skipped_duplicates} doublon(s) ignoré(s), ${result.skipped_invalid} entrée(s) invalide(s).`
-      );
-    } catch (error) {
-      setPlayniteImportNotice(`Échec de l'import Playnite : ${String(error)}`);
-    } finally {
-      setPlayniteImportBusy(false);
-    }
-  };
 
   const handleBrowseImage = async (target: "hero" | "cover" | "logo") => {
     const selected = await open({
@@ -3302,33 +3276,6 @@ export function SettingsView({
                       "IGDB is an external service subject to API limits. Your Twitch application credentials remain on this device."
                     )}
                   </p>
-                </section>
-
-                {/* Playnite importer */}
-                <section className="rounded-2xl border border-white/[0.07] bg-white/[0.035] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-white/[0.06]">
-                      <Gamepad2 className="h-4 w-4 text-white/65" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-white">Migration Playnite</div>
-                      <p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/45">
-                        {pick(
-                          "Importez les jeux personnalisés Playnite, leurs exécutables, arguments, temps de jeu et illustrations.",
-                          "Import your Playnite custom games, executables, launch arguments, playtime and artwork."
-                        )}
-                      </p>
-                      {playniteImportNotice && <p className="mt-2 break-words text-[11px] text-white/70">{playniteImportNotice}</p>}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => void api.downloadPlayniteExporter().then((path) => setPlayniteImportNotice(`Plugin téléchargé : ${path}. Installez le fichier dans Playnite, puis exportez vos jeux.`)).catch((error) => setPlayniteImportNotice(`Téléchargement du plugin impossible : ${String(error)}`))} disabled={playniteImportBusy} className="rounded-full border border-white/[0.12] bg-white/[0.04] px-4 py-2.5 text-[11px] font-semibold text-white/75 transition hover:bg-white/[0.09] disabled:opacity-40">
-                      <span className="inline-flex items-center gap-2"><ExternalLink className="h-3.5 w-3.5" /> {pick("Télécharger le plugin", "Download plugin")}</span>
-                    </button>
-                    <button type="button" onClick={() => void handleImportPlaynite()} disabled={playniteImportBusy || !!settings.playnite_import_completed} className="rounded-full bg-white/[0.08] px-4 py-2.5 text-[11px] font-semibold text-white/85 transition hover:bg-white/[0.14] disabled:opacity-40">
-                      {playniteImportBusy ? pick("Import en cours…", "Importing…") : settings.playnite_import_completed ? pick("Import déjà effectué", "Already imported") : pick("Importer depuis Playnite", "Import from Playnite")}
-                    </button>
-                  </div>
                 </section>
 
                 {/* Add local game */}
