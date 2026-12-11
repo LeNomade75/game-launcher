@@ -576,11 +576,11 @@ fn load_launcher_installed_fallback(
 
 pub fn scan_epic_games() -> Vec<Game> {
     let mut games = scan_epic_launcher_games();
-    let known: HashSet<String> = games.iter().map(|g| g.id.clone()).collect();
+    let mut seen: HashSet<String> = games.iter().map(|g| g.id.clone()).collect();
     games.extend(
         scan_legendary_games()
             .into_iter()
-            .filter(|g| !known.contains(&g.id)),
+            .filter(|game| seen.insert(game.id.clone())),
     );
     games
 }
