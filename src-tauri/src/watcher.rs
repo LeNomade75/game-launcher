@@ -1040,11 +1040,8 @@ pub fn start_background_watcher(app: AppHandle) {
                 .map(|s| s.as_str());
 
             set_active_game_telemetry(active_game_name.clone());
-            crate::discord_rpc::sync_discord_presence(
-                settings.discord_rpc_enabled,
-                &settings.discord_client_id,
-                active_game_name.as_deref(),
-            );
+            let rpc_profile = active_game_obj.and_then(|game| settings.game_discord_rpc_profiles.get(&game.id));
+            crate::discord_rpc::sync_discord_presence_with_profile(settings.discord_rpc_enabled, &settings.discord_client_id, active_game_name.as_deref(), rpc_profile);
             if let Some(effective_boost) =
                 optimizer::resolve_effective_boost_settings(&settings.boost, active_override)
             {

@@ -879,6 +879,11 @@ export default function App() {
     );
   };
 
+  const handleSaveGameDiscordRpcProfile = async (gameId: string, profile: import("./types").GameDiscordRpcProfile) => {
+    const updated = await api.setGameDiscordRpcProfile(gameId, profile); setSettings(updated);
+    showToast(pick("Profil Discord RPC enregistré", "Discord RPC profile saved"));
+  };
+
   const handleRemoveCustomGame = async (gameId: string) => {
     await api.removeCustomGame(gameId);
     await loadLibrary();
@@ -1155,6 +1160,7 @@ export default function App() {
               onRefreshBoostStatus={() => void loadRunningGames()}
               onAddCustomGame={handleAddCustomGame}
               onSetCustomGameLogo={handleSetCustomGameLogo}
+              onSaveGameDiscordRpcProfile={handleSaveGameDiscordRpcProfile}
               onRemoveCustomGame={handleRemoveCustomGame}
               onImportPlaynite={handleImportPlaynite}
               availableUpdate={availableUpdate}

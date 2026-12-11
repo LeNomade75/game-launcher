@@ -31,6 +31,7 @@ import type {
   CaptureSettings,
   DiscordRpcStatus,
   Game,
+  GameDiscordRpcProfile,
   GameSource,
   GlassIntensity,
   HeroVignette,
@@ -260,6 +261,7 @@ interface SettingsViewProps {
     logoUrl?: string
   ) => Promise<void>;
   onSetCustomGameLogo: (gameId: string, logoUrl: string | null) => Promise<void>;
+  onSaveGameDiscordRpcProfile: (gameId: string, profile: GameDiscordRpcProfile) => Promise<void>;
   onRemoveCustomGame: (gameId: string) => Promise<void>;
   onImportPlaynite: (filePath: string) => Promise<PlayniteImportResult>;
   availableUpdate: UpdateCheckResult | null;
@@ -287,6 +289,7 @@ export function SettingsView({
   onRefreshBoostStatus,
   onAddCustomGame,
   onSetCustomGameLogo,
+  onSaveGameDiscordRpcProfile,
   onRemoveCustomGame,
   onImportPlaynite,
   availableUpdate,
@@ -588,6 +591,10 @@ export function SettingsView({
   const [coverUrl, setCoverUrl] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
   const [customLogoNotice, setCustomLogoNotice] = useState<string | null>(null);
+  const [editingRpcGameId, setEditingRpcGameId] = useState<string | null>(null);
+  const [rpcDraft, setRpcDraft] = useState<GameDiscordRpcProfile>({ enabled:false, details:"", state:"", large_image_url:"", large_text:"", small_image_url:"", small_text:"", show_elapsed_time:true });
+  const [rpcNotice, setRpcNotice] = useState<string | null>(null);
+  const [rpcSaving, setRpcSaving] = useState(false);
   const [selectedIgdbGame, setSelectedIgdbGame] = useState<IgdbGameMetadata | null>(null);
   const [igdbResults, setIgdbResults] = useState<IgdbGameMetadata[]>([]);
   const [igdbSearching, setIgdbSearching] = useState(false);
@@ -774,6 +781,17 @@ export function SettingsView({
       else if (target === "cover") setCoverUrl(selected);
       else setLogoUrl(selected);
     }
+  };
+
+  const openGameRpcEditor = (gameId: string) => {
+    const saved = settings.game_discord_rpc_profiles?.[gameId];
+    setRpcDraft(saved ? { ...saved } : { enabled:false, details:"", state:"", large_image_url:"", large_text:"", small_image_url:"", small_text:"", show_elapsed_time:true });
+    setRpcNotice(null); setEditingRpcGameId((current) => current === gameId ? null : gameId);
+  };
+  const saveGameRpcProfile = async (gameId: string) => {
+    setRpcSaving(true); setRpcNotice(null);
+    try { await onSaveGameDiscordRpcProfile(gameId, rpcDraft); setRpcNotice(pick("Profil RPC enregistré.", "RPC profile saved.")); }
+    catch (error) { setRpcNotice(String(error)); } finally { setRpcSaving(false); }
   };
 
   const handleBrowseExistingGameLogo = async (gameId: string) => {
@@ -3313,6 +3331,17 @@ export function SettingsView({
                               {cg.igdb_id && <span className="rounded-full bg-emerald-300/[0.08] px-2 py-0.5 text-[9px] font-semibold text-emerald-200/80">IGDB</span>}
                               {!!cg.igdb_genres?.length && <span className="truncate text-[9px] text-white/35">{cg.igdb_genres.slice(0, 2).join(" · ")}</span>}
                             </div>
+                          <button type="button" onClick={() => openGameRpcEditor(cg.id)} className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-300/20 px-2.5 py-1 text-[10px] font-semibold text-indigo-100/80 hover:bg-indigo-300/10"><Sparkles className="h-3 w-3" /> {editingRpcGameId === cg.id ? pick("Fermer RPC", "Close RPC") : pick("Personnaliser Discord RPC", "Customize Discord RPC")}</button>
+                          {editingRpcGameId === cg.id && <div className="mt-3 space-y-2 rounded-xl border border-indigo-300/15 bg-indigo-300/[0.04] p-3">
+                            <label className="flex items-center gap-2 text-[11px] font-medium text-white/80"><input type="checkbox" checked={rpcDraft.enabled} onChange={(e) => setRpcDraft((p) => ({ ...p, enabled: e.target.checked }))} /> {pick("Activer ce profil lorsque le jeu est lancé", "Use this profile while the game is running")}</label>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {([["details", "Activity details"], ["state", "State"], ["large_image_url", "Large image HTTPS URL"], ["large_text", "Large image hover text"], ["small_image_url", "Small image HTTPS URL"], ["small_text", "Small image hover text"]] as const).map(([field, label]) => <label key={field} className="space-y-1 text-[10px] text-white/50">{label}<input value={rpcDraft[field]} maxLength={field.includes("url") ? 2048 : 128} onChange={(e) => setRpcDraft((p) => ({ ...p, [field]: e.target.value }))} placeholder={field.includes("url") ? "https://example.com/image.png" : ""} className="w-full rounded-lg border border-white/10 bg-black/25 px-2.5 py-2 text-xs text-white outline-none focus:border-indigo-300/40" /></label>)}
+                            </div>
+                            <label className="flex items-center gap-2 text-[10px] text-white/60"><input type="checkbox" checked={rpcDraft.show_elapsed_time} onChange={(e) => setRpcDraft((p) => ({ ...p, show_elapsed_time: e.target.checked }))} /> {pick("Afficher le temps écoulé", "Show elapsed time")}</label>
+                            <p className="text-[10px] leading-relaxed text-white/35">{pick("Utilisez des URL HTTPS publiques. Les images doivent être accessibles par Discord.", "Use public HTTPS image URLs. Images must be accessible to Discord.")}</p>
+                            {rpcNotice && <p className="break-words text-[10px] text-emerald-200/80">{rpcNotice}</p>}
+                            <button type="button" disabled={rpcSaving} onClick={() => void saveGameRpcProfile(cg.id)} className="rounded-full bg-white px-3 py-1.5 text-[10px] font-bold text-zinc-950 disabled:opacity-50">{rpcSaving ? pick("Enregistrement…", "Saving…") : pick("Enregistrer le profil", "Save profile")}</button>
+                          </div>}
                           </div>
                           <div className="flex flex-none items-center gap-1">
                             <button type="button" onClick={() => void handleBrowseExistingGameLogo(cg.id)} title={cg.logo_url ? pick("Modifier le logo", "Change logo") : pick("Ajouter un logo", "Add logo")} className="flex h-8 w-8 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.08] hover:text-white">

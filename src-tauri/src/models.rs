@@ -262,6 +262,11 @@ impl Default for ProfileCustomization {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameDiscordRpcProfile { pub enabled: bool, pub details: String, pub state: String, pub large_image_url: String, pub large_text: String, pub small_image_url: String, pub small_text: String, pub show_elapsed_time: bool }
+impl Default for GameDiscordRpcProfile { fn default() -> Self { Self { enabled:false, details:String::new(), state:String::new(), large_image_url:String::new(), large_text:String::new(), small_image_url:String::new(), small_text:String::new(), show_elapsed_time:true } } }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -342,6 +347,8 @@ pub struct AppSettings {
     pub game_boost_profiles: HashMap<String, String>,
     #[serde(default)]
     pub game_launch_args: HashMap<String, String>,
+    #[serde(default)]
+    pub game_discord_rpc_profiles: HashMap<String, GameDiscordRpcProfile>,
 }
 
 impl Default for AppSettings {
@@ -387,6 +394,7 @@ impl Default for AppSettings {
             boost: BoostSettings::default(),
             game_boost_profiles: HashMap::new(),
             game_launch_args: HashMap::new(),
+            game_discord_rpc_profiles: HashMap::new(),
         }
     }
 }

@@ -9,6 +9,7 @@ import type {
   CustomGame,
   DiscordRpcStatus,
   Game,
+  GameDiscordRpcProfile,
   GameAchievementsSummary,
   GameDetails,
   GameSource,
@@ -113,6 +114,7 @@ export const api = {
     invoke<AppSettings>("update_profile_customization", { profile }),
   updateDiscordSettings: (enabled: boolean, clientId: string, webhookUrl: string) =>
     invoke<AppSettings>("update_discord_settings", { enabled, clientId, webhookUrl }),
+  setGameDiscordRpcProfile: (gameId: string, profile: GameDiscordRpcProfile) => invoke<AppSettings>("set_game_discord_rpc_profile", { gameId, profile }),
   getDiscordRpcStatus: () => invoke<DiscordRpcStatus>("get_discord_rpc_status"),
   sendCaptureToDiscordWebhook: (path: string) =>
     invoke<string>("send_capture_to_discord_webhook", { path }),

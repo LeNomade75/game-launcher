@@ -22,7 +22,7 @@ use crate::launchers_local::{
 };
 use crate::models::{
     AppSettings, BoostSettings, BoostStatus, CacheCleanResult, CaptureItem, CaptureSettings,
-    CustomGame, DevicePlaytimeAnalytics, DiscordRpcStatus, Game, GameAchievementsSummary,
+    CustomGame, DevicePlaytimeAnalytics, DiscordRpcStatus, Game, GameAchievementsSummary, GameDiscordRpcProfile,
     GameDetails, PlaySession, PlaytimeAnalytics, PreferencesPayload,
     ProfileCustomization, ReplayStatus, ShareLinkResult, SteamSocialData,
 };
@@ -1657,9 +1657,26 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
 }
 
 #[tauri::command]
+pub fn set_game_discord_rpc_profile(app: AppHandle, game_id: String, profile: GameDiscordRpcProfile) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    if !settings.custom_games.iter().any(|game| game.id == game_id) { return Err("Jeu local introuvable.".to_string()); }
+    for (label, value) in [("large image URL", &profile.large_image_url), ("small image URL", &profile.small_image_url)] {
+        let value = value.trim();
+        if !value.is_empty() && (!value.starts_with("https://") || value.len() > 2048) { return Err(format!("{label} must be a public HTTPS URL (max 2048 characters).")); }
+    }
+    for (label, value) in [("details", &profile.details), ("state", &profile.state), ("large image hover text", &profile.large_text), ("small image hover text", &profile.small_text)] {
+        if value.chars().count() > 128 { return Err(format!("{label} must be 128 characters or fewer.")); }
+    }
+    settings.game_discord_rpc_profiles.insert(game_id, profile);
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
 pub fn remove_custom_game(app: AppHandle, game_id: String) -> Result<(), String> {
     let mut settings = load_settings(&app);
-    settings.custom_games.retain(|g| g.id != game_id);
+    settings.custom_games.retain(|g| g.id != &game_id);
+    settings.game_discord_rpc_profiles.remove(&game_id);
     settings.favorites.retain(|id| id != &game_id);
     save_settings_to_disk(&app, &settings)
 }

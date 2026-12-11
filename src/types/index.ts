@@ -159,6 +159,8 @@ export interface CloudSyncSettings {
   device_name: string;
 }
 
+export interface GameDiscordRpcProfile { enabled: boolean; details: string; state: string; large_image_url: string; large_text: string; small_image_url: string; small_text: string; show_elapsed_time: boolean; }
+
 export interface AppSettings {
   sync_mode?: "local" | "custom";
   supabase_url?: string;
@@ -195,6 +197,7 @@ export interface AppSettings {
   boost?: BoostSettings;
   game_boost_profiles?: Record<string, string>;
   game_launch_args?: Record<string, string>;
+  game_discord_rpc_profiles?: Record<string, GameDiscordRpcProfile>;
 }
 
 export interface SteamProfile {

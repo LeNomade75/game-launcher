@@ -12,7 +12,7 @@ type IpcStream = File;
 #[cfg(unix)]
 type IpcStream = UnixStream;
 
-use crate::models::DiscordRpcStatus;
+use crate::models::{DiscordRpcStatus, GameDiscordRpcProfile};
 
 /// Application ID Discord conservé pour l'intégration Game Launcher sur le portail développeur Discord.
 pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1579080376188411917";
@@ -23,6 +23,7 @@ struct DiscordRpcState {
     pipe: Option<IpcStream>,
     connected_client_id: String,
     last_game: Option<String>,
+    last_profile: Option<GameDiscordRpcProfile>,
     session_start_unix: Option<u64>,
     connected: bool,
     status: String,
@@ -35,6 +36,7 @@ impl Default for DiscordRpcState {
             pipe: None,
             connected_client_id: String::new(),
             last_game: None,
+            last_profile: None,
             session_start_unix: None,
             connected: false,
             status: "Désactivé".to_string(),
@@ -142,11 +144,11 @@ fn try_connect_pipe(client_id: &str) -> Result<IpcStream, String> {
     Err("Discord non détecté en cours d'exécution".to_string())
 }
 
-pub fn build_activity_json(
-    active_game: Option<&str>,
-    start_unix: Option<u64>,
-    clear: bool,
-) -> serde_json::Value {
+pub fn build_activity_json(active_game: Option<&str>, start_unix: Option<u64>, clear: bool) -> serde_json::Value {
+    build_activity_json_with_profile(active_game, start_unix, clear, None)
+}
+
+pub fn build_activity_json_with_profile(active_game: Option<&str>, start_unix: Option<u64>, clear: bool, profile: Option<&GameDiscordRpcProfile>) -> serde_json::Value {
     if clear {
         return serde_json::Value::Null;
     }
@@ -164,18 +166,22 @@ pub fn build_activity_json(
     ]);
 
     match active_game {
-        Some(game_name) => json!({
-            "details": format!("Joue à {game_name}"),
-            "state": "Session en cours",
-            "timestamps": {
-                "start": ts
-            },
-            "assets": {
-                "large_image": "logo",
-                "large_text": "Game Launcher"
-            },
-            "buttons": buttons
-        }),
+        Some(game_name) => {
+            let custom = profile.filter(|p| p.enabled);
+            let details = custom.map(|p| p.details.trim()).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Joue à {game_name}"));
+            let state = custom.map(|p| p.state.trim()).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| "Session en cours".to_string());
+            let large_url = custom.map(|p| p.large_image_url.trim()).filter(|s| s.starts_with("https://"));
+            let small_url = custom.map(|p| p.small_image_url.trim()).filter(|s| s.starts_with("https://"));
+            let mut assets = serde_json::Map::new();
+            assets.insert("large_image".into(), json!(large_url.unwrap_or("logo")));
+            let large_text = custom.map(|p| p.large_text.trim()).filter(|s| !s.is_empty()).unwrap_or("Game Launcher");
+            assets.insert("large_text".into(), json!(large_text));
+            if let Some(url) = small_url { assets.insert("small_image".into(), json!(url)); }
+            if let Some(text) = custom.map(|p| p.small_text.trim()).filter(|s| !s.is_empty()) { assets.insert("small_text".into(), json!(text)); }
+            let mut activity = json!({"details":details,"state":state,"assets":assets,"buttons":buttons});
+            if custom.map(|p| p.show_elapsed_time).unwrap_or(true) { activity["timestamps"] = json!({"start":ts}); }
+            activity
+        },
         None => json!({
             "details": "Dans Game Launcher",
             "state": "Navigation dans la bibliothèque",
@@ -197,9 +203,10 @@ fn send_activity_payload(
     active_game: Option<&str>,
     start_unix: Option<u64>,
     clear: bool,
+    profile: Option<&GameDiscordRpcProfile>,
 ) -> Result<(), String> {
     let pid = std::process::id();
-    let activity = build_activity_json(active_game, start_unix, clear);
+    let activity = build_activity_json_with_profile(active_game, start_unix, clear, profile);
 
     let cmd = json!({
         "cmd": "SET_ACTIVITY",
@@ -232,6 +239,10 @@ fn send_activity_payload(
 }
 
 pub fn sync_discord_presence(enabled: bool, client_id: &str, active_game: Option<&str>) {
+    sync_discord_presence_with_profile(enabled, client_id, active_game, None);
+}
+
+pub fn sync_discord_presence_with_profile(enabled: bool, client_id: &str, active_game: Option<&str>, profile: Option<&GameDiscordRpcProfile>) {
     if !enabled {
         disconnect_discord_rpc();
         let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -261,7 +272,9 @@ pub fn sync_discord_presence(enabled: bool, client_id: &str, active_game: Option
         .map(|s| s.to_string());
 
     let client_changed = guard.connected_client_id != clean_id;
-    let game_changed = guard.last_game != next_game_opt;
+    let effective_profile = profile.filter(|p| p.enabled).cloned();
+    let profile_changed = guard.last_profile != effective_profile;
+    let game_changed = guard.last_game != next_game_opt || profile_changed;
     let needs_connect = client_changed || guard.pipe.is_none();
 
     if needs_connect {
@@ -285,6 +298,7 @@ pub fn sync_discord_presence(enabled: bool, client_id: &str, active_game: Option
             guard.session_start_unix = Some(now_unix());
         }
         guard.last_game = next_game_opt.clone();
+        guard.last_profile = effective_profile.clone();
 
         let seq = guard.seq;
         guard.seq += 1;
@@ -297,6 +311,7 @@ pub fn sync_discord_presence(enabled: bool, client_id: &str, active_game: Option
                 next_game_opt.as_deref(),
                 start_ts,
                 false,
+                effective_profile.as_ref(),
             );
             match res {
                 Ok(()) => {
@@ -312,6 +327,7 @@ pub fn sync_discord_presence(enabled: bool, client_id: &str, active_game: Option
                             next_game_opt.as_deref(),
                             start_ts,
                             false,
+                            effective_profile.as_ref(),
                         ) {
                             Ok(()) => {
                                 guard.seq += 1;
@@ -354,11 +370,12 @@ pub fn disconnect_discord_rpc() {
     let seq = guard.seq;
     guard.seq += 1;
     if let Some(ref mut pipe) = guard.pipe {
-        let _ = send_activity_payload(pipe, seq, None, None, true);
+        let _ = send_activity_payload(pipe, seq, None, None, true, None);
     }
     guard.pipe = None;
     guard.connected = false;
     guard.last_game = None;
+    guard.last_profile = None;
     guard.session_start_unix = None;
 }
 
