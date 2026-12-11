@@ -67,6 +67,8 @@ export function LeftDock({
     <div className="fixed left-5 top-4 bottom-5 z-40 w-[52px] flex flex-col items-center pointer-events-none">
       {/* Top-left bare brand emblem without background or circle */}
       <button
+        data-pad-skip
+        tabIndex={-1}
         onClick={() => onSelectView("hero")}
         title="Accueil"
         className="pointer-events-auto w-11 h-11 flex items-center justify-center text-white/95 hover:text-white active:scale-95 transition-all drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
