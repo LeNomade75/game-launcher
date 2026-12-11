@@ -378,8 +378,8 @@ pub async fn search_igdb_games(query: String) -> Result<Vec<IgdbGame>, String> {
 
     let response = http_client()?
         .post(GAMES_URL)
-        .header("Client-ID", client_id)
-        .bearer_auth(token)
+        .header("Client-ID", &client_id)
+        .bearer_auth(&token)
         .header("Accept", "application/json")
         .body(body)
         .send()
@@ -407,13 +407,8 @@ pub async fn search_igdb_games(query: String) -> Result<Vec<IgdbGame>, String> {
         let logo_body = format!(
             "fields game,url,alpha_channel,width,height; where game = ({game_ids}); limit 200;"
         );
-        let logo_response = http_client()
-            .and_then(|client| {
-                // Keep the authenticated batched request in the same async flow.
-                Ok(client)
-            });
         let mut selected = HashMap::<u64, (bool, u32, u32, String)>::new();
-        if let Ok(client) = logo_response {
+        if let Ok(client) = http_client() {
             if let Ok(response) = client
                 .post(LOGOS_URL)
                 .header("Client-ID", &client_id)
