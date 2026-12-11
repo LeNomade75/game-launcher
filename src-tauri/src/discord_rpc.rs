@@ -274,7 +274,8 @@ pub fn sync_discord_presence_with_profile(enabled: bool, client_id: &str, active
     let client_changed = guard.connected_client_id != clean_id;
     let effective_profile = profile.filter(|p| p.enabled).cloned();
     let profile_changed = guard.last_profile != effective_profile;
-    let game_changed = guard.last_game != next_game_opt || profile_changed;
+    let game_changed = guard.last_game != next_game_opt;
+    let activity_changed = game_changed || profile_changed;
     let needs_connect = client_changed || guard.pipe.is_none();
 
     if needs_connect {
@@ -293,7 +294,7 @@ pub fn sync_discord_presence_with_profile(enabled: bool, client_id: &str, active
         }
     }
 
-    if game_changed || needs_connect {
+    if activity_changed || needs_connect {
         if game_changed || guard.session_start_unix.is_none() {
             guard.session_start_unix = Some(now_unix());
         }
@@ -390,6 +391,29 @@ mod tests {
         assert_eq!(&frame[0..4], &0u32.to_le_bytes());
         assert_eq!(&frame[4..8], &(payload.len() as u32).to_le_bytes());
         assert_eq!(&frame[8..], payload.as_bytes());
+    }
+
+
+    #[test]
+    fn test_custom_game_rpc_profile_overrides_activity_and_images() {
+        let profile = GameDiscordRpcProfile {
+            enabled: true,
+            details: "Boss run".to_string(),
+            state: "Phase 2".to_string(),
+            large_image_url: "https://cdn.example.com/large.png".to_string(),
+            large_text: "Artwork".to_string(),
+            small_image_url: "https://cdn.example.com/small.png".to_string(),
+            small_text: "Rank 1".to_string(),
+            show_elapsed_time: false,
+        };
+        let activity = build_activity_json_with_profile(Some("Hades"), Some(123), false, Some(&profile));
+        assert_eq!(activity["details"], "Boss run");
+        assert_eq!(activity["state"], "Phase 2");
+        assert_eq!(activity["assets"]["large_image"], "https://cdn.example.com/large.png");
+        assert_eq!(activity["assets"]["small_image"], "https://cdn.example.com/small.png");
+        assert_eq!(activity["assets"]["large_text"], "Artwork");
+        assert_eq!(activity["assets"]["small_text"], "Rank 1");
+        assert!(activity.get("timestamps").is_none());
     }
 
     #[test]
