@@ -249,29 +249,6 @@ pub fn export_launcher_diagnostics(path: String) -> Result<(), String> {
     fs::write(&path, collect_diagnostics().text).map_err(|e| e.to_string())
 }
 
-fn normalize_game_title(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
-}
-
-fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
-    game_id.parse::<u32>().is_ok()
-        || game_id.starts_with("playnite_")
-        || source.map(|value| {
-            value.eq_ignore_ascii_case("steam") || value.eq_ignore_ascii_case("playnite")
-        }).unwrap_or(false)
-}
-
-
-fn infer_custom_game_install_dir(exe_path: &str) -> Option<String> {
-    let path = Path::new(exe_path);
-    if path.extension().and_then(|ext| ext.to_str()).map(|ext| ext.eq_ignore_ascii_case("app")).unwrap_or(false) {
-        return Some(path.to_string_lossy().to_string());
-    }
-    path.parent().map(|parent| parent.to_string_lossy().to_string())
-}
 
 fn directory_size_bytes(path: &Path) -> u64 {
     let Ok(metadata) = fs::symlink_metadata(path) else { return 0; };
