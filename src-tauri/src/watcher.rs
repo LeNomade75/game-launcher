@@ -22,7 +22,7 @@ use crate::capture::{
     buffer_dir, get_replay_status, record_engine_event, save_replay_clip_with_meta,
     set_active_game_telemetry, start_replay_buffer, stop_replay_buffer_process,
 };
-use crate::commands::{collect_running_games_and_pids, get_games_cached, today_ymd};
+use crate::commands::{collect_running_games_and_pids, get_games, today_ymd};
 use crate::launchers_local::is_external_launcher_id;
 use crate::models::{Game, PlaySession};
 use crate::ocr;
