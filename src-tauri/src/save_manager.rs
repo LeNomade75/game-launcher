@@ -285,33 +285,6 @@ pub async fn save_manager_install_ludusavi(app: AppHandle) -> Result<SaveManager
 }
 
 #[tauri::command]
-pub async fn download_playnite_exporter() -> Result<String, String> {
-    let version = env!("CARGO_PKG_VERSION");
-    let url = format!(
-        "https://github.com/LeNomade75/game-launcher/releases/download/v{version}/GameLauncherCustomGamesExporter.pext"
-    );
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
-        .user_agent(concat!("GameLauncher/", env!("CARGO_PKG_VERSION")))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build().map_err(|e| e.to_string())?;
-    let response = client.get(&url).send().await.map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("Plugin Playnite indisponible pour la release v{version} (HTTP {}). Vérifiez que le fichier .pext est publié dans cette release.",
-            response.status()));
-    }
-    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.is_empty() || bytes.len() > 30 * 1024 * 1024 {
-        return Err("Fichier du plugin Playnite vide ou trop volumineux.".to_string());
-    }
-    let dir = std::env::temp_dir().join("game-launcher-playnite");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let target = dir.join("GameLauncherCustomGamesExporter.pext");
-    fs::write(&target, bytes).map_err(|e| e.to_string())?;
-    Ok(target.to_string_lossy().to_string())
-}
-
-#[tauri::command]
 pub fn save_manager_launch_gui(app: AppHandle) -> Result<(), String> {
     let executable = resolve_ludusavi(&app)
         .ok_or_else(|| "Ludusavi est introuvable. Sélectionnez son exécutable dans Game Launcher.".to_string())?;
