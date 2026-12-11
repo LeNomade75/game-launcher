@@ -37,7 +37,7 @@ use crate::steam_api::{
 };
 use crate::steam_local::{
     detect_active_steam_account, detect_running_steam_appid, detect_steam_path,
-    read_local_playtime, read_steam_log_appids, scan_steam_games,
+    read_local_playtime, read_steam_log_appids, scan_steam_games, scan_uninstalled_steam_games_local,
 };
 use crate::storage::{load_settings, save_settings_to_disk};
 use crate::watcher;
@@ -347,6 +347,48 @@ pub fn get_storage_overview(app: AppHandle) -> StorageOverview {
 }
 
 #[tauri::command]
+#[tauri::command]
+pub fn get_uninstalled_steam_games(app: AppHandle) -> Vec<Game> {
+    let settings = load_settings(&app);
+    let favorites: HashSet<String> = settings.favorites.into_iter().collect();
+    let installed_ids: HashSet<String> = scan_steam_games()
+        .into_iter()
+        .map(|game| game.id)
+        .collect();
+
+    let mut games = scan_uninstalled_steam_games_local(&installed_ids);
+    for game in &mut games {
+        game.is_favorite = favorites.contains(&game.id);
+        game.cover_url = crate::thumbs::cached_or_queue(
+            &app,
+            &game.cover_url,
+            crate::thumbs::COVER_WIDTH,
+        );
+        game.icon_url = crate::thumbs::cached_or_queue(
+            &app,
+            &game.icon_url,
+            crate::thumbs::ICON_WIDTH,
+        );
+    }
+    games.sort_by(|a, b| {
+        b.last_played
+            .cmp(&a.last_played)
+            .then_with(|| b.playtime_minutes.cmp(&a.playtime_minutes))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    games
+}
+
+#[tauri::command]
+pub fn install_steam_game(appid: String) -> Result<(), String> {
+    let clean = appid.trim();
+    if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_digit()) {
+        return Err("AppID Steam invalide.".to_string());
+    }
+    crate::platform::open_uri(&format!("steam://install/{clean}"))
+        .map_err(|error| format!("Impossible d'ouvrir l'installation Steam : {error}"))
+}
+
 pub fn get_games(app: AppHandle) -> Vec<Game> {
     let settings = load_settings(&app);
     let fav_set: HashSet<String> = settings.favorites.into_iter().collect();
