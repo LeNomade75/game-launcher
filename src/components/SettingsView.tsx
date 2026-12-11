@@ -1155,6 +1155,7 @@ export function SettingsView({
                     <StorageBreakdownDonut
                       games={games}
                       palette={settings.accent_palette ?? "mono"}
+                      freeSpaceBytes={storageOverview?.disks.reduce((total, disk) => total + disk.available_bytes, 0) ?? 0}
                     />
                   </div>
                 </div>
