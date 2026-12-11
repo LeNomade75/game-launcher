@@ -2032,7 +2032,7 @@ pub async fn get_hd_backdrop(appid: String) -> Option<String> {
     };
     if let Some(ref val) = resolved {
         if let Ok(mut guard) = cache.lock() {
-            guard.insert(key, val.clone());
+            guard.insert(cache_key, val.clone());
         }
     }
     resolved
@@ -2220,14 +2220,15 @@ pub async fn get_game_details(app: AppHandle, appid: String) -> Option<GameDetai
         return None;
     }
 
+    let language = load_settings(&app).language;
+    let cache_key = format!("{language}:{key}");
     let cache = GAME_DETAILS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock() {
-        if let Some(cached) = guard.get(&key) {
+        if let Some(cached) = guard.get(&cache_key) {
             return Some(cached.clone());
         }
     }
 
-    let language = load_settings(&app).language;
     let resolved = if let Some(ext) = get_external_game_details(&key, &language) {
         Some(ext)
     } else if key.contains(':') || key.starts_with("epic_") {
