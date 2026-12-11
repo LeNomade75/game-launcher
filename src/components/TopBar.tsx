@@ -519,8 +519,16 @@ export function TopBar({
           </div>
         )}
 
-{!showGameAndProfile && showFavorites && quickGames.length > 0 && (
-          <div className="pointer-events-auto h-11 flex items-center gap-2 px-2.5 rounded-full bg-black border-0 shadow-[0_10px_30px_rgba(0,0,0,0.65)]">
+<AnimatePresence initial={false}>
+          {!showGameAndProfile && showFavorites && quickGames.length > 0 && (
+            <motion.div
+              key="topbar-quick-dock"
+              initial={{ opacity: 0, y: -10, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.97 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-auto h-11 flex items-center gap-2 px-2.5 rounded-full bg-black border-0 shadow-[0_10px_30px_rgba(0,0,0,0.65)]"
+            >
             <button
               type="button"
               onClick={() => {
@@ -567,8 +575,9 @@ export function TopBar({
             >
               <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
             </button>
-          </div>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {showGameAndProfile && showProfile && (
           <div ref={profileContainerRef} className="pointer-events-auto relative">
