@@ -1621,20 +1621,12 @@ export function StorageBreakdownDonut({
       .filter((g) => g.size_on_disk > 0)
       .sort((a, b) => b.size_on_disk - a.size_on_disk);
 
-    const top = sorted.slice(0, 4).map((g) => ({
+    const allGames = sorted.map((g) => ({
       label: g.name,
       value: g.size_on_disk,
-      game: g as Game | undefined,
+      game: g,
     }));
-    const rest = sorted.slice(4).reduce((s, g) => s + g.size_on_disk, 0);
-    if (rest > 0) {
-      top.push({
-        label: pick("Autres jeux", "Other games", "Otros juegos", "Andere Spiele"),
-        value: rest,
-        game: undefined,
-      });
-    }
-    return { parts: top, totalBytes: Math.max(1, total) };
+    return { parts: allGames, totalBytes: Math.max(1, total) };
   }, [games, pick]);
 
   let acc = 0;
@@ -1683,9 +1675,9 @@ export function StorageBreakdownDonut({
         </p>
       ) : (
         <div className="flex flex-col sm:flex-row items-center gap-4 my-auto">
-          <ul className="flex-1 w-full flex flex-col gap-1">
+          <ul className="flex-1 w-full min-w-0 max-h-64 overflow-y-auto overscroll-contain pr-1 flex flex-col gap-1">
             {parts.map((part, i) => (
-              <li key={part.label}>
+              <li key={part.game?.id ?? part.label}>
                 <button
                   type="button"
                   onMouseEnter={() => setFocusIdx(i)}
