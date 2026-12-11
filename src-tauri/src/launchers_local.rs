@@ -2129,6 +2129,19 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
     games.extend(scan_prism_games());
     games.extend(scan_multimc_games());
     games.extend(scan_atlauncher_games());
+
+    // The same physical instance can be visible through multiple configured roots
+    // or compatible launchers. Keep one library entry per canonical instance path,
+    // while preserving separate instances even when their display names match.
+    let mut seen_minecraft_instance_paths = HashSet::new();
+    games.retain(|game| {
+        if matches!(game.source.as_str(), "prism" | "multimc" | "atlauncher") {
+            if let Some(path) = game.install_dir.as_deref() {
+                return seen_minecraft_instance_paths.insert(canonical_instance_key(Path::new(path)));
+            }
+        }
+        true
+    });
     games
 }
 
