@@ -298,10 +298,14 @@ export function GameDossier({
                   <p className="text-xs text-white/45">{pick("Aucun fichier .jar trouvé dans le dossier mods.", "No .jar files found in the mods folder.", "No se encontraron archivos .jar en mods.", "Keine .jar-Dateien im Mods-Ordner gefunden.")}</p>
                 )}
               </>
-            ) : (
+            ) : loading ? (
               <div className="text-xs text-white/45 animate-pulse">
                 {pick("Analyse de l'instance et identification des mods…", "Scanning instance and identifying mods…", "Analizando la instancia e identificando mods…", "Instanz und Mods werden analysiert…")}
               </div>
+            ) : (
+              <p className="text-xs text-white/45">
+                {pick("Impossible de lire les informations de cette instance.", "Unable to read this instance's details.", "No se pudo leer la información de esta instancia.", "Instanzinformationen konnten nicht gelesen werden.")}
+              </p>
             )}
           </div>
         )}
