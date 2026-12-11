@@ -357,6 +357,9 @@ pub struct AppSettings {
     pub game_launch_args: HashMap<String, String>,
     #[serde(default)]
     pub game_discord_rpc_profiles: HashMap<String, GameDiscordRpcProfile>,
+    /// User-enabled optional launcher plugins. Existing built-in Prism detection stays independent.
+    #[serde(default)]
+    pub enabled_plugins: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -406,6 +409,7 @@ impl Default for AppSettings {
             game_boost_profiles: HashMap::new(),
             game_launch_args: HashMap::new(),
             game_discord_rpc_profiles: HashMap::new(),
+            enabled_plugins: Vec::new(),
         }
     }
 }
