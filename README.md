@@ -22,6 +22,25 @@ Game Launcher is a native desktop application built with **Tauri 2, Rust, React 
 
 The feature set is platform-aware. Windows has the broadest launcher detection, Windows-specific performance controls and replay capture. Linux has its own process and power-profile optimizer, plus capture support when the required desktop tools are available. macOS supports the library, playtime, settings and screenshots, but does not currently expose the replay-buffer or performance-boost features.
 
+## Mobile companion
+
+Game Launcher also has a dedicated mobile companion: **[Game Launcher Activity Mobile](https://github.com/LeNomade75/game-launcher-mobile)**.
+
+It is a mobile-first, read-only web app that can also be installed as a Progressive Web App (PWA). It connects to the same Supabase project as the desktop application and lets you check your synchronized gaming activity from a phone or browser, including:
+
+- Playtime summaries, activity heatmaps, recent sessions and monthly recaps.
+- Per-game statistics with Day, Week, Month, Year and Total views.
+- Activity and game-library views filtered by one PC or across synchronized devices.
+- Device status and per-device library snapshots.
+
+The mobile companion is designed to complement the desktop application, not replace it. It does not launch games or access local files. It requires a network connection and a Game Launcher account/project configured for Supabase synchronization.
+
+**Open the mobile app:** https://lenomade75.github.io/game-launcher-mobile/
+
+See the [mobile repository](https://github.com/LeNomade75/game-launcher-mobile) for setup instructions, installation as a PWA, deployment details and the exact analytics calculation rules.
+
+---
+
 ## Features
 
 ### Unified game library
