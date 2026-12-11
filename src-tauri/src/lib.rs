@@ -229,6 +229,7 @@ pub fn run() {
             get_steam_social,
             get_hd_backdrop,
             get_game_details,
+            get_prism_instance_details,
             set_custom_hero,
             open_game_folder,
             open_app_data_folder,
