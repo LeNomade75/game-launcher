@@ -391,12 +391,7 @@ pub fn install_steam_game(appid: String) -> Result<(), String> {
 #[tauri::command]
 pub fn get_plugins(app: AppHandle) -> Vec<crate::plugins::PluginInfo> {
     let settings = load_settings(&app);
-    // Prism is already integrated in this fork's built-in launcher scanner.
-    // Expose only the additional providers here to avoid duplicate instances.
     crate::plugins::list_plugins(&settings.enabled_plugins)
-        .into_iter()
-        .filter(|plugin| plugin.id != crate::plugins::PLUGIN_PRISM)
-        .collect()
 }
 
 #[tauri::command]
@@ -405,9 +400,6 @@ pub fn set_plugin_enabled(
     id: String,
     enabled: bool,
 ) -> Result<Vec<crate::plugins::PluginInfo>, String> {
-    if id == crate::plugins::PLUGIN_PRISM {
-        return Err("Prism Launcher is already integrated in Game Launcher.".to_string());
-    }
     if !crate::plugins::is_known_plugin(&id) {
         return Err("Unknown launcher plugin.".to_string());
     }
@@ -426,11 +418,9 @@ pub fn set_plugin_enabled(
     } else {
         settings.enabled_plugins.retain(|current| current != &id);
     }
+    settings.plugins_initialized = true;
     save_settings_to_disk(&app, &settings)?;
-    Ok(crate::plugins::list_plugins(&settings.enabled_plugins)
-        .into_iter()
-        .filter(|plugin| plugin.id != crate::plugins::PLUGIN_PRISM)
-        .collect())
+    Ok(crate::plugins::list_plugins(&settings.enabled_plugins))
 }
 
 #[tauri::command]
@@ -448,12 +438,14 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         }
     }
 
-    let plugin_games = crate::plugins::scan_plugin_games(&settings.enabled_plugins)
+    let plugin_games = crate::plugins::scan_plugin_games(&settings.enabled_plugins);
+    let other_games = scan_other_launcher_games()
         .into_iter()
-        // This fork already has native Prism instance detection and launch handling.
+        // Prism is now provided through the optional plugin, so omit the legacy
+        // unconditional scan here. Its IDs and details are preserved by that adapter.
         .filter(|game| game.source != "prism");
     for g in scan_epic_games().into_iter()
-        .chain(scan_other_launcher_games())
+        .chain(other_games)
         .chain(plugin_games)
     {
         if !seen_ids.insert(g.id.clone()) {
