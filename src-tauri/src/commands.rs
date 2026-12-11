@@ -737,6 +737,30 @@ const IGNORED_UTILITY_APPIDS: &[&str] = &[
     "1391110", // Steam Linux Runtime
 ];
 
+fn process_command_matches_prism_instance(command: &[std::ffi::OsString], instance_dir: &str) -> bool {
+    let game_dir = command.iter().enumerate().find_map(|(index, arg)| {
+        let value = arg.to_string_lossy();
+        if value == "--gameDir" {
+            command.get(index + 1).map(|next| next.to_string_lossy().into_owned())
+        } else {
+            value.strip_prefix("--gameDir=").map(str::to_string)
+        }
+    });
+    let Some(game_dir) = game_dir else {
+        return false;
+    };
+
+    let normalize = |raw: &str| {
+        let path = Path::new(raw);
+        let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let value = canonical.to_string_lossy().replace('\\', "/");
+        if cfg!(target_os = "windows") { value.to_ascii_lowercase() } else { value }
+    };
+    let root = normalize(instance_dir).trim_end_matches('/').to_string();
+    let game = normalize(&game_dir).trim_end_matches('/').to_string();
+    game == root || game.starts_with(&format!("{root}/"))
+}
+
 pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>) {
     let mut settings = load_settings(app);
     #[cfg(target_os = "macos")]
@@ -882,8 +906,10 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
 
     let steam_ids: HashSet<&str> = steam_games.iter().map(|g| g.id.as_str()).collect();
     let mut proc_entries: Vec<(u32, PathBuf)> = Vec::new();
+    let mut process_cmdlines: Vec<(u32, Vec<std::ffi::OsString>)> = Vec::new();
     for (pid, proc_info) in sys.processes() {
         let pid_u32 = pid.as_u32();
+        process_cmdlines.push((pid_u32, proc_info.cmd().to_vec()));
         if let Some(exe) = proc_info.exe() {
             proc_entries.push((pid_u32, exe.to_path_buf()));
         }
@@ -895,6 +921,19 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
             if !IGNORED_UTILITY_APPIDS.contains(&app_id.as_str()) && steam_ids.contains(app_id.as_str()) {
                 running_ids.insert(app_id);
                 matched_pids.insert(pid_u32);
+            }
+        }
+    }
+
+    // Prism's Minecraft Java process lives outside the instance directory.
+    // Its explicit --gameDir argument identifies the exact instance being played.
+    for (pid, command) in &process_cmdlines {
+        for game in other_games.iter().filter(|game| game.source == "prism") {
+            if let Some(instance_dir) = game.install_dir.as_deref() {
+                if process_command_matches_prism_instance(command, instance_dir) {
+                    running_ids.insert(game.id.clone());
+                    matched_pids.insert(*pid);
+                }
             }
         }
     }
@@ -3047,4 +3086,27 @@ pub async fn download_and_install_update(app: AppHandle, url: String, filename: 
     });
 
     Ok(target_path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod prism_process_tests {
+    use super::process_command_matches_prism_instance;
+    use std::ffi::OsString;
+
+    #[test]
+    fn prism_instance_process_matches_game_dir_only_inside_instance() {
+        let command = vec![
+            OsString::from("java"),
+            OsString::from("--gameDir"),
+            OsString::from("/home/user/PrismLauncher/instances/Survival/minecraft"),
+        ];
+        assert!(process_command_matches_prism_instance(
+            &command,
+            "/home/user/PrismLauncher/instances/Survival"
+        ));
+        assert!(!process_command_matches_prism_instance(
+            &command,
+            "/home/user/PrismLauncher/instances/Creative"
+        ));
+    }
 }
