@@ -1651,28 +1651,43 @@ function getCoverAccentColor(url: string): Promise<string | null> {
 export function StorageBreakdownDonut({
   games,
   palette,
+  freeSpaceBytes = 0,
 }: {
   games: Game[];
   palette: AccentPalette;
+  freeSpaceBytes?: number;
 }) {
   const { pick } = useI18n();
   const colors = PALETTE_HEX[palette];
   const [focusIdx, setFocusIdx] = useState<number>(-1);
   const [coverColors, setCoverColors] = useState<Record<string, string>>({});
 
-  const { parts, totalBytes } = useMemo(() => {
-    const total = games.reduce((s, g) => s + (g.size_on_disk || 0), 0);
+  const { parts, gamesBytes, totalBytes } = useMemo(() => {
+    const total = games.reduce((sum, game) => sum + (game.size_on_disk || 0), 0);
     const sorted = [...games]
-      .filter((g) => g.size_on_disk > 0)
+      .filter((game) => game.size_on_disk > 0)
       .sort((a, b) => b.size_on_disk - a.size_on_disk);
 
-    const allGames = sorted.map((g) => ({
-      label: g.name,
-      value: g.size_on_disk,
-      game: g,
+    const allGames = sorted.map((game) => ({
+      label: game.name,
+      value: game.size_on_disk,
+      game,
+      isFreeSpace: false,
     }));
-    return { parts: allGames, totalBytes: Math.max(1, total) };
-  }, [games, pick]);
+    if (freeSpaceBytes > 0) {
+      allGames.push({
+        label: pick("Espace libre", "Free space", "Espacio libre", "Freier Speicher"),
+        value: freeSpaceBytes,
+        game: undefined,
+        isFreeSpace: true,
+      });
+    }
+    return {
+      parts: allGames,
+      gamesBytes: total,
+      totalBytes: Math.max(1, total + freeSpaceBytes),
+    };
+  }, [games, freeSpaceBytes, pick]);
 
   useEffect(() => {
     let active = true;
@@ -1719,10 +1734,10 @@ export function StorageBreakdownDonut({
         </h3>
         <p className="text-xs text-white/45 mt-0.5">
           {pick(
-            `${formatSize(totalBytes)} utilisés · données locales, indépendantes du filtre`,
-            `${formatSize(totalBytes)} used · local data, independent of the filter`,
-            `${formatSize(totalBytes)} usados · datos locales, independientes del filtro`,
-            `${formatSize(totalBytes)} belegt · lokale Daten, unabhängig vom Filter`
+            `${formatSize(gamesBytes)} de jeux · ${formatSize(freeSpaceBytes)} libres`,
+            `${formatSize(gamesBytes)} of games · ${formatSize(freeSpaceBytes)} free`,
+            `${formatSize(gamesBytes)} de juegos · ${formatSize(freeSpaceBytes)} libres`,
+            `${formatSize(gamesBytes)} Spiele · ${formatSize(freeSpaceBytes)} frei`
           )}
         </p>
       </div>
@@ -1759,7 +1774,7 @@ export function StorageBreakdownDonut({
                   ) : (
                     <span
                       className="w-5 h-5 rounded-md shrink-0"
-                      style={{ background: colors[i % colors.length] }}
+                      style={{ background: part.isFreeSpace ? "rgba(255,255,255,0.28)" : colors[i % colors.length] }}
                     />
                   )}
                   <span className="text-xs text-white/80 truncate flex-1">
@@ -1794,7 +1809,7 @@ export function StorageBreakdownDonut({
                     cy="80"
                     r="60"
                     fill="none"
-                    stroke={parts[i]?.game ? coverColors[parts[i].game!.id] ?? colors[i % colors.length] : colors[i % colors.length]}
+                    stroke={parts[i]?.isFreeSpace ? "rgba(255,255,255,0.28)" : parts[i]?.game ? coverColors[parts[i].game!.id] ?? colors[i % colors.length] : colors[i % colors.length]}
                     strokeWidth={18}
                     pathLength={100}
                     strokeDasharray={`${segLen} 100`}
