@@ -1726,66 +1726,6 @@ pub struct PlayniteImportResult {
     pub skipped_invalid: usize, pub already_completed: bool,
 }
 
-fn migrate_custom_game_id_references(
-    settings: &mut crate::models::AppSettings,
-    old_id: &str,
-    new_id: &str,
-) {
-    if old_id == new_id { return; }
-
-    for favorite in &mut settings.favorites {
-        if favorite == old_id { *favorite = new_id.to_string(); }
-    }
-    let mut seen = HashSet::new();
-    settings.favorites.retain(|favorite| seen.insert(favorite.clone()));
-
-    if let Some(old_count) = settings.activity_log.remove(old_id) {
-        let current = settings.activity_log.entry(new_id.to_string()).or_insert(0);
-        *current = current.saturating_add(old_count);
-    }
-    if let Some(old_last) = settings.game_last_played.remove(old_id) {
-        let current = settings.game_last_played.entry(new_id.to_string()).or_insert(0);
-        *current = (*current).max(old_last);
-    }
-    if let Some(old_days) = settings.game_daily_playtime.remove(old_id) {
-        let target = settings.game_daily_playtime.entry(new_id.to_string()).or_default();
-        for (date, minutes) in old_days {
-            let current = target.entry(date).or_insert(0);
-            *current = current.saturating_add(minutes);
-        }
-    }
-
-    for session in settings.tracked_sessions.iter_mut().chain(settings.synced_sessions.iter_mut()) {
-        if session.game_id == old_id { session.game_id = new_id.to_string(); }
-    }
-
-    if let Some(value) = settings.custom_heroes.remove(old_id) {
-        settings.custom_heroes.entry(new_id.to_string()).or_insert(value);
-    }
-    if let Some(value) = settings.game_boost_profiles.remove(old_id) {
-        settings.game_boost_profiles.entry(new_id.to_string()).or_insert(value);
-    }
-    if let Some(value) = settings.game_launch_args.remove(old_id) {
-        settings.game_launch_args.entry(new_id.to_string()).or_insert(value);
-    }
-}
-
-fn copy_playnite_art(value: Option<String>, import_dir: &Path, app_data_dir: &Path, game_id: &str, kind: &str) -> Option<String> {
-    let value = value?.trim().to_string();
-    if value.is_empty() { return None; }
-    if value.starts_with("https://") || value.starts_with("http://") { return Some(value); }
-    let source = PathBuf::from(&value);
-    let source = if source.is_absolute() { source } else { import_dir.join(source) };
-    if !source.is_file() { return None; }
-    let extension = source.extension().and_then(|v| v.to_str()).unwrap_or("img");
-    let safe_id: String = game_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
-    let target_dir = app_data_dir.join("playnite-import-media");
-    fs::create_dir_all(&target_dir).ok()?;
-    let target = target_dir.join(format!("{safe_id}_{kind}.{extension}"));
-    fs::copy(&source, &target).ok()?;
-    Some(target.to_string_lossy().to_string())
-}
-
 #[tauri::command]
 #[tauri::command]
 pub fn set_game_discord_rpc_profile(app: AppHandle, game_id: String, profile: GameDiscordRpcProfile) -> Result<AppSettings, String> {
