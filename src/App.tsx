@@ -592,10 +592,13 @@ export default function App() {
   const handleUpdateDiscordSettings = async (
     enabled: boolean,
     clientId: string,
-    webhookUrl: string
+    webhookUrl: string,
+    showIdle: boolean,
+    onlySelectedGames: boolean,
+    selectedGameIds: string[]
   ) => {
     try {
-      const updated = await api.updateDiscordSettings(enabled, clientId, webhookUrl);
+      const updated = await api.updateDiscordSettings(enabled, clientId, webhookUrl, showIdle, onlySelectedGames, selectedGameIds);
       setSettings(updated);
       showToast(
         pick(
