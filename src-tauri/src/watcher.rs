@@ -1003,11 +1003,15 @@ pub fn start_background_watcher(app: AppHandle) {
                     was_game_running = false;
                 }
                 set_active_game_telemetry(None);
-                crate::discord_rpc::sync_discord_presence(
-                    settings.discord_rpc_enabled,
-                    &settings.discord_client_id,
-                    None,
-                );
+                if settings.discord_rpc_show_idle {
+                    crate::discord_rpc::sync_discord_presence(
+                        settings.discord_rpc_enabled,
+                        &settings.discord_client_id,
+                        None,
+                    );
+                } else {
+                    crate::discord_rpc::disconnect_discord_rpc();
+                }
                 active_secs.clear();
                 game_started_at.clear();
                 active_tracked_sessions.clear();
@@ -1041,7 +1045,14 @@ pub fn start_background_watcher(app: AppHandle) {
 
             set_active_game_telemetry(active_game_name.clone());
             let rpc_profile = active_game_obj.and_then(|game| settings.game_discord_rpc_profiles.get(&game.id));
-            crate::discord_rpc::sync_discord_presence_with_profile(settings.discord_rpc_enabled, &settings.discord_client_id, active_game_name.as_deref(), rpc_profile);
+            let rpc_game_allowed = !settings.discord_rpc_only_selected_games || active_game_obj
+                .map(|game| settings.discord_rpc_selected_games.iter().any(|id| id == &game.id))
+                .unwrap_or(false);
+            if rpc_game_allowed {
+                crate::discord_rpc::sync_discord_presence_with_profile(settings.discord_rpc_enabled, &settings.discord_client_id, active_game_name.as_deref(), rpc_profile);
+            } else {
+                crate::discord_rpc::disconnect_discord_rpc();
+            }
             if let Some(effective_boost) =
                 optimizer::resolve_effective_boost_settings(&settings.boost, active_override)
             {
