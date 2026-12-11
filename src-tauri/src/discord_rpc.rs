@@ -176,10 +176,16 @@ pub fn build_activity_json_with_profile(active_game: Option<&str>, start_unix: O
             assets.insert("large_image".into(), json!(large_url.unwrap_or("logo")));
             let large_text = custom.map(|p| p.large_text.trim()).filter(|s| !s.is_empty()).unwrap_or("Game Launcher");
             assets.insert("large_text".into(), json!(large_text));
-            assets.insert("small_image".into(), json!("logo"));
-            assets.insert("small_text".into(), json!("Game Launcher · GitHub"));
-            // The launcher logo remains visible as a compact attribution beside custom game artwork.
-            let _ = (small_url, custom.map(|p| p.small_text.trim()));
+            if let Some(url) = small_url {
+                assets.insert("small_image".into(), json!(url));
+                if let Some(text) = custom.map(|p| p.small_text.trim()).filter(|s| !s.is_empty()) {
+                    assets.insert("small_text".into(), json!(text));
+                }
+            } else {
+                // Keep the launcher logo visible as a compact attribution unless the user chose a custom small image.
+                assets.insert("small_image".into(), json!("logo"));
+                assets.insert("small_text".into(), json!("Game Launcher · GitHub"));
+            }
             let mut activity = json!({"details":details,"state":state,"assets":assets,"buttons":buttons});
             if custom.map(|p| p.show_elapsed_time).unwrap_or(true) { activity["timestamps"] = json!({"start":ts}); }
             activity
