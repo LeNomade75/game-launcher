@@ -64,48 +64,155 @@ pub fn ocr_image_file(path: &Path) -> Option<String> {
     }
 }
 
-pub fn extract_hud_frames_from_segment(
-    ts_path: &Path,
-    out_dir: &Path,
-    game_name: &str,
-) -> Vec<PathBuf> {
+/// One recognised word and its box, in image pixels.
+#[derive(Debug, Clone)]
+pub struct OcrWord {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub h: f32,
+}
+
+#[cfg(target_os = "windows")]
+pub fn ocr_image_words(path: &Path) -> Vec<OcrWord> {
+    let run = || -> Option<Vec<OcrWord>> {
+        let canon = fs::canonicalize(path).ok()?;
+        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(strip_verbatim_prefix(&canon)))
+            .ok()?
+            .get()
+            .ok()?;
+        let stream = file.OpenAsync(FileAccessMode::Read).ok()?.get().ok()?;
+        let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.get().ok()?;
+        let bitmap = decoder.GetSoftwareBitmapAsync().ok()?.get().ok()?;
+        let engine = OcrEngine::TryCreateFromUserProfileLanguages().ok()?;
+        let result = engine.RecognizeAsync(&bitmap).ok()?.get().ok()?;
+        let lines = result.Lines().ok()?;
+        let mut out = Vec::new();
+        for i in 0..lines.Size().ok()? {
+            let words = lines.GetAt(i).ok()?.Words().ok()?;
+            for j in 0..words.Size().ok()? {
+                let word = words.GetAt(j).ok()?;
+                let rect = word.BoundingRect().ok()?;
+                out.push(OcrWord {
+                    text: word.Text().ok()?.to_string(),
+                    x: rect.X,
+                    y: rect.Y,
+                    h: rect.Height,
+                });
+            }
+        }
+        Some(out)
+    };
+    run().unwrap_or_default()
+}
+
+/// Word boxes through `tesseract … tsv`.
+#[cfg(not(target_os = "windows"))]
+pub fn ocr_image_words(path: &Path) -> Vec<OcrWord> {
+    let Ok(out) = Command::new("tesseract")
+        .arg(path)
+        .arg("stdout")
+        .args(["--psm", "11", "tsv"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let text = c.get(11)?.trim();
+            if text.is_empty() {
+                return None;
+            }
+            Some(OcrWord {
+                text: text.to_string(),
+                x: c.get(6)?.parse().ok()?,
+                y: c.get(7)?.parse().ok()?,
+                h: c.get(9)?.parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+/// Frames pulled from one replay segment for OCR.
+pub struct ScanFrames {
+    /// Center HUD zone (highlight banners such as ACE, CLUTCH, POTG).
+    pub hud: Vec<PathBuf>,
+    /// VALORANT kill feed, two contrast variants per frame.
+    pub feed: Vec<Vec<PathBuf>>,
+}
+
+/// White text only (bright and unsaturated), turned black on white: the kill
+/// feed draws white names on red or teal plates, which flip OCR polarity.
+fn white_text_filter(threshold: u32) -> String {
+    format!(
+        "format=yuv444p,geq=lum='if(gt(lum(X,Y),{threshold})*lt(abs(cb(X,Y)-128),26)*lt(abs(cr(X,Y)-128),26),0,255)':cb=128:cr=128,format=gray"
+    )
+}
+
+/// Decodes only the keyframes of a segment (one per second with Kuro's GOP),
+/// which is far cheaper than decoding every frame, and crops them for OCR.
+pub fn extract_scan_frames(ts_path: &Path, out_dir: &Path, game_name: &str, kill_feed: bool) -> ScanFrames {
     let _ = fs::create_dir_all(out_dir);
     let seq = FRAME_SEQ.fetch_add(1, Ordering::Relaxed);
     let game_lower = game_name.to_ascii_lowercase();
-
-    // Game-targeted HUD zones with contrast boost for sharp WinRT OCR on bright/alpha HUDs
-    let vf = if game_lower.contains("overwatch") {
-        "fps=1,crop=iw*0.72:ih*0.76:iw*0.14:ih*0.12,eq=contrast=1.45:brightness=0.05"
+    let hud_crop = if game_lower.contains("overwatch") {
+        "crop=iw*0.72:ih*0.76:iw*0.14:ih*0.12,eq=contrast=1.45:brightness=0.05"
     } else if game_lower.contains("valorant") {
-        "fps=1,crop=iw*0.70:ih*0.52:iw*0.15:ih*0.06,eq=contrast=1.45:brightness=0.05"
+        "crop=iw*0.70:ih*0.52:iw*0.15:ih*0.06,eq=contrast=1.45:brightness=0.05"
     } else {
-        "fps=1,crop=iw*0.74:ih*0.66:iw*0.13:ih*0.12,eq=contrast=1.45:brightness=0.05"
+        "crop=iw*0.74:ih*0.66:iw*0.13:ih*0.12,eq=contrast=1.45:brightness=0.05"
     };
+    // Top-right kill feed. Thresholded at native size (cheap), then upscaled x3:
+    // names are small and OCR misses short ones like "Me".
+    let feed_crop = "crop=iw*0.32:ih*0.24:iw*0.68:ih*0.07";
+    let upscale = "scale=iw*3:ih*3:flags=lanczos";
 
-    let out_pattern = out_dir.join(format!("hud_{seq}_%d.png"));
+    let hud_pattern = out_dir.join(format!("hud_{seq}_%d.png"));
+    let feed_a = out_dir.join(format!("feedA_{seq}_%d.png"));
+    let feed_b = out_dir.join(format!("feedB_{seq}_%d.png"));
+
     let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
-        .arg(ts_path)
-        .args(["-vf", vf, "-frames:v", "3"])
-        .arg(&out_pattern)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    crate::platform::no_window(&mut cmd);
-    let status = cmd.status();
-
-    if !matches!(status, Ok(s) if s.success()) {
-        return Vec::new();
-    }
-
-    let mut frames = Vec::new();
-    for idx in 1..=3 {
-        let p = out_dir.join(format!("hud_{seq}_{idx}.png"));
-        if p.exists() {
-            frames.push(p);
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-threads", "2", "-skip_frame", "nokey", "-i"])
+        .arg(ts_path);
+    if kill_feed {
+        let graph = format!(
+            "[0:v]split=3[a][b][c];[a]{hud_crop}[hud];[b]{feed_crop},{},{upscale}[fa];[c]{feed_crop},{},{upscale}[fb]",
+            white_text_filter(170),
+            white_text_filter(190)
+        );
+        cmd.args(["-filter_complex", &graph]);
+        for (label, pattern) in [("[hud]", &hud_pattern), ("[fa]", &feed_a), ("[fb]", &feed_b)] {
+            cmd.args(["-map", label, "-fps_mode", "passthrough", "-frames:v", "4"]).arg(pattern);
         }
+    } else {
+        cmd.args(["-vf", hud_crop, "-fps_mode", "passthrough", "-frames:v", "3"]).arg(&hud_pattern);
     }
-    frames
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    crate::platform::no_window(&mut cmd);
+    if !matches!(cmd.status(), Ok(s) if s.success()) {
+        return ScanFrames { hud: Vec::new(), feed: Vec::new() };
+    }
+
+    let numbered = |pattern: &str| -> Vec<PathBuf> {
+        (1..=4)
+            .map(|i| out_dir.join(pattern.replace("%d", &i.to_string())))
+            .filter(|p| p.exists())
+            .collect()
+    };
+    let hud = numbered(&format!("hud_{seq}_%d.png"));
+    let a = numbered(&format!("feedA_{seq}_%d.png"));
+    let b = numbered(&format!("feedB_{seq}_%d.png"));
+    let feed = a
+        .into_iter()
+        .enumerate()
+        .map(|(i, pa)| std::iter::once(pa).chain(b.get(i).cloned()).collect())
+        .collect();
+    ScanFrames { hud, feed }
 }
 
 fn normalize_for_match(input: &str) -> String {
