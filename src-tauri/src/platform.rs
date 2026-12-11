@@ -188,17 +188,6 @@ pub fn parse_iso8601_secs(raw: &str) -> Option<u64> {
     u64::try_from(secs).ok()
 }
 
-/// The user's home directory.
-pub fn home_dir() -> Option<std::path::PathBuf> {
-    #[cfg(target_os = "windows")]
-    let var = "USERPROFILE";
-    #[cfg(not(target_os = "windows"))]
-    let var = "HOME";
-    std::env::var_os(var)
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-}
-
 /// `$XDG_CONFIG_HOME` or `~/.config` (Linux/macOS-style config root).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn xdg_config_home() -> Option<std::path::PathBuf> {
@@ -206,15 +195,6 @@ pub fn xdg_config_home() -> Option<std::path::PathBuf> {
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| home_dir().map(|h| h.join(".config")))
-}
-
-/// `$XDG_DATA_HOME` or `~/.local/share`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn xdg_data_home() -> Option<std::path::PathBuf> {
-    std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| home_dir().map(|h| h.join(".local/share")))
 }
 
 /// Finds an executable on PATH.
