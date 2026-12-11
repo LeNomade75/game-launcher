@@ -2,7 +2,7 @@ export type AccentPalette = "mono" | "ocean" | "sage" | "amber";
 export type GlassIntensity = "subtle" | "normal" | "strong";
 export type HeroVignette = "light" | "normal" | "dark";
 export type LibrarySortMode = "recent" | "playtime" | "name" | "size";
-export type AppLanguage = "fr" | "en" | "es" | "de";
+export type AppLanguage = "fr" | "en" | "es" | "de" | "pl";
 export type GameSource =
   | "steam"
   | "epic"
