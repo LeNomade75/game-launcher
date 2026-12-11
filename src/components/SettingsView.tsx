@@ -310,6 +310,7 @@ export function SettingsView({
   }, []);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [storageOverview, setStorageOverview] = useState<StorageOverview | null>(null);
+  const [selectedStorageDisks, setSelectedStorageDisks] = useState<string[] | null>(null);
   const [storageLoading, setStorageLoading] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
@@ -1176,7 +1177,24 @@ export function SettingsView({
                   {storageError && <p role="alert" className="relative mb-4 text-xs text-red-300">{storageError}</p>}
                   {!storageOverview && storageLoading && <p className="relative py-8 text-sm text-white/45">{pick("Analyse des disques…", "Scanning disks…")}</p>}
                   {storageOverview && <div className="relative flex flex-col gap-5">
-                    {storageOverview.disks.map((disk) => {
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="mr-1 text-xs text-white/45">{pick("Afficher les disques", "Show drives")} :</span>
+                      {storageOverview.disks.map((disk) => {
+                        const active = selectedStorageDisks === null || selectedStorageDisks.includes(disk.mount_point);
+                        return <button key={disk.mount_point} type="button" aria-pressed={active} onClick={() => setSelectedStorageDisks((current) => {
+                          const all = storageOverview.disks.map((item) => item.mount_point);
+                          const selected = current === null ? all : current;
+                          const next = selected.includes(disk.mount_point)
+                            ? selected.filter((mount) => mount !== disk.mount_point)
+                            : [...selected, disk.mount_point];
+                          return next.length === all.length ? null : next;
+                        })} className={"rounded-full border px-3 py-1.5 text-xs transition " + (active ? "border-white/30 bg-white/[0.12] text-white" : "border-white/[0.08] bg-black/10 text-white/40 hover:text-white/70")}>
+                          {active ? "✓ " : ""}{disk.name || disk.mount_point}
+                        </button>;
+                      })}
+                      {selectedStorageDisks !== null && <button type="button" onClick={() => setSelectedStorageDisks(null)} className="rounded-full px-2 py-1.5 text-xs text-white/45 hover:text-white">{pick("Tout afficher", "Show all")}</button>}
+                    </div>
+                    {storageOverview.disks.filter((disk) => selectedStorageDisks === null || selectedStorageDisks.includes(disk.mount_point)).map((disk) => {
                       const usedPct = disk.total_bytes > 0 ? Math.min(100, disk.used_bytes / disk.total_bytes * 100) : 0;
                       const gamePct = disk.total_bytes > 0 ? Math.min(usedPct, disk.games_bytes / disk.total_bytes * 100) : 0;
                       const otherPct = disk.total_bytes > 0 ? Math.min(Math.max(0, usedPct - gamePct), 100 - gamePct) : 0;
@@ -1225,7 +1243,17 @@ export function SettingsView({
                         <p className="py-4 text-xs text-white/40">{pick("Aucune taille de jeu détectée pour le moment.", "No game sizes detected yet.")}</p>
                       ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
-                          {[...games].filter((game) => game.size_on_disk > 0).sort((a, b) => b.size_on_disk - a.size_on_disk).map((game) => {
+                          {[...games].filter((game) => {
+                            if (game.size_on_disk <= 0) return false;
+                            if (selectedStorageDisks === null) return true;
+                            const rawPath = game.install_dir || game.exe_path?.replace(/[\\/][^\\/]+$/, "") || "";
+                            const normalized = rawPath.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+                            return storageOverview.disks.some((disk) => {
+                              if (!selectedStorageDisks.includes(disk.mount_point)) return false;
+                              const mount = disk.mount_point.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+                              return normalized === mount || normalized.startsWith(mount + "/");
+                            });
+                          }).sort((a, b) => b.size_on_disk - a.size_on_disk).map((game) => {
                             const imageUrl = resolveImageSrc(game.icon_url || game.cover_url || game.hero_url);
                             return <div key={game.id} className="flex min-w-0 items-center gap-3 rounded-xl px-2 py-2 transition hover:bg-white/[0.04]">
                               {imageUrl ? (
