@@ -126,6 +126,28 @@ function navigate(direction: Direction) {
   if (best) focusElement(best);
 }
 
+function scrollWithRightStick(axis: number) {
+  if (Math.abs(axis) < 0.18) return;
+  const current = document.activeElement as HTMLElement | null;
+  let target: HTMLElement | null = current;
+  while (target && target !== document.body && target !== document.documentElement) {
+    const style = getComputedStyle(target);
+    if (/(auto|scroll)/.test(style.overflowY) && target.scrollHeight > target.clientHeight + 2) break;
+    target = target.parentElement;
+  }
+  if (!target || target === document.body || target === document.documentElement) {
+    const candidates = Array.from(document.querySelectorAll<HTMLElement>("*")).filter((el) => {
+      if (!visible(el)) return false;
+      const style = getComputedStyle(el);
+      return /(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 2;
+    });
+    target = candidates.sort((a, b) => (b.clientHeight * b.clientWidth) - (a.clientHeight * a.clientWidth))[0] ?? null;
+  }
+  const amount = Math.sign(axis) * Math.max(3, Math.abs(axis) * 22);
+  if (target) target.scrollTop += amount;
+  else window.scrollBy(0, amount);
+}
+
 function switchTab(delta: number) {
   const tabs = Array.from(document.querySelectorAll<HTMLElement>("[role='tab']:not([disabled])")).filter(visible);
   if (!tabs.length) return;
@@ -194,7 +216,7 @@ export function useGamepadNavigation(enabled: boolean, onMenu: () => void) {
           previous.set(index, down);
         }
 
-        let direction: Direction | null = null;
+        // Right stick scrolls the active page independently of left-stick navigation.\n        scrollWithRightStick(pad.axes[3] ?? 0);\n\n        let direction: Direction | null = null;
         if (pressed(12)) direction = "up";
         else if (pressed(13)) direction = "down";
         else if (pressed(14)) direction = "left";
