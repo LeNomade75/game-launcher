@@ -77,7 +77,7 @@ export interface PlayniteImportResult {
   enriched: number;
   skipped_duplicates: number;
   skipped_invalid: number;
-  already_completed: boolean;
+  already_completed?: boolean;
 }
 
 export const api = {
