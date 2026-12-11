@@ -160,7 +160,7 @@ pub fn build_activity_json_with_profile(active_game: Option<&str>, start_unix: O
             "url": DISCORD_INVITE_URL
         },
         {
-            "label": "Website",
+            "label": "Game Launcher on GitHub",
             "url": GAME_LAUNCHER_WEBSITE_URL
         }
     ]);
@@ -176,8 +176,10 @@ pub fn build_activity_json_with_profile(active_game: Option<&str>, start_unix: O
             assets.insert("large_image".into(), json!(large_url.unwrap_or("logo")));
             let large_text = custom.map(|p| p.large_text.trim()).filter(|s| !s.is_empty()).unwrap_or("Game Launcher");
             assets.insert("large_text".into(), json!(large_text));
-            if let Some(url) = small_url { assets.insert("small_image".into(), json!(url)); }
-            if let Some(text) = custom.map(|p| p.small_text.trim()).filter(|s| !s.is_empty()) { assets.insert("small_text".into(), json!(text)); }
+            assets.insert("small_image".into(), json!("logo"));
+            assets.insert("small_text".into(), json!("Game Launcher · GitHub"));
+            // The launcher logo remains visible as a compact attribution beside custom game artwork.
+            let _ = (small_url, custom.map(|p| p.small_text.trim()));
             let mut activity = json!({"details":details,"state":state,"assets":assets,"buttons":buttons});
             if custom.map(|p| p.show_elapsed_time).unwrap_or(true) { activity["timestamps"] = json!({"start":ts}); }
             activity
@@ -426,7 +428,7 @@ mod tests {
         assert_eq!(idle["timestamps"]["start"], 1_700_000_000);
         assert_eq!(idle["buttons"][0]["label"], "Join the Discord");
         assert_eq!(idle["buttons"][0]["url"], DISCORD_INVITE_URL);
-        assert_eq!(idle["buttons"][1]["label"], "Website");
+        assert_eq!(idle["buttons"][1]["label"], "Game Launcher on GitHub");
         assert_eq!(idle["buttons"][1]["url"], GAME_LAUNCHER_WEBSITE_URL);
 
         let playing = build_activity_json(Some("Hades"), Some(1_700_000_123), false);
@@ -434,7 +436,9 @@ mod tests {
         assert_eq!(playing["state"], "Session en cours");
         assert_eq!(playing["assets"]["large_text"], "Game Launcher");
         assert_eq!(playing["buttons"][0]["label"], "Join the Discord");
-        assert_eq!(playing["buttons"][1]["label"], "Website");
+        assert_eq!(playing["buttons"][1]["label"], "Game Launcher on GitHub");
+        assert_eq!(playing["assets"]["small_image"], "logo");
+        assert_eq!(playing["assets"]["small_text"], "Game Launcher · GitHub");
 
         let cleared = build_activity_json(None, None, true);
         assert!(cleared.is_null());
