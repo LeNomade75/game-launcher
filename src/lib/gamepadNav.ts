@@ -202,21 +202,33 @@ export function useGamepadNavigation(enabled: boolean, onMenu: () => void) {
         frame = requestAnimationFrame(tick);
         return;
       }
+
       const pads = navigator.getGamepads();
-      const pad = Array.from(pads).find((candidate) => candidate?.connected && (candidate.mapping === "standard" || candidate.buttons.length >= 16));
+      const pad = Array.from(pads).find(
+        (candidate) =>
+          candidate?.connected &&
+          (candidate.mapping === "standard" || candidate.buttons.length >= 16)
+      );
+
       if (pad) {
         const pressed = (index: number) => Boolean(pad.buttons[index]?.pressed);
         const buttonActions: Array<[number, Action]> = [
-          [0, "confirm"], [1, "back"], [3, "favorite"], [2, "secondary"],
-          [4, "prev_tab"], [5, "next_tab"], [9, "menu"],
+          [0, "confirm"],
+          [1, "back"],
+          [3, "favorite"],
+          [2, "secondary"],
+          [4, "prev_tab"],
+          [5, "next_tab"],
+          [9, "menu"],
         ];
+
         for (const [index, action] of buttonActions) {
           const down = pressed(index);
           if (down && !previous.get(index)) act(action);
           previous.set(index, down);
         }
 
-        // Right stick scrolls the active page independently of left-stick navigation.
+        // Standard Gamepad mapping: right stick vertical axis is axes[3].
         scrollWithRightStick(pad.axes[3] ?? 0);
 
         let direction: Direction | null = null;
@@ -228,13 +240,23 @@ export function useGamepadNavigation(enabled: boolean, onMenu: () => void) {
           const x = pad.axes[0] ?? 0;
           const y = pad.axes[1] ?? 0;
           if (Math.max(Math.abs(x), Math.abs(y)) > 0.55) {
-            direction = Math.abs(x) > Math.abs(y) ? (x > 0 ? "right" : "left") : (y > 0 ? "down" : "up");
+            direction =
+              Math.abs(x) > Math.abs(y)
+                ? x > 0 ? "right" : "left"
+                : y > 0 ? "down" : "up";
           }
         }
+
         if (direction !== heldDirection?.action) {
-          heldDirection = direction ? { action: direction, started: now, last: now } : null;
+          heldDirection = direction
+            ? { action: direction, started: now, last: now }
+            : null;
           if (direction) act(direction);
-        } else if (heldDirection && now - heldDirection.started > 380 && now - heldDirection.last > 145) {
+        } else if (
+          heldDirection &&
+          now - heldDirection.started > 380 &&
+          now - heldDirection.last > 145
+        ) {
           heldDirection.last = now;
           act(heldDirection.action);
         }
@@ -242,6 +264,7 @@ export function useGamepadNavigation(enabled: boolean, onMenu: () => void) {
         previous = new Map();
         heldDirection = null;
       }
+
       frame = requestAnimationFrame(tick);
     };
 
