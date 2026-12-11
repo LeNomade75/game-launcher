@@ -742,7 +742,6 @@ const IGNORED_UTILITY_APPIDS: &[&str] = &[
     "1391110", // Steam Linux Runtime
 ];
 
-#[cfg(target_os = "macos")]
 fn process_command_line_matches_prism_instance(command_line: &str, instance_dir: &str) -> bool {
     let lower_command = command_line.to_ascii_lowercase();
     if !lower_command.contains("java") || !lower_command.contains("--gamedir") {
@@ -3169,7 +3168,6 @@ mod prism_process_tests {
         assert!(command.contains("--gameDir"));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn macos_ps_command_matches_prism_instance_with_spaces() {
         let command = "/Library/Java/JavaVirtualMachines/jdk/bin/java --gameDir \"/Users/me/Prism Launcher/instances/Pack survie/.minecraft\" net.minecraft.client.main.Main";
