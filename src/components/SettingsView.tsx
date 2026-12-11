@@ -43,8 +43,9 @@ import type {
   PlaytimeAnalytics,
   SteamProfile,
   VideoCodec,
+  StorageOverview,
 } from "../types";
-import { api, resolveImageSrc, type PlayniteImportResult, type UpdateCheckResult } from "../lib/tauri";
+import { api, formatSize, resolveImageSrc, type PlayniteImportResult, type UpdateCheckResult } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
@@ -262,7 +263,8 @@ interface SettingsViewProps {
     heroUrl?: string,
     coverUrl?: string,
     igdbMetadata?: IgdbGameMetadata | null,
-    logoUrl?: string
+    logoUrl?: string,
+    installDir?: string
   ) => Promise<void>;
   onSetCustomGameLogo: (gameId: string, logoUrl: string | null) => Promise<void>;
   onSaveGameDiscordRpcProfile: (gameId: string, profile: GameDiscordRpcProfile) => Promise<void>;
@@ -307,6 +309,9 @@ export function SettingsView({
     return () => dlog("mount", "SettingsView unmounted");
   }, []);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [storageOverview, setStorageOverview] = useState<StorageOverview | null>(null);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [aboutUpdate, setAboutUpdate] = useState<UpdateCheckResult | null>(null);
   const [checkingAboutUpdate, setCheckingAboutUpdate] = useState(false);
@@ -473,6 +478,19 @@ export function SettingsView({
     return result;
   })();
 
+
+  useEffect(() => {
+    if (tab !== "activity") return;
+    let active = true;
+    setStorageLoading(true);
+    setStorageError(null);
+    void api.getStorageOverview()
+      .then((overview) => { if (active) setStorageOverview(overview); })
+      .catch((error) => { if (active) setStorageError(String(error)); })
+      .finally(() => { if (active) setStorageLoading(false); });
+    return () => { active = false; };
+  }, [tab]);
+
   useEffect(() => {
     if (tab !== "account") return;
     let active = true;
@@ -597,6 +615,7 @@ export function SettingsView({
   };
   const [gameName, setGameName] = useState("");
   const [exePath, setExePath] = useState("");
+  const [installDir, setInstallDir] = useState("");
   const [heroUrl, setHeroUrl] = useState("");
   const [coverUrl, setCoverUrl] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
@@ -757,6 +776,16 @@ export function SettingsView({
     }
   };
 
+
+  const handleBrowseInstallDir = async () => {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: pick("Sélectionner le dossier d'installation du jeu", "Select the game's installation folder"),
+    });
+    if (typeof selected === "string" && selected) setInstallDir(selected);
+  };
+
   const handleImportPlaynite = async () => {
     setPlayniteImportNotice(null);
     const selected = await open({
@@ -866,9 +895,10 @@ export function SettingsView({
     }
     setAddingGame(true);
     try {
-      await onAddCustomGame(gameName, exePath, heroUrl, coverUrl, selectedIgdbGame, logoUrl);
+      await onAddCustomGame(gameName, exePath, heroUrl, coverUrl, selectedIgdbGame, logoUrl, installDir);
       setGameName("");
       setExePath("");
+      setInstallDir("");
       setHeroUrl("");
       setCoverUrl("");
       setLogoUrl("");
@@ -1127,6 +1157,49 @@ export function SettingsView({
                     />
                   </div>
                 </div>
+
+
+                <section className="rounded-2xl border border-white/[0.08] bg-white/[0.04] p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">{pick("Stockage des disques", "Disk storage")}</div>
+                      <div className="mt-1 text-xs text-white/45">{pick("Jeux détectés, espace utilisé hors jeux et espace libre par volume.", "Detected games, non-game usage and free space per volume.")}</div>
+                    </div>
+                    <button type="button" disabled={storageLoading} onClick={() => {
+                      setStorageLoading(true); setStorageError(null);
+                      void api.getStorageOverview().then(setStorageOverview).catch((error) => setStorageError(String(error))).finally(() => setStorageLoading(false));
+                    }} className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-xs text-white/75 hover:bg-white/10 disabled:opacity-50">
+                      <RefreshCw className={`h-3.5 w-3.5 ${storageLoading ? "animate-spin" : ""}`} /> {pick("Actualiser", "Refresh")}
+                    </button>
+                  </div>
+                  {storageError && <p className="text-xs text-red-300">{storageError}</p>}
+                  {!storageOverview && storageLoading && <p className="text-xs text-white/45">{pick("Analyse des disques…", "Scanning disks…")}</p>}
+                  {storageOverview && <div className="flex flex-col gap-3">
+                    {storageOverview.disks.map((disk) => {
+                      const usedPct = disk.total_bytes > 0 ? Math.min(100, disk.used_bytes / disk.total_bytes * 100) : 0;
+                      const gamePct = disk.total_bytes > 0 ? Math.min(usedPct, disk.games_bytes / disk.total_bytes * 100) : 0;
+                      return <div key={disk.mount_point} className="rounded-xl border border-white/[0.07] bg-black/15 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs font-semibold text-white">{disk.name || disk.mount_point} <span className="font-normal text-white/40">· {disk.mount_point} · {disk.file_system}</span></div>
+                          <div className="text-[11px] text-white/55">{formatSize(disk.total_bytes)} {pick("au total", "total")}</div>
+                        </div>
+                        <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
+                          <div className="flex h-full w-full">
+                            <div className="h-full bg-indigo-400" style={{ width: `${gamePct}%` }} />
+                            <div className="h-full bg-white/45" style={{ width: `${Math.max(0, usedPct - gamePct)}%` }} />
+                          </div>
+                        </div>
+                        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
+                          <div><div className="text-white/40">{pick("Jeux", "Games")}</div><div className="mt-0.5 text-white">{formatSize(disk.games_bytes)}</div></div>
+                          <div><div className="text-white/40">{pick("Hors jeux", "Non-game")}</div><div className="mt-0.5 text-white">{formatSize(disk.other_bytes)}</div></div>
+                          <div><div className="text-white/40">{pick("Libre", "Free")}</div><div className="mt-0.5 text-white">{formatSize(disk.available_bytes)}</div></div>
+                          <div><div className="text-white/40">{pick("Utilisé", "Used")}</div><div className="mt-0.5 text-white">{formatSize(disk.used_bytes)}</div></div>
+                        </div>
+                      </div>;
+                    })}
+                    <div className="text-[11px] text-white/45">{pick("Total attribué aux jeux détectés :", "Total space attributed to detected games:")} <span className="text-white/80">{formatSize(storageOverview.total_games_bytes)}</span></div>
+                  </div>}
+                </section>
 
                 {/* Real Timestamped Sessions Timeline */}
                 <RecentSessionsList
@@ -3188,6 +3261,28 @@ export function SettingsView({
                         </div>
                       </label>
                     </div>
+
+                      <label className="flex flex-col gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-white/45">{pick("Dossier d'installation (pour calculer la taille)", "Installation folder (for disk size calculation)")}</span>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={installDir}
+                            onChange={(event) => setInstallDir(event.target.value)}
+                            placeholder={pick("Facultatif — dossier contenant les fichiers du jeu", "Optional — folder containing the game files")}
+                            className="min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/20 px-3.5 py-3 text-xs text-white placeholder:text-white/25 outline-none transition focus:border-white/25"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleBrowseInstallDir()}
+                            title={pick("Choisir le dossier", "Choose folder")}
+                            className="flex h-[42px] w-[46px] flex-none items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.06] text-white/75 transition hover:bg-white/[0.12] hover:text-white"
+                          >
+                            <FolderOpen className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <span className="text-[10px] text-white/35">{pick("Si aucun dossier n'est choisi, le dossier parent de l'exécutable sera utilisé.", "If omitted, the executable's parent folder will be used.")}</span>
+                      </label>
 
                     {/* Search metadata */}
                     <div className="rounded-2xl border border-white/[0.07] bg-black/15 p-4 sm:p-5">
