@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import type { AppLanguage } from "../types";
+import { PL_DICTIONARY } from "./i18n.pl";
 
 export const LANGUAGE_OPTIONS: { id: AppLanguage; label: string; native: string }[] = [
   { id: "fr", label: "Français", native: "FR" },
@@ -69,7 +70,7 @@ export function pickText(
     case "de":
       return de ?? en;
     case "pl":
-      return pl ?? en;
+      return pl ?? PL_DICTIONARY[en] ?? en;
     default:
       return fr;
   }
