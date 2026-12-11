@@ -7,13 +7,12 @@ interface HeroBackdropProps {
   game: Game | null;
   dimmed?: boolean;
   vignette?: HeroVignette;
-  hasCustomHero?: boolean;
   reducedMotion?: boolean;
   selectionNonce?: number;
   shuffleImages?: string[];
+  customHeroUrl?: string | null;
 }
 
-const GAME_SCREENSHOTS_CACHE = new Map<string, string[]>();
 const LAST_BG_BY_GAME = new Map<string, string>();
 
 function pickRandomIndex(pool: string[], excludeUrl?: string): number {
@@ -32,19 +31,18 @@ export function HeroBackdrop({
   game,
   dimmed = false,
   vignette = "normal",
-  hasCustomHero = false,
   reducedMotion = false,
   selectionNonce = 0,
   shuffleImages = [],
+  customHeroUrl = null,
 }: HeroBackdropProps) {
   const [stage, setStage] = useState<number>(0);
   const [hdStoreUrl, setHdStoreUrl] = useState<string | null>(null);
-  const [screenshots, setScreenshots] = useState<string[]>([]);
   const [failedUrls, setFailedUrls] = useState<Set<string>>(new Set());
   const [slideIndex, setSlideIndex] = useState<number>(0);
   const pickedForKeyRef = useRef<string>("");
 
-  const primarySrc = game ? resolveImageSrc(game.hero_url) : "";
+  const primarySrc = game ? resolveImageSrc(customHeroUrl || game.hero_url) : "";
   const appid = game?.appid ?? null;
   const steamLegacySrc =
     game?.source === "steam" && appid
@@ -54,7 +52,7 @@ export function HeroBackdrop({
     ? resolveImageSrc(game.icon_url || game.cover_url)
     : "";
 
-  const selectionKey = `${game?.id ?? "none"}:${selectionNonce}:${hasCustomHero ? "custom" : "auto"}:${shuffleImages.join("|")}`;
+  const selectionKey = `${game?.id ?? "none"}:${selectionNonce}:${customHeroUrl ? "custom" : "auto"}:${shuffleImages.join("|")}`;
 
   // Reset primary fallback stage cleanly when selected game or custom hero URL changes
   useEffect(() => {
@@ -87,50 +85,6 @@ export function HeroBackdrop({
     };
   }, [stage, appid, game?.source]);
 
-  // Load HD screenshots pool (cached in memory so subsequent clicks randomize instantly)
-  useEffect(() => {
-    let cancelled = false;
-    if (!game || hasCustomHero || !appid || shuffleImages.length > 0) {
-      setScreenshots([]);
-      setSlideIndex(0);
-      pickedForKeyRef.current = shuffleImages.length > 0 ? "" : selectionKey;
-      return;
-    }
-
-    const cachedShots = GAME_SCREENSHOTS_CACHE.get(game.id);
-    if (cachedShots) {
-      setScreenshots(cachedShots);
-      const initialPool = Array.from(
-        new Set(
-          [primarySrc, ...cachedShots.map((s) => resolveImageSrc(s))].filter(Boolean)
-        )
-      );
-      if (initialPool.length > 1) {
-        setSlideIndex(pickRandomIndex(initialPool, LAST_BG_BY_GAME.get(game.id)));
-        pickedForKeyRef.current = selectionKey;
-      } else {
-        setSlideIndex(0);
-        pickedForKeyRef.current = "";
-      }
-      return;
-    }
-
-    setScreenshots([]);
-    setSlideIndex(0);
-    pickedForKeyRef.current = "";
-
-    void api.getGameDetails(appid).then((details) => {
-      if (cancelled) return;
-      const shots = (details?.screenshots ?? []).slice(0, 8);
-      GAME_SCREENSHOTS_CACHE.set(game.id, shots);
-      setScreenshots(shots);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [game?.id, appid, hasCustomHero, selectionNonce, primarySrc, selectionKey, shuffleImages.length]);
-
   let primaryActiveSrc = "";
   if (game) {
     if (stage === 0) {
@@ -153,34 +107,23 @@ export function HeroBackdrop({
       seen.add(resolved);
       ordered.push(resolved);
     };
-
     if (shuffleImages.length > 0) {
       for (const selected of shuffleImages) pushIfValid(selected);
-      return ordered;
-    }
-
-    if (stage < 4 && primaryActiveSrc) {
+    } else if (stage < 4 && primaryActiveSrc) {
       pushIfValid(primaryActiveSrc);
     }
-
-    if (!hasCustomHero) {
-      for (const shot of screenshots) {
-        if (ordered.length >= 9) break;
-        pushIfValid(shot);
-      }
-    }
-
     return ordered;
-  }, [primaryActiveSrc, stage, hasCustomHero, screenshots, failedUrls, shuffleImages]);
+  }, [primaryActiveSrc, stage, failedUrls, shuffleImages]);
 
-  // Once fresh screenshots arrive for a newly selected game, pick one random background once
   useEffect(() => {
-    if (!game || (hasCustomHero && shuffleImages.length === 0) || slides.length <= 1) return;
+    if (!game || slides.length <= 1) {
+      setSlideIndex(0);
+      return;
+    }
     if (pickedForKeyRef.current === selectionKey) return;
     pickedForKeyRef.current = selectionKey;
     setSlideIndex(pickRandomIndex(slides, LAST_BG_BY_GAME.get(game.id)));
-  }, [game?.id, hasCustomHero, slides, selectionKey, shuffleImages.length]);
-
+  }, [game?.id, slides, selectionKey]);
   const safeIdx = slides.length > 0 ? slideIndex % slides.length : 0;
   const activeSrc = slides[safeIdx] ?? "";
 
@@ -190,15 +133,14 @@ export function HeroBackdrop({
     }
   }, [game?.id, activeSrc]);
 
-  // Auto-advance slideshow smoothly every 8s while viewing Hero (never when custom hero is set)
+  // Shuffle only the wallpapers explicitly selected for this game.
   useEffect(() => {
-    if (dimmed || (hasCustomHero && shuffleImages.length === 0) || slides.length <= 1) return;
+    if (dimmed || shuffleImages.length <= 1 || slides.length <= 1) return;
     const timer = window.setInterval(() => {
-      setSlideIndex((prev) => shuffleImages.length > 0 ? pickRandomIndex(slides, slides[prev]) : (prev + 1) % slides.length);
+      setSlideIndex((prev) => pickRandomIndex(slides, slides[prev]));
     }, 8000);
     return () => window.clearInterval(timer);
-  }, [dimmed, hasCustomHero, slides, shuffleImages.length]);
-
+  }, [dimmed, slides, shuffleImages.length]);
   // Preload upcoming slide so transitions stay instant and flicker-free
   useEffect(() => {
     if (slides.length <= 1) return;
