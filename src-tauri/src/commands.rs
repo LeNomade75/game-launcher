@@ -389,6 +389,51 @@ pub fn install_steam_game(appid: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_plugins(app: AppHandle) -> Vec<crate::plugins::PluginInfo> {
+    let settings = load_settings(&app);
+    // Prism is already integrated in this fork's built-in launcher scanner.
+    // Expose only the additional providers here to avoid duplicate instances.
+    crate::plugins::list_plugins(&settings.enabled_plugins)
+        .into_iter()
+        .filter(|plugin| plugin.id != crate::plugins::PLUGIN_PRISM)
+        .collect()
+}
+
+#[tauri::command]
+pub fn set_plugin_enabled(
+    app: AppHandle,
+    id: String,
+    enabled: bool,
+) -> Result<Vec<crate::plugins::PluginInfo>, String> {
+    if id == crate::plugins::PLUGIN_PRISM {
+        return Err("Prism Launcher is already integrated in Game Launcher.".to_string());
+    }
+    if !crate::plugins::is_known_plugin(&id) {
+        return Err("Unknown launcher plugin.".to_string());
+    }
+    let mut settings = load_settings(&app);
+    let status = crate::plugins::list_plugins(&settings.enabled_plugins)
+        .into_iter()
+        .find(|plugin| plugin.id == id)
+        .ok_or_else(|| "Launcher plugin not found.".to_string())?;
+    if !status.supported {
+        return Err("This launcher plugin is not supported on this platform.".to_string());
+    }
+    if enabled {
+        if !settings.enabled_plugins.iter().any(|current| current == &id) {
+            settings.enabled_plugins.push(id);
+        }
+    } else {
+        settings.enabled_plugins.retain(|current| current != &id);
+    }
+    save_settings_to_disk(&app, &settings)?;
+    Ok(crate::plugins::list_plugins(&settings.enabled_plugins)
+        .into_iter()
+        .filter(|plugin| plugin.id != crate::plugins::PLUGIN_PRISM)
+        .collect())
+}
+
+#[tauri::command]
 pub fn get_games(app: AppHandle) -> Vec<Game> {
     let settings = load_settings(&app);
     let fav_set: HashSet<String> = settings.favorites.into_iter().collect();
@@ -403,7 +448,14 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         }
     }
 
-    for g in scan_epic_games().into_iter().chain(scan_other_launcher_games()) {
+    let plugin_games = crate::plugins::scan_plugin_games(&settings.enabled_plugins)
+        .into_iter()
+        // This fork already has native Prism instance detection and launch handling.
+        .filter(|game| game.source != "prism");
+    for g in scan_epic_games().into_iter()
+        .chain(scan_other_launcher_games())
+        .chain(plugin_games)
+    {
         if !seen_ids.insert(g.id.clone()) {
             continue;
         }
@@ -595,6 +647,20 @@ pub fn launch_game(
         .get(&id)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+
+    if matches!(source.as_str(), "curseforge" | "modrinth") {
+        let game = crate::plugins::scan_plugin_games(&settings.enabled_plugins)
+            .into_iter()
+            .find(|game| game.id == id && game.source == source)
+            .ok_or_else(|| "This Minecraft launcher instance is not enabled or no longer exists.".to_string())?;
+        trigger_launch_boost_if_enabled(&settings, &id, game.name.clone(), None);
+        crate::plugins::launch_plugin_game(&game)?;
+        settings.game_last_played.insert(id, now_unix());
+        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        save_settings_to_disk(&app, &settings)?;
+        return Ok(());
+    }
 
     if source == "steam" {
         trigger_launch_boost_if_enabled(&settings, &id, format!("Jeu {id}"), exe_path.clone());
@@ -979,6 +1045,18 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
     // Prism: match Java by executable, cwd OR any argument that references the
     // instance root. This does not depend on --gameDir being visible on macOS.
     let process_snapshot = ProcSnapshot::capture();
+    // Optional CurseForge and Modrinth instances are Java processes whose command
+    // line or working directory points into the corresponding instance directory.
+    for game in crate::plugins::scan_plugin_games(&settings.enabled_plugins)
+        .into_iter()
+        .filter(|game| matches!(game.source.as_str(), "curseforge" | "modrinth"))
+    {
+        let pids = crate::plugins::plugin_game_pids(&game, &process_snapshot);
+        if !pids.is_empty() {
+            running_ids.insert(game.id.clone());
+            matched_pids.extend(pids);
+        }
+    }
     for game in other_games.iter().filter(|game| game.source == "prism") {
         if let Some(instance_dir) = game.install_dir.as_deref() {
             for pid in process_snapshot.pids_referencing_dir(Path::new(instance_dir), is_java_process) {
@@ -1177,6 +1255,13 @@ pub fn stop_game(
                 target_pids.push(pid.as_u32());
             }
         }
+    } else if matches!(source.as_str(), "curseforge" | "modrinth") {
+        let game = crate::plugins::scan_plugin_games(&load_settings(&app).enabled_plugins)
+            .into_iter()
+            .find(|game| game.id == id && game.source == source)
+            .ok_or_else(|| "Minecraft launcher instance not found.".to_string())?;
+        let snapshot = ProcSnapshot::capture();
+        target_pids.extend(crate::plugins::plugin_game_pids(&game, &snapshot));
     } else if is_external_launcher_source(&source) {
         let target_game = scan_other_launcher_games()
             .into_iter()
