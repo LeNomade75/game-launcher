@@ -1741,6 +1741,7 @@ fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
         }).unwrap_or(false)
 }
 
+
 fn migrate_custom_game_id_references(
     settings: &mut crate::models::AppSettings,
     old_id: &str,
