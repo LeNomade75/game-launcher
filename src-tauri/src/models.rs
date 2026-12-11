@@ -732,6 +732,7 @@ pub struct BoostStatus {
     pub cpu_usage_pct: f32,
     pub power_plan_name: String,
     pub boosted_pids_count: usize,
+    pub protected_pids_count: usize,
     pub throttled_apps_count: usize,
     pub game_mode_enabled: bool,
     pub hags_enabled: bool,
