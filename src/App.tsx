@@ -20,6 +20,7 @@ import type {
 import { api, playCaptureChime, type UpdateCheckResult } from "./lib/tauri";
 import { detectSystemLanguage, I18nProvider, normalizeLang, pickText } from "./lib/i18n";
 import { installSmoothWheelScroll } from "./lib/smoothScroll";
+import { useGamepadNavigation } from "./lib/gamepadNav";
 import { HeroBackdrop } from "./components/HeroBackdrop";
 import { HeroDetails } from "./components/HeroDetails";
 import { LeftDock } from "./components/LeftDock";
@@ -89,6 +90,10 @@ export default function App() {
     },
   });
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("activity");
+  useGamepadNavigation(true, () => {
+    setSettingsTab("system");
+    setViewMode("settings");
+  });
   const prevViewRef = useRef<ViewMode>("hero");
   // Overlay -> overlay swaps are instant; only hero <-> overlay fades
   const [nav, setNav] = useState({ cur: "hero" as ViewMode, instant: false });

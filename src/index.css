@@ -45,3 +45,11 @@ body,
   transition-duration: 0ms !important;
   animation-duration: 0ms !important;
 }
+
+
+/* Visible focus target while navigating with a game controller */
+.pad-mode :focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.9) !important;
+  outline-offset: 3px;
+  border-radius: 8px;
+}

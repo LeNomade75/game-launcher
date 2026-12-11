@@ -3951,6 +3951,19 @@ export function SettingsView({
 
             {tab === "system" && (
               <div className="flex flex-col gap-5 pb-6">
+                <section className="rounded-2xl border border-white/[0.08] bg-white/[0.04] p-5 space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <Gamepad2 className="w-4 h-4" />
+                    {pick("Navigation à la manette", "Controller navigation")}
+                  </div>
+                  <p className="text-xs leading-relaxed text-white/55">
+                    {pick(
+                      "Manettes Xbox, PlayStation et Switch compatibles (mode standard) : croix directionnelle ou stick pour naviguer, bouton du bas pour valider, bouton de droite pour revenir, LB/RB pour changer d’onglet et Menu/Start pour ouvrir ces paramètres. La navigation agit uniquement lorsque Game Launcher est au premier plan.",
+                      "Xbox, PlayStation and Switch controllers are supported (standard mapping): D-pad or stick to navigate, bottom button to select, right button to go back, LB/RB to change tabs, and Menu/Start to open these settings. Input is handled only while Game Launcher is focused."
+                    )}
+                  </p>
+                </section>
+
                 {/* Startup & background behavior */}
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-4">
                   <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
