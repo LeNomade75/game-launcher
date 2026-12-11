@@ -1284,7 +1284,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 .map(|t| t.elapsed() >= Duration::from_secs(60))
                 .unwrap_or(true);
             if cache_stale || cached_games.is_empty() {
-                cached_games = get_games_cached(&app);
+                cached_games = get_games(app.clone());
                 cached_games_at = Some(Instant::now());
             }
 
