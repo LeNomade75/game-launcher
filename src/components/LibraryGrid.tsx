@@ -46,6 +46,7 @@ function LibraryCard({
   onStop: () => void;
   onToggleFavorite: () => void;
 }) {
+  const { pick } = useI18n();
   const [imgIdx, setImgIdx] = useState(0);
 
   const candidates = useMemo(() => {
