@@ -162,7 +162,7 @@ pub fn run() {
                     let _ = capture::start_replay_buffer(&bg);
                 });
             }
-            if settings.discord_rpc_enabled {
+            if settings.discord_rpc_enabled && settings.discord_rpc_show_idle && !settings.discord_rpc_only_selected_games {
                 let discord_enabled = settings.discord_rpc_enabled;
                 let discord_client_id = settings.discord_client_id.clone();
                 std::thread::spawn(move || {
