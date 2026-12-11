@@ -29,6 +29,7 @@ import type {
   BoostStatus,
   CacheCleanResult,
   CaptureSettings,
+  CustomGame,
   DiscordRpcStatus,
   Game,
   GameDiscordRpcProfile,
