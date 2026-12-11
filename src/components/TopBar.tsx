@@ -5,6 +5,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Gamepad2,
   Image as ImageIcon,
   LayoutGrid,
