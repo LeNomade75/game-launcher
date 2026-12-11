@@ -1113,9 +1113,7 @@ export default function App() {
           game={selectedGame}
           dimmed={viewMode !== "hero"}
           vignette={settings.hero_vignette ?? "normal"}
-          hasCustomHero={Boolean(
-            selectedGame && settings.custom_heroes?.[selectedGame.id]
-          )}
+          customHeroUrl={selectedGame ? settings.custom_heroes?.[selectedGame.id] ?? null : null}
           reducedMotion={settings.reduced_motion ?? false}
           selectionNonce={heroSelectionNonce}
           shuffleImages={selectedGame ? settings.hero_shuffle_images?.[selectedGame.id] ?? [] : []}
