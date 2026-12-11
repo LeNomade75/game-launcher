@@ -297,9 +297,9 @@ pub fn get_storage_overview(app: AppHandle) -> StorageOverview {
         if install_path.is_empty() { continue; }
         let path = Path::new(install_path);
         if !path.exists() { continue; }
-        let bytes = directory_size_bytes(path);
+        let bytes = if game.size_on_disk > 0 { game.size_on_disk } else { directory_size_bytes(path) };
         if let Some((index, _)) = summaries.iter().enumerate()
-            .filter(|(_, disk)| path.starts_with(&disk.mount_point))
+            .filter(|(_, disk)| path.starts_with(Path::new(&disk.mount_point)))
             .max_by_key(|(_, disk)| disk.mount_point.len())
         {
             summaries[index].games_bytes = summaries[index].games_bytes.saturating_add(bytes);
