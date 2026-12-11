@@ -819,26 +819,6 @@ export function SettingsView({
     if (typeof selected === "string" && selected) setInstallDir(selected);
   };
 
-  const handleImportPlaynite = async () => {
-    setPlayniteImportNotice(null);
-    const selected = await open({
-      multiple: false,
-      title: "Sélectionner un ancien export Playnite",
-      filters: [{ name: "Export JSON", extensions: ["json"] }],
-    });
-    if (typeof selected !== "string" || !selected) return;
-    setPlayniteImportBusy(true);
-    try {
-      const result = await onImportPlaynite(selected);
-      setPlayniteImportNotice(
-        `Import terminé : ${result.imported} ajouté(s), ${result.enriched} complété(s), ${result.skipped_duplicates} doublon(s) ignoré(s), ${result.skipped_invalid} entrée(s) invalide(s).`
-      );
-    } catch (error) {
-      setPlayniteImportNotice(`Échec de l'import historique : ${String(error)}`);
-    } finally {
-      setPlayniteImportBusy(false);
-    }
-  };
 
   const handleBrowseImage = async (target: "hero" | "cover" | "logo") => {
     const selected = await open({
