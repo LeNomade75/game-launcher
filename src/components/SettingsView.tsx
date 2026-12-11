@@ -256,8 +256,10 @@ interface SettingsViewProps {
     exePath: string,
     heroUrl?: string,
     coverUrl?: string,
-    igdbMetadata?: IgdbGameMetadata | null
+    igdbMetadata?: IgdbGameMetadata | null,
+    logoUrl?: string
   ) => Promise<void>;
+  onSetCustomGameLogo: (gameId: string, logoUrl: string | null) => Promise<void>;
   onRemoveCustomGame: (gameId: string) => Promise<void>;
   onImportPlaynite: (filePath: string) => Promise<PlayniteImportResult>;
   availableUpdate: UpdateCheckResult | null;
@@ -284,6 +286,7 @@ export function SettingsView({
   onResetCustomHeroes,
   onRefreshBoostStatus,
   onAddCustomGame,
+  onSetCustomGameLogo,
   onRemoveCustomGame,
   onImportPlaynite,
   availableUpdate,
@@ -583,6 +586,8 @@ export function SettingsView({
   const [exePath, setExePath] = useState("");
   const [heroUrl, setHeroUrl] = useState("");
   const [coverUrl, setCoverUrl] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [customLogoNotice, setCustomLogoNotice] = useState<string | null>(null);
   const [selectedIgdbGame, setSelectedIgdbGame] = useState<IgdbGameMetadata | null>(null);
   const [igdbResults, setIgdbResults] = useState<IgdbGameMetadata[]>([]);
   const [igdbSearching, setIgdbSearching] = useState(false);
@@ -756,7 +761,7 @@ export function SettingsView({
     }
   };
 
-  const handleBrowseImage = async (target: "hero" | "cover") => {
+  const handleBrowseImage = async (target: "hero" | "cover" | "logo") => {
     const selected = await open({
       multiple: false,
       title: "Sélectionner une image",
@@ -764,7 +769,33 @@ export function SettingsView({
     });
     if (typeof selected === "string" && selected) {
       if (target === "hero") setHeroUrl(selected);
-      else setCoverUrl(selected);
+      else if (target === "cover") setCoverUrl(selected);
+      else setLogoUrl(selected);
+    }
+  };
+
+  const handleBrowseExistingGameLogo = async (gameId: string) => {
+    try {
+      const selected = await open({
+        multiple: false,
+        title: pick("Choisir le logo du jeu", "Choose game logo"),
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
+      });
+      if (typeof selected === "string" && selected) {
+        await onSetCustomGameLogo(gameId, selected);
+        setCustomLogoNotice(null);
+      }
+    } catch (error) {
+      setCustomLogoNotice(String(error));
+    }
+  };
+
+  const handleClearExistingGameLogo = async (gameId: string) => {
+    try {
+      await onSetCustomGameLogo(gameId, null);
+      setCustomLogoNotice(null);
+    } catch (error) {
+      setCustomLogoNotice(String(error));
     }
   };
 
@@ -784,11 +815,12 @@ export function SettingsView({
     }
     setAddingGame(true);
     try {
-      await onAddCustomGame(gameName, exePath, heroUrl, coverUrl, selectedIgdbGame);
+      await onAddCustomGame(gameName, exePath, heroUrl, coverUrl, selectedIgdbGame, logoUrl);
       setGameName("");
       setExePath("");
       setHeroUrl("");
       setCoverUrl("");
+      setLogoUrl("");
       setSelectedIgdbGame(null);
       setIgdbResults([]);
       setIgdbSearchNotice(null);
@@ -3228,6 +3260,14 @@ export function SettingsView({
                           <button type="button" onClick={() => void handleBrowseImage("cover")} className="flex h-9 w-10 flex-none items-center justify-center rounded-xl bg-white/[0.07] text-white/65 hover:bg-white/[0.12]"><FolderOpen className="h-3.5 w-3.5" /></button>
                         </div>
                       </label>
+                      <label className="flex flex-col gap-1.5 sm:col-span-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-white/40">{pick("Logo du jeu (idéalement transparent)", "Game logo (transparent background recommended)")}</span>
+                        <div className="flex items-center gap-2">
+                          <input type="text" value={logoUrl} onChange={(event) => setLogoUrl(event.target.value)} placeholder={pick("URL ou image locale PNG, WebP…", "URL or local PNG, WebP image…")} className="min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2.5 text-[11px] text-white placeholder:text-white/25 outline-none focus:border-white/25" />
+                          <button type="button" onClick={() => void handleBrowseImage("logo")} title={pick("Choisir un logo", "Choose a logo")} className="flex h-9 w-10 flex-none items-center justify-center rounded-xl bg-white/[0.07] text-white/65 hover:bg-white/[0.12]"><ImageIcon className="h-3.5 w-3.5" /></button>
+                        </div>
+                        <span className="text-[10px] text-white/30">{pick("Le logo apparaît dans le bandeau principal. Sans logo ou si l’image est indisponible, le nom du jeu reste affiché.", "The logo appears in the main hero. If no logo is set or its image is unavailable, the game title is shown instead.")}</span>
+                      </label>
                     </div>
 
                     {formError && <p className="break-words text-xs text-amber-300">{formError}</p>}
@@ -3252,6 +3292,7 @@ export function SettingsView({
                         <div className="mt-0.5 text-[10px] text-white/35">{settings.custom_games.length} {pick("jeu(x) personnalisé(s)", "custom game(s)")}</div>
                       </div>
                     </div>
+                    {customLogoNotice && <p className="mb-3 break-words text-[11px] text-amber-200/80">{customLogoNotice}</p>}
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {settings.custom_games.map((cg) => (
                         <div key={cg.id} className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/[0.06] bg-black/15 p-3">
@@ -3266,9 +3307,19 @@ export function SettingsView({
                               {!!cg.igdb_genres?.length && <span className="truncate text-[9px] text-white/35">{cg.igdb_genres.slice(0, 2).join(" · ")}</span>}
                             </div>
                           </div>
-                          <button type="button" onClick={() => void onRemoveCustomGame(cg.id)} title={pick("Supprimer", "Remove")} className="flex h-8 w-8 flex-none items-center justify-center rounded-full text-white/35 transition hover:bg-rose-400/10 hover:text-rose-200">
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex flex-none items-center gap-1">
+                            <button type="button" onClick={() => void handleBrowseExistingGameLogo(cg.id)} title={cg.logo_url ? pick("Modifier le logo", "Change logo") : pick("Ajouter un logo", "Add logo")} className="flex h-8 w-8 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.08] hover:text-white">
+                              <ImageIcon className="h-3.5 w-3.5" />
+                            </button>
+                            {cg.logo_url && (
+                              <button type="button" onClick={() => void handleClearExistingGameLogo(cg.id)} title={pick("Retirer le logo personnalisé", "Remove custom logo")} className="flex h-8 w-8 items-center justify-center rounded-full text-white/35 transition hover:bg-white/[0.08] hover:text-white">
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <button type="button" onClick={() => void onRemoveCustomGame(cg.id)} title={pick("Supprimer", "Remove")} className="flex h-8 w-8 items-center justify-center rounded-full text-white/35 transition hover:bg-rose-400/10 hover:text-rose-200">
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
