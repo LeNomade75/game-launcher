@@ -216,7 +216,10 @@ export function useGamepadNavigation(enabled: boolean, onMenu: () => void) {
           previous.set(index, down);
         }
 
-        // Right stick scrolls the active page independently of left-stick navigation.\n        scrollWithRightStick(pad.axes[3] ?? 0);\n\n        let direction: Direction | null = null;
+        // Right stick scrolls the active page independently of left-stick navigation.
+        scrollWithRightStick(pad.axes[3] ?? 0);
+
+        let direction: Direction | null = null;
         if (pressed(12)) direction = "up";
         else if (pressed(13)) direction = "down";
         else if (pressed(14)) direction = "left";
