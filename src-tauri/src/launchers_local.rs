@@ -1855,6 +1855,7 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
     games.extend(scan_rockstar_games());
     games.extend(scan_recomp_games());
     games.extend(scan_xbox_games());
+    games.extend(scan_roblox_games());
     games
 }
 
@@ -2101,6 +2102,18 @@ pub fn launch_external_launcher_game(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_roblox_is_registered_as_external_launcher() {
+        assert!(is_external_launcher_source("roblox"));
+        assert!(is_external_launcher_id("roblox_player"));
+        assert_eq!(
+            known_external_process_names("roblox_player", "Roblox"),
+            &["robloxplayerbeta.exe", "windows10universal.exe", "robloxplayer", "sober"]
+        );
+        assert!(get_external_game_details("roblox").is_some());
+        assert!(curated_external_artwork("roblox", "Roblox").is_some());
+    }
 
     #[test]
     fn test_parse_riot_client_installs_json() {
