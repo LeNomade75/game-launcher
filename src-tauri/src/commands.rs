@@ -977,11 +977,14 @@ pub fn stop_game(
             .flatten();
 
         for (pid, proc_info) in sys.processes() {
-            let process_path = proc_info.exe().map(|exe| normalize_win_path(&exe.to_string_lossy()));
+            let process_executable = proc_info.exe();
+            let process_path = process_executable
+                .map(|exe| normalize_win_path(&exe.to_string_lossy()));
             let process_name = proc_info.name().to_string_lossy().trim().to_ascii_lowercase();
-            let process_file_name = process_path
-                .as_deref()
-                .and_then(|path| Path::new(path).file_name())
+            // Derive the basename before path normalization: on macOS, backslashes
+            // are not native separators and Path::file_name would otherwise fail.
+            let process_file_name = process_executable
+                .and_then(|exe| exe.file_name())
                 .map(|name| name.to_string_lossy().to_ascii_lowercase());
             let by_executable = process_path.as_deref() == Some(norm_exe.as_str())
                 || (fname.is_some() && fname == process_file_name);
@@ -989,10 +992,10 @@ pub fn stop_game(
             let by_app_executable = app_executable
                 .as_ref()
                 .map(|(expected_name, expected_path)| {
-                    let by_path = proc_info.exe()
-                        .and_then(|path| fs::canonicalize(path).ok())
-                        .as_ref() == Some(expected_path);
-                    let by_name = proc_info.exe().is_none() && process_name == *expected_name;
+                    let canonical_process_path = process_executable
+                        .and_then(|path| fs::canonicalize(path).ok());
+                    let by_path = canonical_process_path.as_ref() == Some(expected_path);
+                    let by_name = canonical_process_path.is_none() && process_name == *expected_name;
                     by_path || by_name
                 })
                 .unwrap_or(false);
