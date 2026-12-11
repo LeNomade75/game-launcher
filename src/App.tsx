@@ -65,6 +65,7 @@ export default function App() {
     right_list_count: 6,
     glass_intensity: "normal",
     hero_vignette: "normal",
+    shuffle_hero_on_reselect: true,
     reduced_motion: false,
     default_sort: "recent",
     hide_unplayed_quick: false,
@@ -108,14 +109,23 @@ export default function App() {
   if (nav.cur !== viewMode) {
     setNav({ cur: viewMode, instant: nav.cur !== "hero" && viewMode !== "hero" });
   }
+  const prevSelectedGameRef = useRef<string | null>(null);
   useEffect(() => {
     const from = prevViewRef.current;
     if (from !== viewMode) {
       dlog("nav", `view ${from} -> ${viewMode}`, { settingsTab });
       watchFrames(`${from}->${viewMode}`);
+      if (
+        from !== "hero" &&
+        viewMode === "hero" &&
+        prevSelectedGameRef.current === selectedGameId
+      ) {
+        setHeroSelectionNonce((n) => n + 1);
+      }
       prevViewRef.current = viewMode;
     }
-  }, [viewMode, settingsTab]);
+    prevSelectedGameRef.current = selectedGameId;
+  }, [viewMode, settingsTab, selectedGameId]);
   useEffect(() => {
     dlog("nav", `settingsTab = ${settingsTab}`);
   }, [settingsTab]);
@@ -1108,6 +1118,7 @@ export default function App() {
           )}
           reducedMotion={settings.reduced_motion ?? false}
           selectionNonce={heroSelectionNonce}
+          shuffleOnReselect={settings.shuffle_hero_on_reselect ?? true}
         />
 
         {/* Left Navigation Dock */}
