@@ -580,7 +580,14 @@ fn load_launcher_installed_fallback(
 pub fn scan_epic_games() -> Vec<Game> {
     #[cfg(target_os = "linux")]
     if detect_epic_data_path().is_none() {
-        return crate::heroic_local::scan_heroic_epic_games();
+        let mut games = scan_native_linux_games();
+        let known: HashSet<String> = games.iter().map(|g| g.id.clone()).collect();
+        games.extend(
+            crate::heroic_local::scan_heroic_epic_games()
+                .into_iter()
+                .filter(|g| !known.contains(&g.id)),
+        );
+        return games;
     }
     let mut games = Vec::new();
     let mut catalog = HashMap::new();
@@ -611,6 +618,146 @@ pub fn scan_epic_games() -> Vec<Game> {
 
     games
 }
+
+/// Data dir of the native Epic Games Launcher for Linux (AppImage).
+#[cfg(target_os = "linux")]
+pub fn native_linux_dir() -> Option<PathBuf> {
+    let dir = crate::platform::xdg_data_home()?.join("com.epicgames.eglv2");
+    dir.join("installations.jsonl").is_file().then_some(dir)
+}
+
+/// Games installed by the native Linux launcher. `installations.jsonl` is an
+/// append-only log: the last record per installation wins.
+#[cfg(target_os = "linux")]
+fn scan_native_linux_games() -> Vec<Game> {
+    let Some(dir) = native_linux_dir() else {
+        return Vec::new();
+    };
+    let Ok(raw) = fs::read_to_string(dir.join("installations.jsonl")) else {
+        return Vec::new();
+    };
+    let mut latest: Vec<(String, serde_json::Value)> = Vec::new();
+    for line in raw.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(id) = v.get("installationId").and_then(|x| x.as_str()) else {
+            continue;
+        };
+        match latest.iter_mut().find(|(k, _)| k == id) {
+            Some(slot) => slot.1 = v,
+            None => latest.push((id.to_string(), v)),
+        }
+    }
+
+    let cache = dir.join("cache/prod");
+    let catalog = fs::read(cache.join("catalog-cache.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("items").and_then(|i| i.as_object()).cloned())
+        .map(|items| {
+            let list: Vec<serde_json::Value> = items
+                .into_values()
+                .filter_map(|i| i.get("item").cloned())
+                .collect();
+            parse_epic_catalog_json(&serde_json::to_vec(&list).unwrap_or_default())
+        })
+        .unwrap_or_default();
+    let mut titles: HashMap<String, String> = HashMap::new();
+    if let Ok(accounts) = fs::read_dir(cache.join("account")) {
+        for acc in accounts.flatten() {
+            let Ok(b) = fs::read(acc.path().join("library-cache.json")) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else {
+                continue;
+            };
+            for it in v.get("items").and_then(|i| i.as_array()).into_iter().flatten() {
+                if let (Some(app), Some(t)) = (
+                    it.pointer("/appId/appName").and_then(|x| x.as_str()),
+                    it.get("title").and_then(|x| x.as_str()),
+                ) {
+                    titles.insert(app.to_string(), t.to_string());
+                }
+            }
+        }
+    }
+
+    let product_art = fs::read(cache.join("product-art-cache.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("entries").cloned());
+
+    let text = |v: &serde_json::Value, k: &str| {
+        v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
+    };
+    let mut games = Vec::new();
+    for (id, v) in latest.iter().map(|(k, v)| (k.as_str(), v)) {
+        let (install, app, namespace, item_id) = (
+            text(v, "dir"),
+            text(v, "artifactId"),
+            text(v, "namespace"),
+            text(v, "itemId"),
+        );
+        let complete = v.get("complete").and_then(|x| x.as_bool()).unwrap_or(false);
+        let has_version = !text(v, "version").is_empty();
+        if app.is_empty() || install.is_empty() || !(complete || has_version) {
+            continue;
+        }
+        if !Path::new(&install).exists() {
+            continue;
+        }
+        let size = fs::read(dir.join("cache/manifest-summaries").join(format!("{id}.json")))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|s| s.get("installSize").and_then(|x| x.as_u64()))
+            .unwrap_or(0);
+        let launch = text(v, "launchExecutable");
+        let exe = (!launch.is_empty())
+            .then(|| Path::new(&install).join(launch).to_string_lossy().to_string())
+            .filter(|p| Path::new(p).exists());
+        let cat = catalog
+            .get(&item_id)
+            .or_else(|| catalog.get(&item_id.to_ascii_lowercase()));
+        let name = titles.get(&app).cloned().unwrap_or_else(|| app.clone());
+        let art = product_art.as_ref().and_then(|e| {
+            let slug: String = name
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_lowercase())
+                .collect();
+            e.as_object()?
+                .iter()
+                .find(|(k, _)| k.rsplit(':').next().map(|s| s.replace('-', "")) == Some(slug.clone()))
+                .and_then(|(_, v)| v.get("art").cloned())
+        });
+        let art_url = |k: &str| art.as_ref().and_then(|a| a.get(k)).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let pick = |c: Option<&String>, fallback: String| match c {
+            Some(c) if !c.is_empty() => c.clone(),
+            _ => fallback,
+        };
+        games.push(Game {
+            id: format!("epic_{app}"),
+            appid: Some(format!("{namespace}:{item_id}:{app}")),
+            name,
+            source: "epic".to_string(),
+            size_on_disk: size,
+            last_played: 0,
+            playtime_minutes: 0,
+            playtime_2weeks_minutes: 0,
+            exe_path: exe,
+            install_dir: Some(install),
+            hero_url: pick(cat.map(|c| &c.hero_url), art_url("landscapeUrl")),
+            logo_url: pick(cat.map(|c| &c.logo_url), art_url("logoUrl")),
+            cover_url: pick(cat.map(|c| &c.cover_url), art_url("portraitUrl")),
+            icon_url: pick(cat.map(|c| &c.icon_url), art_url("portraitUrl")),
+            is_favorite: false,
+            tag: "Epic".to_string(),
+        });
+    }
+    games
+}
+
 
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn epic_launch_uri(appid: &str) -> String {
