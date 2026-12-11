@@ -11,7 +11,7 @@ const OS_LABELS: Record<string, string> = {
   linux: "Linux",
 };
 
-/** Settings → Plugins: optional launcher integrations, all off by default. */
+/** Settings → Plugins: Prism is enabled by default; other integrations are opt-in. */
 export function PluginsPanel({ onPluginsChanged }: { onPluginsChanged: () => void }) {
   const { pick } = useI18n();
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
@@ -89,11 +89,11 @@ export function PluginsPanel({ onPluginsChanged }: { onPluginsChanged: () => voi
           </div>
           <div className="text-xs text-white/50 mt-0.5 max-w-2xl">
             {pick(
-              "Chaque plugin ajoute les jeux d'un autre launcher à votre bibliothèque. Tous sont désactivés par défaut : activez seulement ceux que vous utilisez.",
-              "Each plugin adds games from another launcher to your library. All are off by default: turn on only the ones you use.",
-              "Cada plugin añade a tu biblioteca los juegos de otro launcher. Todos vienen desactivados: activa solo los que uses.",
-              "Jedes Plugin fügt Spiele aus einem anderen Launcher zu deiner Bibliothek hinzu. Alle sind standardmäßig aus: aktiviere nur die, die du nutzt.",
-              "Każdy plugin dodaje do biblioteki gry z innego launchera. Wszystkie są domyślnie wyłączone: włącz tylko te, których używasz."
+              "Prism Launcher est activé par défaut. Les autres plugins sont désactivés jusqu'à ce que vous les activiez.",
+              "Prism Launcher is enabled by default. Other plugins stay off until you turn them on.",
+              "Prism Launcher está activado por defecto. Los demás plugins permanecen desactivados hasta que los actives.",
+              "Prism Launcher ist standardmäßig aktiviert. Andere Plugins bleiben aus, bis du sie einschaltest.",
+              "Prism Launcher jest domyślnie włączony. Pozostałe pluginy są wyłączone, dopóki ich nie aktywujesz."
             )}
           </div>
         </div>
