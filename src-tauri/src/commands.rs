@@ -259,7 +259,10 @@ fn normalize_game_title(name: &str) -> String {
 
 fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
     game_id.parse::<u32>().is_ok()
-        || source.map(|value| value.eq_ignore_ascii_case("steam")).unwrap_or(false)
+        || game_id.starts_with("playnite_")
+        || source.map(|value| {
+            value.eq_ignore_ascii_case("steam") || value.eq_ignore_ascii_case("playnite")
+        }).unwrap_or(false)
 }
 
 fn directory_size_bytes(path: &Path) -> u64 {
