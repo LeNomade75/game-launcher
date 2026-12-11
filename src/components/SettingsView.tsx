@@ -1163,7 +1163,7 @@ export function SettingsView({
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div>
                       <div className="text-sm font-semibold text-white">{pick("Stockage des disques", "Disk storage")}</div>
-                      <div className="mt-1 text-xs text-white/45">{pick("Jeux détectés, espace utilisé hors jeux et espace libre par volume.", "Detected games, non-game usage and free space per volume.")}</div>
+                      <div className="mt-1 text-xs text-white/45">{pick("Jeux détectés, estimation de l'espace hors jeux et espace libre par volume.", "Detected games, estimated non-game usage and free space per volume.")}</div>
                     </div>
                     <button type="button" disabled={storageLoading} onClick={() => {
                       setStorageLoading(true); setStorageError(null);
