@@ -1441,7 +1441,7 @@ pub fn update_preferences(
     settings.minimize_on_launch = preferences.minimize_on_launch;
     settings.process_poll_secs = preferences.process_poll_secs.clamp(2, 15);
     settings.language = match preferences.language.trim().to_ascii_lowercase().as_str() {
-        "en" | "es" | "de" | "fr" => preferences.language.trim().to_ascii_lowercase(),
+        "en" | "es" | "de" | "fr" | "pl" => preferences.language.trim().to_ascii_lowercase(),
         _ => "fr".to_string(),
     };
     save_settings_to_disk(&app, &settings)?;
