@@ -1775,7 +1775,7 @@ export function StorageBreakdownDonut({
                 className="block h-full rounded-full bg-white shadow-sm"
                 initial={false}
                 animate={{ x: zoomGames ? "100%" : "0%" }}
-                transition={{ duration: 0.35, ease: CALM }}
+                transition={{ duration: 0.35, ease: BACK }}
               />
             </span>
             <button
