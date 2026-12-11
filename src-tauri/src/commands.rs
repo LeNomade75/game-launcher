@@ -224,6 +224,29 @@ pub fn get_epic_path() -> Option<String> {
     detect_epic_data_path().map(|p| p.to_string_lossy().to_string())
 }
 
+#[derive(serde::Serialize)]
+pub struct LauncherDiagnostics {
+    report: crate::diagnostics::DiagnosticsReport,
+    text: String,
+}
+
+fn collect_diagnostics() -> LauncherDiagnostics {
+    let mut games = scan_steam_games();
+    games.extend(scan_epic_games());
+    games.extend(scan_other_launcher_games());
+    let report = crate::diagnostics::build_report(&games);
+    let text = crate::diagnostics::render_text(&report);
+    LauncherDiagnostics { report, text }
+}
+
+#[tauri::command]
+pub fn get_launcher_diagnostics() -> LauncherDiagnostics { collect_diagnostics() }
+
+#[tauri::command]
+pub fn export_launcher_diagnostics(path: String) -> Result<(), String> {
+    fs::write(&path, collect_diagnostics().text).map_err(|e| e.to_string())
+}
+
 fn normalize_game_title(name: &str) -> String {
     name.chars()
         .filter(|c| c.is_ascii_alphanumeric())

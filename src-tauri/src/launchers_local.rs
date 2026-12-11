@@ -982,6 +982,349 @@ fn scan_ea_games() -> Vec<Game> {
    6. Xbox / Microsoft Store (C..F:\XboxGames\*\Content\MicrosoftGame.Config)
    ------------------------------------------------------------------------- */
 
+/* -------------------------------------------------------------------------
+   Rockstar Games Launcher (HKLM\SOFTWARE\WOW6432Node\Rockstar Games\<title>)
+   ------------------------------------------------------------------------- */
+
+/// Rockstar's launcher folder, from its own registry key.
+#[cfg(target_os = "windows")]
+fn find_rockstar_launcher_exe() -> Option<PathBuf> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    [r"SOFTWARE\WOW6432Node\Rockstar Games\Launcher", r"SOFTWARE\Rockstar Games\Launcher"]
+        .iter()
+        .filter_map(|k| hklm.open_subkey(k).ok())
+        .filter_map(|k| k.get_value::<String, _>("InstallFolder").ok())
+        .map(|dir| Path::new(dir.trim()).join("Launcher.exe"))
+        .find(|p| p.is_file())
+}
+
+/// Steam store id of Rockstar titles: their art (Steam CDN) and store page
+/// (description, screenshots) come from there.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn rockstar_steam_appid(title: &str) -> Option<&'static str> {
+    let t = title.to_ascii_lowercase();
+    Some(if t.contains("grand theft auto v") || t == "gtav" {
+        "271590"
+    } else if t.contains("red dead redemption 2") {
+        "1174180"
+    } else if t.contains("red dead redemption") {
+        "2668510"
+    } else if t.contains("l.a. noire") || t.contains("la noire") {
+        "110800"
+    } else if t.contains("max payne 3") {
+        "204100"
+    } else if t.contains("grand theft auto iv") {
+        "12210"
+    } else if t.contains("bully") {
+        "12200"
+    } else {
+        return None;
+    })
+}
+
+/// The real game binary for well-known titles (their folders also hold
+/// stubs, BattlEye loaders and language pickers).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn rockstar_game_exe(dir: &Path, title: &str) -> Option<String> {
+    let t = title.to_ascii_lowercase();
+    let known: &[&str] = if t.contains("grand theft auto v") || t == "gtav" {
+        &["GTA5_Enhanced.exe", "GTA5.exe", "PlayGTAV.exe"]
+    } else if t.contains("red dead redemption 2") {
+        &["RDR2.exe"]
+    } else if t.contains("red dead redemption") {
+        &["RDR.exe"]
+    } else if t.contains("l.a. noire") || t.contains("la noire") {
+        &["LANoire.exe"]
+    } else if t.contains("max payne 3") {
+        &["MaxPayne3.exe"]
+    } else if t.contains("bully") {
+        &["Bully.exe"]
+    } else {
+        &[]
+    };
+    known
+        .iter()
+        .map(|exe| dir.join(exe))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().to_string())
+        .or_else(|| find_main_exe_in_dir(dir, title))
+}
+
+#[cfg(target_os = "windows")]
+fn scan_rockstar_games() -> Vec<Game> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut out = Vec::new();
+    let mut seen_dirs: HashSet<String> = HashSet::new();
+
+    for base in [r"SOFTWARE\WOW6432Node\Rockstar Games", r"SOFTWARE\Rockstar Games"] {
+        let Ok(root) = hklm.open_subkey(base) else {
+            continue;
+        };
+        for title in root.enum_keys().flatten() {
+            let lower = title.to_ascii_lowercase();
+            if lower == "launcher" || lower.contains("social club") || lower.contains("launcher") {
+                continue;
+            }
+            let Ok(sub) = root.open_subkey(&title) else {
+                continue;
+            };
+            let Ok(dir) = sub.get_value::<String, _>("InstallFolder") else {
+                continue;
+            };
+            let clean_dir = dir.trim().trim_end_matches(&['/', '\\'][..]).to_string();
+            let norm = clean_dir.to_ascii_lowercase();
+            // Steam / Epic copies also leave a key here; those stores list them already.
+            if clean_dir.is_empty()
+                || norm.contains("steamapps")
+                || norm.contains("epic games")
+                || !Path::new(&clean_dir).is_dir()
+                || !seen_dirs.insert(norm)
+            {
+                continue;
+            }
+            let slug = slugify(&title);
+            let steam_id = rockstar_steam_appid(&title);
+            let cdn = |file: &str| {
+                steam_id
+                    .map(|id| format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/{file}"))
+                    .unwrap_or_default()
+            };
+            out.push(Game {
+                id: format!("rockstar_{slug}"),
+                // The Steam id makes the game sheet load the store page.
+                appid: Some(steam_id.map(str::to_string).unwrap_or(slug)),
+                exe_path: rockstar_game_exe(Path::new(&clean_dir), &title),
+                name: title,
+                source: "rockstar".to_string(),
+                size_on_disk: dir_size_quick(Path::new(&clean_dir)),
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                install_dir: Some(clean_dir),
+                hero_url: cdn("library_hero.jpg"),
+                logo_url: cdn("logo.png"),
+                cover_url: cdn("library_600x900.jpg"),
+                icon_url: cdn("capsule_231x87.jpg"),
+                is_favorite: false,
+                tag: "Rockstar".to_string(),
+            });
+        }
+    }
+    out
+}
+
+#[cfg(not(target_os = "windows"))]
+fn scan_rockstar_games() -> Vec<Game> {
+    Vec::new()
+}
+
+/* -------------------------------------------------------------------------
+   RecompLauncher (PC recomps: Zelda 64: Recompiled, …). Its library.json in
+   <data dir>/com.recomplauncher.app lists each installed game's folder and
+   program. Windows, macOS and Linux (incl. Flatpak).
+   ------------------------------------------------------------------------- */
+
+/// RecompLauncher data folders: the standard one, then the Flatpak one.
+fn recomp_data_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(target_os = "windows")]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(appdata).join("com.recomplauncher.app"));
+    }
+    if let Some(home) = crate::platform::home_dir() {
+        #[cfg(target_os = "macos")]
+        dirs.push(home.join("Library/Application Support/com.recomplauncher.app"));
+        #[cfg(target_os = "linux")]
+        {
+            let data = std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".local/share"));
+            dirs.push(data.join("com.recomplauncher.app"));
+            dirs.push(home.join(".var/app/com.recomplauncher.RecompLauncher/data/com.recomplauncher.app"));
+        }
+        let _ = &home;
+    }
+    if let Some(exe) = find_recomp_launcher() {
+        // Portable mode keeps its data beside the launcher.
+        if let Some(dir) = exe.parent() {
+            dirs.push(dir.join("data"));
+        }
+    }
+    dirs.into_iter().filter(|d| d.join("library.json").is_file()).collect()
+}
+
+/// The launcher itself, to start games through it (`--play <id>`) so its play
+/// time, save backups and quick menu keep working.
+fn find_recomp_launcher() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut candidates = Vec::new();
+        for (hive, key) in [
+            (HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ] {
+            let Ok(root) = RegKey::predef(hive).open_subkey(key) else {
+                continue;
+            };
+            for name in root.enum_keys().flatten() {
+                let Ok(sub) = root.open_subkey(&name) else { continue };
+                let display: String = sub.get_value("DisplayName").unwrap_or_default();
+                if !display.to_ascii_lowercase().contains("recomplauncher") {
+                    continue;
+                }
+                if let Ok(icon) = sub.get_value::<String, _>("DisplayIcon") {
+                    candidates.push(PathBuf::from(icon.split(',').next().unwrap_or("").trim_matches('"')));
+                }
+                if let Ok(dir) = sub.get_value::<String, _>("InstallLocation") {
+                    let dir = PathBuf::from(dir.trim_matches('"'));
+                    candidates.push(dir.join("recomplauncher.exe"));
+                    candidates.push(dir.join("RecompLauncher.exe"));
+                }
+            }
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let dir = PathBuf::from(local).join("RecompLauncher");
+            candidates.push(dir.join("recomplauncher.exe"));
+            candidates.push(dir.join("RecompLauncher.exe"));
+        }
+        candidates.into_iter().find(|p| p.is_file())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let apps = [PathBuf::from("/Applications/RecompLauncher.app")]
+            .into_iter()
+            .chain(crate::platform::home_dir().map(|h| h.join("Applications/RecompLauncher.app")));
+        for app in apps {
+            let Ok(entries) = fs::read_dir(app.join("Contents/MacOS")) else { continue };
+            if let Some(bin) = entries.flatten().map(|e| e.path()).find(|p| p.is_file()) {
+                return Some(bin);
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "linux")]
+    {
+        ["recomplauncher", "recomp-launcher", "RecompLauncher"]
+            .iter()
+            .find_map(|b| crate::platform::which(b))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    None
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct RecompLibrary {
+    installed: std::collections::BTreeMap<String, RecompInstalled>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct RecompInstalled {
+    id: String,
+    name: String,
+    game: String,
+    path: PathBuf,
+    exe: Option<PathBuf>,
+    size: u64,
+    played_secs: u64,
+    last_played: u64,
+    cover_file: Option<PathBuf>,
+    hero_file: Option<PathBuf>,
+    logo_file: Option<PathBuf>,
+    icon_file: Option<PathBuf>,
+}
+
+/// Games listed in one library.json (`data_dir` resolves the player's own pictures).
+fn parse_recomp_library(raw: &str, data_dir: &Path) -> Vec<Game> {
+    let Ok(lib) = serde_json::from_str::<RecompLibrary>(raw) else {
+        return Vec::new();
+    };
+    let picture = |p: &Option<PathBuf>| -> String {
+        p.as_ref()
+            .map(|p| if p.is_absolute() { p.clone() } else { data_dir.join(p) })
+            .filter(|p| p.is_file())
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default()
+    };
+    lib.installed
+        .into_iter()
+        .filter(|(_, g)| g.path.is_dir())
+        .map(|(key, g)| {
+            let id = if g.id.is_empty() { key } else { g.id.clone() };
+            // "Show Game Names": the original game's name when the launcher knows it.
+            let name = if !g.game.trim().is_empty() { g.game.clone() } else { g.name.clone() };
+            Game {
+                id: format!("recomp_{id}"),
+                appid: Some(id),
+                name,
+                source: "recomp".to_string(),
+                size_on_disk: g.size,
+                last_played: g.last_played,
+                playtime_minutes: g.played_secs / 60,
+                playtime_2weeks_minutes: 0,
+                exe_path: g.exe.as_ref().map(|e| g.path.join(e).to_string_lossy().to_string()),
+                install_dir: Some(g.path.to_string_lossy().to_string()),
+                hero_url: picture(&g.hero_file),
+                logo_url: picture(&g.logo_file),
+                cover_url: picture(&g.cover_file),
+                icon_url: picture(&g.icon_file),
+                is_favorite: false,
+                tag: "Recomp".to_string(),
+            }
+        })
+        .collect()
+}
+
+fn scan_recomp_games() -> Vec<Game> {
+    let mut seen = HashSet::new();
+    recomp_data_dirs()
+        .into_iter()
+        .flat_map(|dir| {
+            fs::read_to_string(dir.join("library.json"))
+                .map(|raw| parse_recomp_library(&raw, &dir))
+                .unwrap_or_default()
+        })
+        .filter(|g| seen.insert(g.id.clone()))
+        .collect()
+}
+
+/// Through RecompLauncher when it is installed, else the game's own program.
+fn launch_recomp_game(appid: &str, exe_path: Option<&str>, extra: &[&str]) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let flatpak = !Path::new("/.flatpak-info").exists()
+        && crate::platform::which("flatpak").is_some()
+        && crate::platform::home_dir()
+            .map(|h| h.join(".var/app/com.recomplauncher.RecompLauncher").is_dir())
+            .unwrap_or(false);
+    #[cfg(not(target_os = "linux"))]
+    let flatpak = false;
+
+    let mut cmd = if let Some(launcher) = find_recomp_launcher() {
+        let mut c = Command::new(launcher);
+        c.args(["--play", appid]);
+        c
+    } else if flatpak {
+        let mut c = Command::new("flatpak");
+        c.args(["run", "com.recomplauncher.RecompLauncher", "--play", appid]);
+        c
+    } else {
+        let exe = exe_path
+            .filter(|p| Path::new(p).is_file())
+            .ok_or_else(|| "RecompLauncher et le jeu introuvables".to_string())?;
+        let mut c = Command::new(exe);
+        if let Some(dir) = Path::new(exe).parent() {
+            c.current_dir(dir);
+        }
+        c
+    };
+    cmd.args(extra)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Impossible de lancer le recomp: {e}"))
+}
+
+
 fn extract_xml_attr(tag: &str, attr: &str) -> Option<String> {
     let needle = format!(r#"{attr}=""#);
     let idx = tag.find(&needle)?;
@@ -1239,6 +1582,8 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
     games.extend(scan_ubisoft_games());
     games.extend(scan_gog_games());
     games.extend(scan_ea_games());
+    games.extend(scan_rockstar_games());
+    games.extend(scan_recomp_games());
     games.extend(scan_xbox_games());
     games
 }
@@ -1246,7 +1591,7 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
 pub fn is_external_launcher_source(source: &str) -> bool {
     matches!(
         source,
-        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "xbox"
+        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox"
     )
 }
 
@@ -1256,6 +1601,8 @@ pub fn is_external_launcher_id(id: &str) -> bool {
         || id.starts_with("ubisoft_")
         || id.starts_with("gog_")
         || id.starts_with("ea_")
+        || id.starts_with("rockstar_")
+        || id.starts_with("recomp_")
         || id.starts_with("xbox_")
 }
 
@@ -1345,6 +1692,28 @@ pub fn launch_external_launcher_game(
             ])
             .spawn()
             .map_err(|e| format!("Impossible de lancer Riot ({product}): {e}"))?;
+        return Ok(());
+    }
+
+    if source == "recomp" {
+        let appid = id.strip_prefix("recomp_").unwrap_or(id);
+        return launch_recomp_game(appid, exe_path, &extra_tokens);
+    }
+
+    if source == "rockstar" {
+        let install_dir = exe_path.and_then(|e| Path::new(e).parent());
+        #[cfg(target_os = "windows")]
+        if let (Some(launcher), Some(dir)) = (find_rockstar_launcher_exe(), install_dir) {
+            let mut cmd = Command::new(&launcher);
+            cmd.arg("-launchTitleInFolder").arg(dir);
+            if !extra_tokens.is_empty() { cmd.args(&extra_tokens); }
+            cmd.spawn().map_err(|e| format!("Impossible de lancer le Rockstar Games Launcher: {e}"))?;
+            return Ok(());
+        }
+        let exe = exe_path.filter(|p| Path::new(p).is_file()).ok_or_else(|| "Jeu Rockstar introuvable".to_string())?;
+        let mut cmd = Command::new(exe);
+        if let Some(dir) = install_dir { cmd.current_dir(dir); }
+        cmd.args(&extra_tokens).spawn().map_err(|e| format!("Impossible de lancer {exe}: {e}"))?;
         return Ok(());
     }
 

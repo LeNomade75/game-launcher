@@ -27,6 +27,8 @@ import type {
 } from "../types";
 import { getActiveLanguage, LOCALE_BY_LANG, pickText } from "./i18n";
 
+export interface LauncherDiagnostics { report: unknown; text: string; }
+
 export interface UpdateCheckResult {
   current_version: string;
   latest_version: string;
@@ -71,6 +73,8 @@ export const api = {
     invoke<SaveManagerCommandResult>("save_manager_run", { action, gameName: gameName ?? null }),
   getSteamPath: () => invoke<string | null>("get_steam_path"),
   getEpicPath: () => invoke<string | null>("get_epic_path"),
+  getLauncherDiagnostics: () => invoke<LauncherDiagnostics>("get_launcher_diagnostics"),
+  exportLauncherDiagnostics: (path: string) => invoke<void>("export_launcher_diagnostics", { path }),
   getGames: () => invoke<Game[]>("get_games"),
   getStorageOverview: () => invoke<StorageOverview>("get_storage_overview"),
   getPlaytimeAnalytics: () =>
