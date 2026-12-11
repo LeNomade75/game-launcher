@@ -73,6 +73,9 @@ pub struct CustomGame {
     /// Canonical executable path used for macOS process detection (the launch path can remain an .app bundle).
     #[serde(default)]
     pub process_path: Option<String>,
+    /// Optional transparent game logo used on the launcher hero.
+    #[serde(default)]
+    pub logo_url: Option<String>,
     pub hero_url: Option<String>,
     pub cover_url: Option<String>,
     pub last_played: u64,
