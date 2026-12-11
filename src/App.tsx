@@ -212,6 +212,7 @@ export default function App() {
         );
       }
     } catch (error) {
+      setUninstalledSteamLoaded(true);
       if (notify) showToast(`${pick("Erreur Steam", "Steam error")}: ${String(error)}`);
     } finally {
       setLoadingUninstalled(false);
@@ -232,6 +233,7 @@ export default function App() {
   const handleToggleShowUninstalled = useCallback(() => {
     const next = !showUninstalledSteam;
     setShowUninstalledSteam(next);
+    if (!next) setUninstalledSteamLoaded(false);
     try {
       localStorage.setItem("game_launcher_show_uninstalled_steam", next ? "1" : "0");
     } catch {
