@@ -1216,6 +1216,30 @@ export function SettingsView({
                         </div>
                       </div>;
                     })}
+                    <div className="rounded-2xl border border-white/[0.07] bg-black/[0.12] p-4 sm:p-5">
+                      <div className="mb-4">
+                        <h4 className="text-sm font-semibold text-white">{pick("Jeux installés sur cet ordinateur", "Games installed on this computer")}</h4>
+                        <p className="mt-1 text-xs text-white/40">{pick("Chaque jeu détecté et sa taille sur le disque.", "Every detected game and its disk size.")}</p>
+                      </div>
+                      {games.filter((game) => game.size_on_disk > 0).length === 0 ? (
+                        <p className="py-4 text-xs text-white/40">{pick("Aucune taille de jeu détectée pour le moment.", "No game sizes detected yet.")}</p>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+                          {[...games].filter((game) => game.size_on_disk > 0).sort((a, b) => b.size_on_disk - a.size_on_disk).map((game) => {
+                            const imageUrl = resolveImageSrc(game.icon_url || game.cover_url || game.hero_url);
+                            return <div key={game.id} className="flex min-w-0 items-center gap-3 rounded-xl px-2 py-2 transition hover:bg-white/[0.04]">
+                              {imageUrl ? (
+                                <img src={imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover bg-white/[0.06]" />
+                              ) : (
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/[0.07]"><Gamepad2 className="h-5 w-5 text-white/45" /></div>
+                              )}
+                              <span className="min-w-0 flex-1 truncate text-sm text-white/80">{game.name}</span>
+                              <span className="shrink-0 text-xs font-semibold tabular-nums text-white">{formatSize(game.size_on_disk)}</span>
+                            </div>;
+                          })}
+                        </div>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-white/45">
                       <span>{pick("Total attribué aux jeux détectés", "Total attributed to detected games")}</span>
                       <span className="font-semibold text-white/80 tabular-nums">{formatSize(storageOverview.total_games_bytes)}</span>
