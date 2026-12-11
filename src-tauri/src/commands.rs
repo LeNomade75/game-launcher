@@ -54,6 +54,97 @@ fn normalize_win_path(p: &str) -> String {
     p.replace('/', "\\").trim().to_ascii_lowercase()
 }
 
+/// Resolve the main executable declared by a macOS application bundle.
+///
+/// Enumerating every file in Contents/MacOS is not reliable: bundles may ship
+/// helper processes, crash handlers, and other binaries. CFBundleExecutable is
+/// the authoritative process name. plutil reads both XML and binary Info.plists.
+#[cfg(target_os = "macos")]
+fn macos_app_executable(app_path: &Path) -> Option<(String, PathBuf)> {
+    static CACHE: OnceLock<
+        Mutex<HashMap<String, (Option<SystemTime>, Option<(String, PathBuf)>)>>,
+    > = OnceLock::new();
+
+    let resolved_app_path = fs::canonicalize(app_path).unwrap_or_else(|_| app_path.to_path_buf());
+    let info_plist = resolved_app_path.join("Contents").join("Info.plist");
+    let modified = fs::metadata(&info_plist).and_then(|meta| meta.modified()).ok();
+    let cache_key = resolved_app_path.to_string_lossy().into_owned();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+    if let Ok(entries) = cache.lock() {
+        if let Some((cached_modified, cached_executable)) = entries.get(&cache_key) {
+            if *cached_modified == modified {
+                return cached_executable.clone();
+            }
+        }
+    }
+
+    let executable = Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleExecutable", "raw", "-o", "-"])
+        .arg(&info_plist)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|name| name.trim().to_string())
+        .filter(|name| {
+            !name.is_empty()
+                && Path::new(name).components().count() == 1
+                && !name.contains('/')
+                && !name.contains('\\')
+        })
+        .and_then(|name| {
+            let executable_path = resolved_app_path
+                .join("Contents")
+                .join("MacOS")
+                .join(&name);
+            fs::canonicalize(executable_path)
+                .ok()
+                .filter(|path| path.is_file())
+                .map(|path| (name.to_ascii_lowercase(), path))
+        });
+
+    if let Ok(mut entries) = cache.lock() {
+        entries.insert(cache_key, (modified, executable.clone()));
+    }
+    executable
+}
+
+/// Normalize a custom-game import once and persist the true process executable.
+/// The bundle remains the launch target; process_path is the canonical binary
+/// that sysinfo should report while the game is running.
+#[cfg(target_os = "macos")]
+fn resolve_custom_game_import_path(value: &str) -> Result<(String, Option<String>), String> {
+    let selected_path = Path::new(value);
+    let canonical_path = fs::canonicalize(selected_path)
+        .map_err(|error| format!("Impossible de résoudre le chemin du jeu : {error}"))?;
+
+    let is_app_bundle = canonical_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.eq_ignore_ascii_case("app"))
+        .unwrap_or(false);
+
+    if is_app_bundle {
+        if !canonical_path.is_dir() {
+            return Err("Le bundle .app sélectionné n'est pas un dossier valide.".to_string());
+        }
+        let (_, executable_path) = macos_app_executable(&canonical_path)
+            .ok_or_else(|| {
+                "Bundle .app invalide : CFBundleExecutable est absent ou son exécutable est introuvable dans Contents/MacOS.".to_string()
+            })?;
+        return Ok((
+            canonical_path.to_string_lossy().into_owned(),
+            Some(executable_path.to_string_lossy().into_owned()),
+        ));
+    }
+
+    let process_path = canonical_path
+        .is_file()
+        .then(|| canonical_path.to_string_lossy().into_owned());
+    Ok((canonical_path.to_string_lossy().into_owned(), process_path))
+}
+
 fn debug_log_path(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_local_data_dir().ok()?;
     fs::create_dir_all(&dir).ok()?;
@@ -432,7 +523,7 @@ pub fn launch_game(
         return Ok(());
     }
 
-    let path_str = exe_path.ok_or_else(|| "Chemin .exe manquant".to_string())?;
+    let path_str = exe_path.ok_or_else(|| "Chemin du jeu manquant".to_string())?;
     let path = Path::new(&path_str);
     if !path.exists() {
         return Err(format!("Exécutable introuvable: {path_str}"));
@@ -466,8 +557,29 @@ pub fn launch_game(
     } else {
         Command::new(path)
     };
-    #[cfg(not(target_os = "linux"))]
+    // macOS application bundles are directories, not executable files. Launch
+    // them through LaunchServices ("open -a") instead of spawning the .app path.
+    #[cfg(target_os = "macos")]
+    let is_app_bundle = path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("app"))
+        .unwrap_or(false);
+
+    #[cfg(target_os = "macos")]
+    let mut cmd = if is_app_bundle {
+        let mut command = Command::new("open");
+        command.arg("-a").arg(path);
+        if let Some(ref extra) = custom_args {
+            command.arg("--args").args(extra.split_whitespace());
+        }
+        command
+    } else {
+        Command::new(path)
+    };
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let mut cmd = Command::new(path);
+
     let working_dir = settings.custom_games.iter()
         .find(|g| g.id == id)
         .and_then(|g| g.working_dir.as_deref())
@@ -478,6 +590,11 @@ pub fn launch_game(
         cmd.current_dir(dir);
     }
     if let Some(ref extra) = custom_args {
+        #[cfg(target_os = "macos")]
+        if !is_app_bundle {
+            cmd.args(extra.split_whitespace());
+        }
+        #[cfg(not(target_os = "macos"))]
         cmd.args(extra.split_whitespace());
     }
     cmd.spawn()
@@ -507,7 +624,40 @@ const IGNORED_UTILITY_APPIDS: &[&str] = &[
 ];
 
 pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>) {
-    let settings = load_settings(app);
+    let mut settings = load_settings(app);
+    #[cfg(target_os = "macos")]
+    {
+        let mut settings_changed = false;
+        for game in &mut settings.custom_games {
+            let needs_resolution = game.process_path.as_deref()
+                .map(|path| !Path::new(path).is_file())
+                .unwrap_or(true);
+            if needs_resolution && Path::new(&game.exe_path).exists() {
+                if let Ok((launch_path, process_path)) = resolve_custom_game_import_path(&game.exe_path) {
+                    if game.exe_path != launch_path {
+                        game.exe_path = launch_path;
+                        settings_changed = true;
+                    }
+                    if game.process_path != process_path {
+                        game.process_path = process_path;
+                        settings_changed = true;
+                    }
+                }
+            } else if let Some(path) = game.process_path.as_deref() {
+                if let Ok(canonical) = fs::canonicalize(path) {
+                    let canonical = canonical.to_string_lossy().into_owned();
+                    if path != canonical {
+                        game.process_path = Some(canonical);
+                        settings_changed = true;
+                    }
+                }
+            }
+        }
+        if settings_changed {
+            let _ = save_settings_to_disk(app, &settings);
+        }
+    }
+
     let steam_games = scan_steam_games();
     let epic_games = scan_epic_games();
     let other_games = scan_other_launcher_games();
@@ -601,6 +751,21 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
         })
         .collect();
 
+    // Each macOS custom import stores the canonical main executable separately
+    // from its .app launch bundle, so this lookup requires no plist parsing.
+    #[cfg(target_os = "macos")]
+    let local_app_executables: Vec<(String, String, PathBuf)> = settings
+        .custom_games
+        .iter()
+        .filter_map(|game| {
+            let process_path = game.process_path.as_deref()?;
+            let path = PathBuf::from(process_path);
+            let canonical_path = fs::canonicalize(&path).unwrap_or(path);
+            let name = canonical_path.file_name()?.to_string_lossy().to_ascii_lowercase();
+            Some((game.id.clone(), name, canonical_path))
+        })
+        .collect();
+
     let steam_ids: HashSet<&str> = steam_games.iter().map(|g| g.id.as_str()).collect();
     let mut proc_entries: Vec<(u32, PathBuf)> = Vec::new();
     for (pid, proc_info) in sys.processes() {
@@ -689,6 +854,31 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
             if proc_path == *norm_exe || (fname.is_some() && *fname == proc_name) {
                 running_ids.insert(id.clone());
                 matched_pids.insert(pid_u32);
+            }
+        }
+    }
+
+    // Match .app games by their declared main executable, including processes
+    // whose executable path is unavailable to sysinfo on macOS.
+    #[cfg(target_os = "macos")]
+    for (pid, proc_info) in sys.processes() {
+        let process_name = proc_info.name().to_string_lossy().trim().to_ascii_lowercase();
+        let process_path = proc_info.exe().and_then(|path| fs::canonicalize(path).ok());
+
+        for (id, expected_name, expected_path) in &local_app_executables {
+            let by_path = process_path.as_ref() == Some(expected_path);
+            // Only fall back to the process name when sysinfo cannot provide a path
+            // and this executable name is unique among the configured .app bundles.
+            let name_is_unique = local_app_executables
+                .iter()
+                .filter(|(_, name, _)| name == expected_name)
+                .count() == 1;
+            let by_name = process_path.is_none()
+                && name_is_unique
+                && process_name == *expected_name;
+            if by_path || by_name {
+                running_ids.insert(id.clone());
+                matched_pids.insert(pid.as_u32());
             }
         }
     }
@@ -838,25 +1028,74 @@ pub fn stop_game(
         let resolved_exe = exe_path.or_else(|| {
             settings
                 .custom_games
-                .into_iter()
+                .iter()
                 .find(|g| g.id == id)
-                .map(|g| g.exe_path)
+                .map(|g| g.exe_path.clone())
         });
-        let path_str = resolved_exe.ok_or_else(|| "Chemin .exe introuvable".to_string())?;
+        let path_str = resolved_exe.ok_or_else(|| "Chemin du jeu introuvable".to_string())?;
         let norm_exe = normalize_win_path(&path_str);
         let fname = Path::new(&path_str)
             .file_name()
             .map(|n| n.to_string_lossy().to_ascii_lowercase());
+        #[cfg(target_os = "macos")]
+        let app_executable = settings.custom_games.iter()
+            .find(|game| game.id == id)
+            .and_then(|game| game.process_path.as_deref())
+            .and_then(|path| fs::canonicalize(path).ok())
+            .map(|path| {
+                let name = path.file_name()
+                    .map(|value| value.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default();
+                (name, path)
+            })
+            .or_else(|| {
+                Path::new(&path_str)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .filter(|ext| ext.eq_ignore_ascii_case("app"))
+                    .and_then(|_| macos_app_executable(Path::new(&path_str)))
+            });
+        #[cfg(target_os = "macos")]
+        let app_executable_name_is_unique = app_executable
+            .as_ref()
+            .map(|(expected_name, _)| {
+                settings.custom_games.iter()
+                    .filter_map(|game| game.process_path.as_deref())
+                    .filter_map(|path| Path::new(path).file_name())
+                    .filter(|name| name.to_string_lossy().eq_ignore_ascii_case(expected_name))
+                    .count() == 1
+            })
+            .unwrap_or(false);
 
         for (pid, proc_info) in sys.processes() {
-            let Some(exe) = proc_info.exe() else {
-                continue;
-            };
-            let proc_path = normalize_win_path(&exe.to_string_lossy());
-            let proc_name = exe
-                .file_name()
-                .map(|n| n.to_string_lossy().to_ascii_lowercase());
-            if proc_path == norm_exe || (fname.is_some() && fname == proc_name) {
+            let process_executable = proc_info.exe();
+            let process_path = process_executable
+                .map(|exe| normalize_win_path(&exe.to_string_lossy()));
+            let process_name = proc_info.name().to_string_lossy().trim().to_ascii_lowercase();
+            // Derive the basename before path normalization: on macOS, backslashes
+            // are not native separators and Path::file_name would otherwise fail.
+            let process_file_name = process_executable
+                .and_then(|exe| exe.file_name())
+                .map(|name| name.to_string_lossy().to_ascii_lowercase());
+            let by_executable = process_path.as_deref() == Some(norm_exe.as_str())
+                || (fname.is_some() && fname == process_file_name);
+            #[cfg(target_os = "macos")]
+            let by_app_executable = app_executable
+                .as_ref()
+                .map(|(expected_name, expected_path)| {
+                    let canonical_process_path = process_executable
+                        .and_then(|path| fs::canonicalize(path).ok());
+                    let by_path = canonical_process_path.as_ref() == Some(expected_path);
+                    let by_name = canonical_process_path.is_none()
+                        && app_executable_name_is_unique
+                        && process_name == *expected_name;
+                    by_path || by_name
+                })
+                .unwrap_or(false);
+            #[cfg(not(target_os = "macos"))]
+            let by_app_executable = false;
+
+            if by_executable || by_app_executable {
                 target_pids.push(pid.as_u32());
             }
         }
@@ -1161,17 +1400,23 @@ pub fn add_custom_game(
     let clean_name = name.trim().to_string();
     let clean_exe = exe_path.trim().to_string();
     if clean_name.is_empty() || clean_exe.is_empty() {
-        return Err("Le nom et le chemin .exe sont requis".to_string());
+        return Err("Le nom et le chemin du jeu sont requis".to_string());
     }
     if !Path::new(&clean_exe).exists() {
-        return Err("Le fichier .exe sélectionné n'existe pas".to_string());
+        return Err("Le fichier ou dossier du jeu sélectionné n'existe pas".to_string());
     }
+
+    #[cfg(target_os = "macos")]
+    let (clean_exe, process_path) = resolve_custom_game_import_path(&clean_exe)?;
+    #[cfg(not(target_os = "macos"))]
+    let process_path: Option<String> = None;
 
     let id = format!("local_{}", now_unix());
     let custom = CustomGame {
         id,
         name: clean_name,
         exe_path: clean_exe,
+        process_path,
         hero_url: hero_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
             .or_else(|| igdb_metadata.as_ref().and_then(|metadata| metadata.artwork_urls.first().cloned())),
         cover_url: cover_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -1220,7 +1465,15 @@ pub struct PlayniteImportResult {
 }
 
 fn normalized_import_path(value: &str) -> String {
-    value.trim().replace('\\', "/").to_ascii_lowercase()
+    let trimmed = value.trim();
+    #[cfg(target_os = "macos")]
+    let normalized = fs::canonicalize(trimmed)
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| trimmed.to_string());
+    #[cfg(not(target_os = "macos"))]
+    let normalized = trimmed.to_string();
+
+    normalized.replace('\\', "/").to_ascii_lowercase()
 }
 
 // When a Playnite entry matches a manually-created local custom game, migrate
@@ -1311,8 +1564,15 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         if !game.is_custom_game || game.name.trim().is_empty() || game.executable_path.trim().is_empty() {
             result.skipped_invalid += 1; continue;
         }
-        let exe_path = game.executable_path.trim().to_string();
-        if !Path::new(&exe_path).exists() { result.skipped_invalid += 1; continue; }
+        let raw_exe_path = game.executable_path.trim().to_string();
+        if !Path::new(&raw_exe_path).exists() { result.skipped_invalid += 1; continue; }
+        #[cfg(target_os = "macos")]
+        let (exe_path, process_path) = match resolve_custom_game_import_path(&raw_exe_path) {
+            Ok(paths) => paths,
+            Err(_) => { result.skipped_invalid += 1; continue; }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (exe_path, process_path) = (raw_exe_path, None);
         let path_key = normalized_import_path(&exe_path);
         let title_key = normalize_game_title(&game.name);
         let suffix = game.id.trim().replace('-', "");
@@ -1331,6 +1591,14 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
                     changed = true;
                 }
                 let existing = &mut settings.custom_games[index];
+                if existing.exe_path != exe_path {
+                    existing.exe_path = exe_path.clone();
+                    changed = true;
+                }
+                if existing.process_path != process_path {
+                    existing.process_path = process_path.clone();
+                    changed = true;
+                }
                 if existing.hero_url.as_deref().unwrap_or("").is_empty() {
                     existing.hero_url = copy_playnite_art(game.background_path.clone(), import_dir, &app_data_dir, &id, "background");
                     changed |= existing.hero_url.is_some();
@@ -1362,7 +1630,7 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         let launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
         if let Some(args) = launch_args.clone() { settings.game_launch_args.insert(id.clone(), args); }
         settings.custom_games.push(CustomGame {
-            id: id.clone(), name: game.name.trim().to_string(), exe_path, hero_url, cover_url,
+            id: id.clone(), name: game.name.trim().to_string(), exe_path, process_path, hero_url, cover_url,
             last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
             working_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()),
             igdb_id: None,
