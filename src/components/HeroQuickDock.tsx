@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { motion } from "framer-motion";
 import { ChevronLeft, ChevronRight, Gamepad2, LayoutGrid } from "lucide-react";
 import type { Game } from "../types";
 import { fallbackArt } from "../lib/fallbackArt";
@@ -89,8 +90,11 @@ export function HeroQuickDock({
   };
 
   return (
-    <nav
+    <motion.nav
       aria-label="Jeux rapides"
+      initial={{ opacity: 0, y: 14, scale: 0.94 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
       className="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto h-12 max-w-[calc(100%-2rem)] flex items-center gap-2 px-2.5 rounded-full bg-black/95 border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.7)] backdrop-blur-xl"
     >
       <button
@@ -137,6 +141,6 @@ export function HeroQuickDock({
       >
         <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
       </button>
-    </nav>
+    </motion.nav>
   );
 }
