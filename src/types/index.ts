@@ -12,6 +12,10 @@ export type GameSource =
   | "ea"
   | "gog"
   | "xbox"
+  | "roblox"
+  | "prism"
+  | "multimc"
+  | "atlauncher"
   | "playnite"
   | "local";
 export type ProfileStatusMode = "auto" | "online" | "busy" | "away" | "offline";
