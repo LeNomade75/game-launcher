@@ -109,6 +109,25 @@ export interface GameDetails {
   header_image: string;
 }
 
+export interface PrismInstalledMod {
+  file_name: string;
+  size_bytes: number;
+  title: string;
+  description: string | null;
+  icon_url: string | null;
+  project_url: string | null;
+  version: string | null;
+  project_id: string | null;
+}
+
+export interface PrismInstanceDetails {
+  size_on_disk: number;
+  minecraft_version: string | null;
+  mod_loader: string | null;
+  mods: PrismInstalledMod[];
+  modrinth_matched: number;
+}
+
 export type VideoCodec = "h264" | "hevc" | "av1";
 export type OverlayPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
 
