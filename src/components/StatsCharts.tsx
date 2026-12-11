@@ -311,8 +311,20 @@ export function ActivityKpiGrid({
       (src) =>
         `${counts.get(src)} ${src === "local" ? pick("locaux", "local", "locales", "lokal") : PLATFORM_LABELS[src]}`
     );
+    const minecraftInstances = games.filter((game) =>
+      ["prism", "multimc", "atlauncher"].includes(game.source)
+    );
+    if (minecraftInstances.length > 0) {
+      const minecraftMinutes = minecraftInstances.reduce(
+        (sum, game) => sum + (gameLifetimeMinutes?.[game.id] ?? 0),
+        0
+      );
+      parts.push(
+        `Minecraft · ${minecraftInstances.length} ${pick("instances", "instances", "instancias", "Instanzen")} · ${formatPlaytime(minecraftMinutes)}`
+      );
+    }
     return parts.length > 0 ? parts.join(" · ") : pick("0 jeu", "0 games", "0 juegos", "0 Spiele");
-  }, [games, pick]);
+  }, [games, gameLifetimeMinutes, pick]);
 
   const top8Games = useMemo(() => {
     const items: Array<{ name: string; minutes: number }> = [...games]
