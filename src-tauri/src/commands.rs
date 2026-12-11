@@ -347,7 +347,6 @@ pub fn get_storage_overview(app: AppHandle) -> StorageOverview {
 }
 
 #[tauri::command]
-#[tauri::command]
 pub fn get_uninstalled_steam_games(app: AppHandle) -> Vec<Game> {
     let settings = load_settings(&app);
     let favorites: HashSet<String> = settings.favorites.into_iter().collect();
@@ -389,6 +388,7 @@ pub fn install_steam_game(appid: String) -> Result<(), String> {
         .map_err(|error| format!("Impossible d'ouvrir l'installation Steam : {error}"))
 }
 
+#[tauri::command]
 pub fn get_games(app: AppHandle) -> Vec<Game> {
     let settings = load_settings(&app);
     let fav_set: HashSet<String> = settings.favorites.into_iter().collect();
