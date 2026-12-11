@@ -1887,6 +1887,108 @@ fn prism_instances_dirs() -> Vec<PathBuf> {
 }
 
 
+fn atlauncher_instances_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(custom) = std::env::var_os("ATLAUNCHER_DIR") {
+        dirs.push(PathBuf::from(custom).join("instances"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            dirs.push(PathBuf::from(&appdata).join("ATLauncher/instances"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("ATLauncher/instances"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = crate::platform::home_dir() {
+        dirs.push(home.join("Library/Application Support/ATLauncher/instances"));
+        dirs.push(home.join("ATLauncher/instances"));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(home) = crate::platform::home_dir() {
+        dirs.push(home.join(".local/share/ATLauncher/instances"));
+        dirs.push(home.join(".atlauncher/instances"));
+        dirs.push(home.join("ATLauncher/instances"));
+    }
+    dirs
+}
+
+fn atlauncher_instance_name(raw: &str, fallback: &str) -> String {
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return fallback.to_string();
+    };
+    value
+        .get("launcher")
+        .and_then(|launcher| launcher.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
+fn canonical_instance_key(path: &Path) -> String {
+    let normalized = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let value = normalized.to_string_lossy().to_string();
+    if cfg!(target_os = "windows") {
+        value.to_ascii_lowercase()
+    } else {
+        value
+    }
+}
+
+fn scan_atlauncher_games() -> Vec<Game> {
+    let mut games = Vec::new();
+    let mut seen_paths = HashSet::new();
+    let (hero_url, cover_url) =
+        curated_external_artwork("minecraft", "Minecraft").unwrap_or_default();
+
+    for instances_dir in atlauncher_instances_dirs() {
+        let Ok(entries) = fs::read_dir(&instances_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let instance_dir = entry.path();
+            if !instance_dir.is_dir() || !instance_dir.join("instance.json").is_file() {
+                continue;
+            }
+            let path_key = canonical_instance_key(&instance_dir);
+            if !seen_paths.insert(path_key) {
+                continue;
+            }
+            let folder_name = entry.file_name().to_string_lossy().trim().to_string();
+            if folder_name.is_empty() {
+                continue;
+            }
+            let metadata = fs::read_to_string(instance_dir.join("instance.json"))
+                .unwrap_or_default();
+            let name = atlauncher_instance_name(&metadata, &folder_name);
+            let path = instance_dir.to_string_lossy().to_string();
+            games.push(Game {
+                id: format!("atlauncher_{folder_name}"),
+                appid: Some(folder_name),
+                name,
+                source: "atlauncher".to_string(),
+                size_on_disk: dir_size_quick(&instance_dir),
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path: None,
+                install_dir: Some(path),
+                hero_url: hero_url.clone(),
+                logo_url: String::new(),
+                cover_url: cover_url.clone(),
+                icon_url: cover_url.clone(),
+                is_favorite: false,
+                tag: "ATLauncher".to_string(),
+            });
+        }
+    }
+    games
+}
+
 fn multimc_instances_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     #[cfg(target_os = "windows")]
@@ -2026,13 +2128,14 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
     games.extend(scan_roblox_games());
     games.extend(scan_prism_games());
     games.extend(scan_multimc_games());
+    games.extend(scan_atlauncher_games());
     games
 }
 
 pub fn is_external_launcher_source(source: &str) -> bool {
     matches!(
         source,
-        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox" | "roblox" | "prism" | "multimc"
+        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox" | "roblox" | "prism" | "multimc" | "atlauncher"
     )
 }
 
@@ -2048,6 +2151,7 @@ pub fn is_external_launcher_id(id: &str) -> bool {
         || id.starts_with("roblox_")
         || id.starts_with("prism_")
         || id.starts_with("multimc_")
+        || id.starts_with("atlauncher_")
 }
 
 pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
@@ -2193,6 +2297,54 @@ pub fn launch_external_launcher_game(
                 return Ok(());
             }
             return Err("MultiMC est détecté, mais son exécutable est introuvable.".to_string());
+        }
+    }
+
+    if source == "atlauncher" {
+        let instance = id.strip_prefix("atlauncher_").unwrap_or(id);
+        #[cfg(target_os = "macos")]
+        {
+            Command::new("open")
+                .args(["-a", "ATLauncher", "--args", "--launch", instance])
+                .spawn()
+                .map_err(|error| format!("Impossible de lancer ATLauncher ({instance}): {error}"))?;
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if crate::platform::has_tool("atlauncher") {
+                Command::new("atlauncher")
+                    .args(["--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer ATLauncher ({instance}): {error}"))?;
+                return Ok(());
+            }
+            return Err("ATLauncher est détecté, mais la commande atlauncher est introuvable.".to_string());
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut candidates = Vec::new();
+            if let Some(appdata) = std::env::var_os("APPDATA") {
+                candidates.push(PathBuf::from(appdata).join("ATLauncher/ATLauncher.exe"));
+            }
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                candidates.push(PathBuf::from(local).join("ATLauncher/ATLauncher.exe"));
+            }
+            if let Some(exe) = candidates.into_iter().find(|path| path.is_file()) {
+                Command::new(exe)
+                    .args(["--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer ATLauncher ({instance}): {error}"))?;
+                return Ok(());
+            }
+            if crate::platform::has_tool("ATLauncher") {
+                Command::new("ATLauncher")
+                    .args(["--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer ATLauncher ({instance}): {error}"))?;
+                return Ok(());
+            }
+            return Err("ATLauncher est détecté, mais son exécutable est introuvable.".to_string());
         }
     }
 
@@ -2412,6 +2564,21 @@ mod tests {
     fn test_multimc_is_registered_as_external_launcher() {
         assert!(is_external_launcher_source("multimc"));
         assert!(is_external_launcher_id("multimc_survie"));
+    }
+
+    #[test]
+    fn test_atlauncher_instance_name_and_registration() {
+        let raw = r#"{"launcher":{"name":"Pack survie"}}"#;
+        assert_eq!(atlauncher_instance_name(raw, "fallback"), "Pack survie");
+        assert_eq!(atlauncher_instance_name("{}", "folder"), "folder");
+        assert!(is_external_launcher_source("atlauncher"));
+        assert!(is_external_launcher_id("atlauncher_pack"));
+    }
+
+    #[test]
+    fn test_canonical_instance_key_normalizes_same_path() {
+        let path = Path::new(".");
+        assert_eq!(canonical_instance_key(path), canonical_instance_key(path));
     }
 
     #[test]
