@@ -2932,7 +2932,6 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
         }
         true
     });
-    games.extend(scan_roblox_games());
     games
 }
 
@@ -2989,8 +2988,6 @@ pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
             | "bootstrapper.exe"
             | "bloxstrap.exe"
             | "fishstrap.exe"
-            | "bloxstrap.exe"
-            | "fishstrap.exe"
             | "explorer.exe"
     )
 }
@@ -3022,13 +3019,6 @@ pub fn known_external_process_names(id: &str, name: &str) -> &'static [&'static 
         &["d2r.exe"]
     } else if id_l.starts_with("roblox_") || name_l.contains("roblox") {
         &["robloxplayerbeta.exe", "windows10universal.exe", "robloxplayer", "sober"]
-    } else if id_l.starts_with("roblox_") || name_l.contains("roblox") {
-        &[
-            "robloxplayerbeta.exe",
-            "windows10universal.exe",
-            "robloxplayer",
-            "sober",
-        ]
     } else {
         &[]
     }
@@ -3293,33 +3283,6 @@ pub fn launch_external_launcher_game(
     if source == "recomp" {
         let appid = id.strip_prefix("recomp_").unwrap_or(id);
         return launch_recomp_game(appid, exe_path, &extra_tokens);
-    }
-
-    if source == "rockstar" {
-        // Through the launcher (sign-in, updates); the game binary as a fallback.
-        let install_dir = exe_path.and_then(|e| Path::new(e).parent());
-        #[cfg(target_os = "windows")]
-        if let (Some(launcher), Some(dir)) = (find_rockstar_launcher_exe(), install_dir) {
-            let mut cmd = Command::new(&launcher);
-            cmd.arg("-launchTitleInFolder").arg(dir);
-            if !extra_tokens.is_empty() {
-                cmd.args(&extra_tokens);
-            }
-            cmd.spawn()
-                .map_err(|e| format!("Impossible de lancer le Rockstar Games Launcher: {e}"))?;
-            return Ok(());
-        }
-        let exe = exe_path
-            .filter(|p| Path::new(p).is_file())
-            .ok_or_else(|| "Jeu Rockstar introuvable".to_string())?;
-        let mut cmd = Command::new(exe);
-        if let Some(dir) = install_dir {
-            cmd.current_dir(dir);
-        }
-        cmd.args(&extra_tokens)
-            .spawn()
-            .map_err(|e| format!("Impossible de lancer {exe}: {e}"))?;
-        return Ok(());
     }
 
     if source == "battlenet" {
