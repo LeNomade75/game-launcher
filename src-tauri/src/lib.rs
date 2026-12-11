@@ -13,6 +13,7 @@ mod ocr;
 mod optimizer;
 mod overlay;
 mod platform;
+mod proc_scan;
 mod save_manager;
 mod steam_api;
 mod steam_local;
