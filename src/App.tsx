@@ -48,6 +48,7 @@ export default function App() {
   });
   const [uninstalledSteamGames, setUninstalledSteamGames] = useState<Game[]>([]);
   const [loadingUninstalled, setLoadingUninstalled] = useState(false);
+  const [uninstalledSteamLoaded, setUninstalledSteamLoaded] = useState(false);
   const [settings, setSettings] = useState<AppSettings>({
     steam_api_key: "",
     steam_id: "",
@@ -196,6 +197,7 @@ export default function App() {
     try {
       const list = await api.getUninstalledSteamGames();
       setUninstalledSteamGames(list);
+      setUninstalledSteamLoaded(true);
       if (notify) {
         showToast(
           list.length > 0
@@ -220,12 +222,12 @@ export default function App() {
     if (
       viewMode === "library" &&
       showUninstalledSteam &&
-      uninstalledSteamGames.length === 0 &&
+      !uninstalledSteamLoaded &&
       !loadingUninstalled
     ) {
       void loadUninstalledSteam(false);
     }
-  }, [viewMode, showUninstalledSteam, uninstalledSteamGames.length, loadingUninstalled, loadUninstalledSteam]);
+  }, [viewMode, showUninstalledSteam, uninstalledSteamLoaded, loadingUninstalled, loadUninstalledSteam]);
 
   const handleToggleShowUninstalled = useCallback(() => {
     const next = !showUninstalledSteam;
@@ -235,10 +237,10 @@ export default function App() {
     } catch {
       // Ignore unavailable local storage.
     }
-    if (next && uninstalledSteamGames.length === 0) {
+    if (next && !uninstalledSteamLoaded) {
       void loadUninstalledSteam(true);
     }
-  }, [showUninstalledSteam, uninstalledSteamGames.length, loadUninstalledSteam]);
+  }, [showUninstalledSteam, uninstalledSteamLoaded, loadUninstalledSteam]);
 
   const loadLibrary = useCallback(async () => {
     setRefreshingLibrary(true);
