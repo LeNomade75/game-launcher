@@ -670,8 +670,6 @@ export function SettingsView({
   const [igdbCredentialsError, setIgdbCredentialsError] = useState(false);
   const [addingGame, setAddingGame] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [playniteImportBusy, setPlayniteImportBusy] = useState(false);
-  const [playniteImportNotice, setPlayniteImportNotice] = useState<string | null>(null);
   const perGameChartRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -3278,30 +3276,6 @@ export function SettingsView({
                       "IGDB is an external service subject to API limits. Your Twitch application credentials remain on this device."
                     )}
                   </p>
-                </section>
-
-                {/* Legacy compatibility importer */}
-                <section className="rounded-2xl border border-white/[0.07] bg-white/[0.035] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-white/[0.06]">
-                      <Gamepad2 className="h-4 w-4 text-white/65" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-white">{pick("Compatibilité Playnite", "Playnite compatibility")}</div>
-                      <p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/45">
-                        {pick(
-                          "Import facultatif des anciens jeux personnalisés Playnite. Les jeux installés sont désormais détectés directement par Game Launcher.",
-                          "Optional import for legacy Playnite custom games. Installed games are now discovered directly by Game Launcher."
-                        )}
-                      </p>
-                      {playniteImportNotice && <p className="mt-2 break-words text-[11px] text-white/70">{playniteImportNotice}</p>}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => void handleImportPlaynite()} disabled={playniteImportBusy} className="rounded-full bg-white/[0.08] px-4 py-2.5 text-[11px] font-semibold text-white/85 transition hover:bg-white/[0.14] disabled:opacity-40">
-                      {playniteImportBusy ? pick("Import en cours…", "Importing…") : pick("Importer un ancien export", "Import legacy export")}
-                    </button>
-                  </div>
                 </section>
 
                 {/* Add local game */}
