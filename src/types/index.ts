@@ -16,6 +16,8 @@ export type GameSource =
   | "prism"
   | "multimc"
   | "atlauncher"
+  | "curseforge"
+  | "modrinth"
   | "playnite"
   | "local";
 export type ProfileStatusMode = "auto" | "online" | "busy" | "away" | "offline";
@@ -225,6 +227,20 @@ export interface AppSettings {
   game_boost_profiles?: Record<string, string>;
   game_launch_args?: Record<string, string>;
   game_discord_rpc_profiles?: Record<string, GameDiscordRpcProfile>;
+  enabled_plugins?: string[];
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  category: string;
+  platforms: string[];
+  supported: boolean;
+  enabled: boolean;
+  detected: boolean;
+  data_path: string | null;
+  instance_count: number;
+  direct_launch: boolean;
 }
 
 export interface SteamProfile {
