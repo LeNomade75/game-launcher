@@ -918,6 +918,25 @@ mod tests {
         assert_eq!(details.screenshots, vec!["https://cdn.epic.test/wide.jpg"]);
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[test]
+    fn test_launcher_installed_fallback_record_deserializes() {
+        let raw = br#"{
+            "InstallationList": [{
+                "InstallLocation": "/Games/Example",
+                "NamespaceId": "example-namespace",
+                "ItemId": "example-item",
+                "ArtifactId": "ExampleGame",
+                "AppName": "example_game"
+            }]
+        }"#;
+        let parsed: LauncherInstalledFile =
+            serde_json::from_slice(raw).expect("LauncherInstalled.dat record");
+        let entry = parsed.installation_list.first().expect("installation");
+        assert_eq!(entry.install_location, "/Games/Example");
+        assert_eq!(entry.app_name, "example_game");
+    }
+
     #[test]
     fn test_epic_launch_uri() {
         assert_eq!(
