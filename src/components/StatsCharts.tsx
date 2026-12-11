@@ -1765,15 +1765,37 @@ export function StorageBreakdownDonut({
         </p>
         </div>
         {freeSpaceBytes > 0 && (
-          <button
-            type="button"
-            aria-pressed={zoomGames}
-            onClick={() => { setZoomGames((value) => !value); setFocusIdx(-1); }}
-            className={`shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition ${zoomGames ? "border-white/30 bg-white/[0.14] text-white" : "border-white/10 bg-white/[0.05] text-white/55 hover:bg-white/[0.1] hover:text-white"}`}
-            title={pick("Réduit visuellement l'espace libre à 0,5 % pour mieux voir les jeux.", "Visually reduces free space to 0.5% so game segments are easier to see.")}
+          <div
+            role="group"
+            aria-label={pick("Mode d'affichage du graphique", "Chart display mode")}
+            className="relative inline-grid grid-cols-2 rounded-full bg-white/[0.06] p-[3px]"
           >
-            {zoomGames ? pick("Vue normale", "Normal view") : pick("Zoomer sur les jeux", "Zoom on games")}
-          </button>
+            <span aria-hidden="true" className="pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/2)]">
+              <motion.span
+                className="block h-full rounded-full bg-white shadow-sm"
+                initial={false}
+                animate={{ x: zoomGames ? "100%" : "0%" }}
+                transition={{ duration: 0.35, ease: CALM }}
+              />
+            </span>
+            <button
+              type="button"
+              aria-pressed={!zoomGames}
+              onClick={() => { setZoomGames(false); setFocusIdx(-1); }}
+              className={`relative z-[1] rounded-full px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${!zoomGames ? "text-zinc-950" : "text-white/60 hover:text-white"}`}
+            >
+              {pick("Normal", "Normal")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={zoomGames}
+              onClick={() => { setZoomGames(true); setFocusIdx(-1); }}
+              title={pick("Réduit visuellement l'espace libre à 0,5 % pour mieux voir les jeux.", "Visually reduces free space to 0.5% so game segments are easier to see.")}
+              className={`relative z-[1] rounded-full px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${zoomGames ? "text-zinc-950" : "text-white/60 hover:text-white"}`}
+            >
+              {pick("Zoom jeux", "Game zoom")}
+            </button>
+          </div>
         )}
       </div>
 
