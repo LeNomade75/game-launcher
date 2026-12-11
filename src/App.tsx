@@ -39,6 +39,15 @@ export default function App() {
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("hero");
   const [libraryFilter, setLibraryFilter] = useState<"all" | "favorites">("all");
+  const [showUninstalledSteam, setShowUninstalledSteam] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("game_launcher_show_uninstalled_steam") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [uninstalledSteamGames, setUninstalledSteamGames] = useState<Game[]>([]);
+  const [loadingUninstalled, setLoadingUninstalled] = useState(false);
   const [settings, setSettings] = useState<AppSettings>({
     steam_api_key: "",
     steam_id: "",
@@ -181,6 +190,44 @@ export default function App() {
       setToast((prev) => (prev === message ? null : prev));
     }, 3200);
   }, []);
+
+  const loadUninstalledSteam = useCallback(async (notify = false) => {
+    setLoadingUninstalled(true);
+    try {
+      const list = await api.getUninstalledSteamGames();
+      setUninstalledSteamGames(list);
+      if (notify) {
+        showToast(
+          list.length > 0
+            ? pick(
+                `${list.length} jeu(x) Steam non installé(s) détecté(s)`,
+                `Found ${list.length} uninstalled Steam game(s)`
+              )
+            : pick(
+                "Aucun jeu Steam non installé détecté dans le cache local",
+                "No uninstalled Steam games found in the local cache"
+              )
+        );
+      }
+    } catch (error) {
+      if (notify) showToast(`${pick("Erreur Steam", "Steam error")}: ${String(error)}`);
+    } finally {
+      setLoadingUninstalled(false);
+    }
+  }, [pick, showToast]);
+
+  const handleToggleShowUninstalled = useCallback(() => {
+    const next = !showUninstalledSteam;
+    setShowUninstalledSteam(next);
+    try {
+      localStorage.setItem("game_launcher_show_uninstalled_steam", next ? "1" : "0");
+    } catch {
+      // Ignore unavailable local storage.
+    }
+    if (next && uninstalledSteamGames.length === 0) {
+      void loadUninstalledSteam(true);
+    }
+  }, [showUninstalledSteam, uninstalledSteamGames.length, loadUninstalledSteam]);
 
   const loadLibrary = useCallback(async () => {
     setRefreshingLibrary(true);
@@ -437,6 +484,21 @@ export default function App() {
   );
 
   const handlePlay = async (game: Game) => {
+    if (game.source === "steam" && !game.install_dir && game.appid) {
+      try {
+        await api.installSteamGame(game.appid);
+        showToast(
+          pick(
+            `Installation Steam ouverte pour ${game.name}`,
+            `Opened Steam install for ${game.name}`
+          )
+        );
+      } catch (error) {
+        showToast(`${pick("Erreur", "Error")}: ${String(error)}`);
+      }
+      return;
+    }
+
     setLaunching(true);
     try {
       await api.launchGame(game.id, game.source, game.exe_path);
@@ -1105,6 +1167,10 @@ export default function App() {
             <LibraryGrid
               key="library"
               games={sortedGames}
+              uninstalledGames={uninstalledSteamGames}
+              showUninstalled={showUninstalledSteam}
+              loadingUninstalled={loadingUninstalled}
+              onToggleShowUninstalled={handleToggleShowUninstalled}
               runningGameIds={runningGameIds}
               initialFilter={libraryFilter}
               defaultSort={settings.default_sort ?? "recent"}
