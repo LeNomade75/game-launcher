@@ -1741,20 +1741,6 @@ fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
         }).unwrap_or(false)
 }
 
-fn normalized_import_path(value: &str) -> String {
-    let trimmed = value.trim();
-    #[cfg(target_os = "macos")]
-    let normalized = fs::canonicalize(trimmed)
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| trimmed.to_string());
-    #[cfg(not(target_os = "macos"))]
-    let normalized = trimmed.to_string();
-
-    normalized.replace('\\', "/").to_ascii_lowercase()
-}
-
-// When a Playnite entry matches a manually-created local custom game, migrate
-// its references to Playnite's stable UUID-derived ID so other PCs deduplicate it.
 fn migrate_custom_game_id_references(
     settings: &mut crate::models::AppSettings,
     old_id: &str,
