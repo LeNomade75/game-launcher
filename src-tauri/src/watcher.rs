@@ -1003,7 +1003,7 @@ pub fn start_background_watcher(app: AppHandle) {
                     was_game_running = false;
                 }
                 set_active_game_telemetry(None);
-                if settings.discord_rpc_show_idle {
+                if settings.discord_rpc_show_idle && !settings.discord_rpc_only_selected_games {
                     crate::discord_rpc::sync_discord_presence(
                         settings.discord_rpc_enabled,
                         &settings.discord_client_id,
