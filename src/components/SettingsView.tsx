@@ -717,7 +717,8 @@ export function SettingsView({
     setSelectedIgdbGame(game);
     setGameName(game.name);
     if (game.coverUrl) setCoverUrl(game.coverUrl);
-    if (game.logoUrl) setLogoUrl(game.logoUrl);
+    // Clear a previous selection's logo when the newly selected IGDB game has none.
+    setLogoUrl(game.logoUrl ?? "");
     if (game.artworkUrls[0]) setHeroUrl(game.artworkUrls[0]);
     setIgdbSearchNotice(null);
   };
