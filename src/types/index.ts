@@ -159,7 +159,7 @@ export interface CloudSyncSettings {
   device_name: string;
 }
 
-export interface GameDiscordRpcProfile { enabled: boolean; details: string; state: string; large_image_url: string; large_text: string; small_image_url: string; small_text: string; show_elapsed_time: boolean; }
+export interface GameDiscordRpcProfile { enabled: boolean; application_id: string; details: string; state: string; large_image_url: string; large_text: string; small_image_url: string; small_text: string; show_elapsed_time: boolean; }
 
 export interface AppSettings {
   sync_mode?: "local" | "custom";
@@ -177,6 +177,9 @@ export interface AppSettings {
   profile_custom?: ProfileCustomization;
   discord_rpc_enabled?: boolean;
   discord_client_id?: string;
+  discord_rpc_show_idle?: boolean;
+  discord_rpc_only_selected_games?: boolean;
+  discord_rpc_selected_games?: string[];
   discord_webhook_url?: string;
   accent_palette: AccentPalette;
   show_friends: boolean;
