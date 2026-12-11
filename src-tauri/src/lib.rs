@@ -177,6 +177,8 @@ pub fn run() {
                     );
                 });
             }
+            // Remove stale dedicated-GPU preferences left by earlier Kuro builds.
+            std::thread::spawn(optimizer::repair_gpu_preferences_once);
             let rt_app = handle.clone();
             optimizer::start_realtime_boost_daemon(rt_app);
             watcher::start_background_watcher(handle);
