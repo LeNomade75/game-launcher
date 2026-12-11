@@ -1826,9 +1826,6 @@ fn copy_playnite_art(value: Option<String>, import_dir: &Path, app_data_dir: &Pa
 #[tauri::command]
 pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result<PlayniteImportResult, String> {
     let mut settings = load_settings(&app);
-    if settings.playnite_import_completed {
-        return Ok(PlayniteImportResult { imported: 0, enriched: 0, skipped_duplicates: 0, skipped_invalid: 0, already_completed: true });
-    }
     let json_path = PathBuf::from(file_path.trim());
     if !json_path.is_file() { return Err("Fichier d'export Playnite introuvable.".to_string()); }
     let size = fs::metadata(&json_path).map_err(|e| e.to_string())?.len();
@@ -1860,11 +1857,10 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         let (exe_path, process_path) = (raw_exe_path, None);
         let path_key = normalized_import_path(&exe_path);
         let title_key = normalize_game_title(&game.name);
+        // Keep the historical ID to avoid orphaning favorites, saved profiles, sessions and cloud stats.
         let suffix = game.id.trim().replace('-', "");
         let id = format!("playnite_{}", if suffix.is_empty() { now_unix().to_string() } else { suffix });
         if known_paths.contains(&path_key) || (!title_key.is_empty() && known_titles.contains(&title_key)) {
-            // Prefer an existing stable Playnite identity; otherwise promote the
-            // matching manually-created custom game to the UUID from this export.
             let existing_index = settings.custom_games.iter().position(|g| g.id == id)
                 .or_else(|| settings.custom_games.iter().position(|g| normalized_import_path(&g.exe_path) == path_key));
             if let Some(index) = existing_index {
@@ -1876,14 +1872,8 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
                     changed = true;
                 }
                 let existing = &mut settings.custom_games[index];
-                if existing.exe_path != exe_path {
-                    existing.exe_path = exe_path.clone();
-                    changed = true;
-                }
-                if existing.process_path != process_path {
-                    existing.process_path = process_path.clone();
-                    changed = true;
-                }
+                if existing.exe_path != exe_path { existing.exe_path = exe_path.clone(); changed = true; }
+                if existing.process_path != process_path { existing.process_path = process_path.clone(); changed = true; }
                 if existing.hero_url.as_deref().unwrap_or("").is_empty() {
                     existing.hero_url = copy_playnite_art(game.background_path.clone(), import_dir, &app_data_dir, &id, "background");
                     changed |= existing.hero_url.is_some();
@@ -1919,26 +1909,19 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
             id: id.clone(), name: game.name.trim().to_string(), exe_path, process_path, install_dir, logo_url: None, hero_url, cover_url,
             last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
             working_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()),
-            igdb_id: None,
-            igdb_summary: None,
-            igdb_first_release_date: None,
-            igdb_genres: Vec::new(),
-            igdb_platforms: Vec::new(),
-            igdb_developers: Vec::new(),
-            igdb_publishers: Vec::new(),
-            igdb_url: None,
+            igdb_id: None, igdb_summary: None, igdb_first_release_date: None,
+            igdb_genres: Vec::new(), igdb_platforms: Vec::new(), igdb_developers: Vec::new(),
+            igdb_publishers: Vec::new(), igdb_url: None,
         });
         known_paths.insert(path_key);
         if !title_key.is_empty() { known_titles.insert(title_key); }
         result.imported += 1;
     }
-    // Keep the one-time action available if some entries could not be imported (for example,
-    // because their executable path no longer exists on this machine).
-    settings.playnite_import_completed = result.skipped_invalid == 0;
+    // A repeat import is now safe and only enriches existing entries; do not lock out later exports.
+    settings.playnite_import_completed = false;
     save_settings_to_disk(&app, &settings)?;
     Ok(result)
 }
-
 #[tauri::command]
 pub fn set_game_discord_rpc_profile(app: AppHandle, game_id: String, profile: GameDiscordRpcProfile) -> Result<AppSettings, String> {
     let mut settings = load_settings(&app);
