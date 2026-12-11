@@ -1,8 +1,17 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// Returns the current user's home directory on all supported platforms.
+pub fn home_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let value = std::env::var_os("USERPROFILE");
+    #[cfg(not(target_os = "windows"))]
+    let value = std::env::var_os("HOME");
+    value.map(PathBuf::from).filter(|path| path.is_absolute())
+}
 
 /// Suppresses console window creation on Windows; no-op on Unix.
 pub fn no_window(cmd: &mut Command) -> &mut Command {
