@@ -286,6 +286,7 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
     for custom in settings.custom_games {
         let size_on_disk = fs::metadata(&custom.exe_path).map(|m| m.len()).unwrap_or(0);
         let hero_url = custom.hero_url.unwrap_or_default();
+        let logo_url = custom.logo_url.unwrap_or_default();
         let cover_url = custom.cover_url.unwrap_or_default();
         // Capture the source before moving the stable custom-game ID into Game.
         let is_playnite_import = custom.id.starts_with("playnite_");
@@ -303,7 +304,7 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             exe_path: Some(custom.exe_path),
             install_dir: None,
             hero_url: hero_url.clone(),
-            logo_url: String::new(),
+            logo_url,
             cover_url: cover_url.clone(),
             icon_url: cover_url,
             is_favorite: false,
@@ -1396,6 +1397,7 @@ pub fn add_custom_game(
     hero_url: Option<String>,
     cover_url: Option<String>,
     igdb_metadata: Option<crate::igdb::IgdbGame>,
+    logo_url: Option<String>,
 ) -> Result<CustomGame, String> {
     let clean_name = name.trim().to_string();
     let clean_exe = exe_path.trim().to_string();
@@ -1417,6 +1419,7 @@ pub fn add_custom_game(
         name: clean_name,
         exe_path: clean_exe,
         process_path,
+        logo_url: logo_url.map(|value| value.trim().to_string()).filter(|value| !value.is_empty()),
         hero_url: hero_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
             .or_else(|| igdb_metadata.as_ref().and_then(|metadata| metadata.artwork_urls.first().cloned())),
         cover_url: cover_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -1630,7 +1633,7 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         let launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
         if let Some(args) = launch_args.clone() { settings.game_launch_args.insert(id.clone(), args); }
         settings.custom_games.push(CustomGame {
-            id: id.clone(), name: game.name.trim().to_string(), exe_path, process_path, hero_url, cover_url,
+            id: id.clone(), name: game.name.trim().to_string(), exe_path, process_path, logo_url: None, hero_url, cover_url,
             last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
             working_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()),
             igdb_id: None,
@@ -1658,6 +1661,34 @@ pub fn remove_custom_game(app: AppHandle, game_id: String) -> Result<(), String>
     let mut settings = load_settings(&app);
     settings.custom_games.retain(|g| g.id != game_id);
     settings.favorites.retain(|id| id != &game_id);
+    save_settings_to_disk(&app, &settings)
+}
+
+#[tauri::command]
+pub fn set_custom_game_logo(
+    app: AppHandle,
+    game_id: String,
+    logo_url: Option<String>,
+) -> Result<(), String> {
+    let mut settings = load_settings(&app);
+    let game = settings.custom_games.iter_mut()
+        .find(|game| game.id == game_id)
+        .ok_or_else(|| "Jeu personnalisé introuvable.".to_string())?;
+
+    let clean_logo = logo_url
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    if let Some(path) = clean_logo.as_deref() {
+        let is_remote = path.starts_with("https://")
+            || path.starts_with("http://")
+            || path.starts_with("data:");
+        if !is_remote && !Path::new(path).is_file() {
+            return Err("Le fichier du logo sélectionné est introuvable.".to_string());
+        }
+    }
+
+    game.logo_url = clean_logo;
     save_settings_to_disk(&app, &settings)
 }
 

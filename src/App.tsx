@@ -844,9 +844,10 @@ export default function App() {
     exePath: string,
     heroUrl?: string,
     coverUrl?: string,
-    igdbMetadata?: IgdbGameMetadata | null
+    igdbMetadata?: IgdbGameMetadata | null,
+    logoUrl?: string
   ) => {
-    const created = await api.addCustomGame(name, exePath, heroUrl, coverUrl, igdbMetadata);
+    const created = await api.addCustomGame(name, exePath, heroUrl, coverUrl, igdbMetadata, logoUrl);
     await loadLibrary();
     setSelectedGameId(created.id);
     showToast(
@@ -865,6 +866,17 @@ export default function App() {
     const updatedSettings = await api.getSettings();
     setSettings(updatedSettings);
     return result;
+  };
+
+  const handleSetCustomGameLogo = async (gameId: string, logoUrl: string | null) => {
+    await api.setCustomGameLogo(gameId, logoUrl);
+    await loadLibrary();
+    setSettings(await api.getSettings());
+    showToast(
+      logoUrl
+        ? pick("Logo du jeu mis à jour", "Game logo updated")
+        : pick("Logo personnalisé retiré", "Custom logo removed")
+    );
   };
 
   const handleRemoveCustomGame = async (gameId: string) => {
@@ -1142,6 +1154,7 @@ export default function App() {
               onResetCustomHeroes={handleResetCustomHeroes}
               onRefreshBoostStatus={() => void loadRunningGames()}
               onAddCustomGame={handleAddCustomGame}
+              onSetCustomGameLogo={handleSetCustomGameLogo}
               onRemoveCustomGame={handleRemoveCustomGame}
               onImportPlaynite={handleImportPlaynite}
               availableUpdate={availableUpdate}

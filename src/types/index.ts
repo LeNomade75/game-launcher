@@ -55,6 +55,7 @@ export interface CustomGame {
   id: string;
   name: string;
   exe_path: string;
+  logo_url?: string | null;
   hero_url: string | null;
   cover_url: string | null;
   last_played: number;
@@ -78,6 +79,7 @@ export interface IgdbGameMetadata {
   summary: string | null;
   firstReleaseDate: number | null;
   coverUrl: string | null;
+  logoUrl: string | null;
   artworkUrls: string[];
   genres: string[];
   platforms: string[];
