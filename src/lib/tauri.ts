@@ -112,8 +112,8 @@ export const api = {
     invoke<AppSettings>("update_preferences", { preferences }),
   updateProfileCustomization: (profile: ProfileCustomization) =>
     invoke<AppSettings>("update_profile_customization", { profile }),
-  updateDiscordSettings: (enabled: boolean, clientId: string, webhookUrl: string) =>
-    invoke<AppSettings>("update_discord_settings", { enabled, clientId, webhookUrl }),
+  updateDiscordSettings: (enabled: boolean, clientId: string, webhookUrl: string, showIdle: boolean, onlySelectedGames: boolean, selectedGameIds: string[]) =>
+    invoke<AppSettings>("update_discord_settings", { enabled, clientId, webhookUrl, showIdle, onlySelectedGames, selectedGameIds }),
   setGameDiscordRpcProfile: (gameId: string, profile: GameDiscordRpcProfile) => invoke<AppSettings>("set_game_discord_rpc_profile", { gameId, profile }),
   getDiscordRpcStatus: () => invoke<DiscordRpcStatus>("get_discord_rpc_status"),
   sendCaptureToDiscordWebhook: (path: string) =>
