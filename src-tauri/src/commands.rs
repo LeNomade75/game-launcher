@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use sysinfo::Disks;
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use serde::Deserialize;
@@ -238,6 +239,80 @@ fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
         }).unwrap_or(false)
 }
 
+
+fn directory_size_bytes(path: &Path) -> u64 {
+    let Ok(metadata) = fs::symlink_metadata(path) else { return 0; };
+    if metadata.file_type().is_symlink() { return 0; }
+    if metadata.is_file() { return metadata.len(); }
+    if !metadata.is_dir() { return 0; }
+    let Ok(entries) = fs::read_dir(path) else { return 0; };
+    entries.flatten().fold(0u64, |total, entry| {
+        total.saturating_add(directory_size_bytes(&entry.path()))
+    })
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StorageDiskSummary {
+    pub name: String,
+    pub mount_point: String,
+    pub file_system: String,
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+    pub games_bytes: u64,
+    pub other_bytes: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StorageOverview {
+    pub disks: Vec<StorageDiskSummary>,
+    pub total_games_bytes: u64,
+}
+
+#[tauri::command]
+pub fn get_storage_overview(app: AppHandle) -> StorageOverview {
+    let games = get_games(app);
+    let mut disks = Disks::new_with_refreshed_list();
+    disks.refresh(true);
+    let mut summaries: Vec<StorageDiskSummary> = disks.list().iter().map(|disk| {
+        let total = disk.total_space();
+        let available = disk.available_space().min(total);
+        StorageDiskSummary {
+            name: disk.name().to_string_lossy().to_string(),
+            mount_point: disk.mount_point().to_string_lossy().to_string(),
+            file_system: disk.file_system().to_string_lossy().to_string(),
+            total_bytes: total,
+            used_bytes: total.saturating_sub(available),
+            available_bytes: available,
+            games_bytes: 0,
+            other_bytes: 0,
+        }
+    }).collect();
+
+    for game in &games {
+        let inferred_parent = game.exe_path.as_deref()
+            .and_then(|path| Path::new(path).parent())
+            .map(|path| path.to_string_lossy().to_string());
+        let install_path = game.install_dir.as_deref().or(inferred_parent.as_deref()).unwrap_or_default();
+        if install_path.is_empty() { continue; }
+        let path = Path::new(install_path);
+        if !path.exists() { continue; }
+        let bytes = directory_size_bytes(path);
+        if let Some((index, _)) = summaries.iter().enumerate()
+            .filter(|(_, disk)| path.starts_with(&disk.mount_point))
+            .max_by_key(|(_, disk)| disk.mount_point.len())
+        {
+            summaries[index].games_bytes = summaries[index].games_bytes.saturating_add(bytes);
+        }
+    }
+    for disk in &mut summaries {
+        disk.games_bytes = disk.games_bytes.min(disk.used_bytes);
+        disk.other_bytes = disk.used_bytes.saturating_sub(disk.games_bytes);
+    }
+    let total_games_bytes = summaries.iter().map(|disk| disk.games_bytes).sum();
+    StorageOverview { disks: summaries, total_games_bytes }
+}
+
 #[tauri::command]
 pub fn get_games(app: AppHandle) -> Vec<Game> {
     let settings = load_settings(&app);
@@ -284,7 +359,8 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         .to_string();
 
     for custom in settings.custom_games {
-        let size_on_disk = fs::metadata(&custom.exe_path).map(|m| m.len()).unwrap_or(0);
+        let install_dir = custom.install_dir.clone().or_else(|| Path::new(&custom.exe_path).parent().map(|p| p.to_string_lossy().to_string()));
+        let size_on_disk = install_dir.as_deref().map(|p| directory_size_bytes(Path::new(p))).unwrap_or(0);
         let hero_url = custom.hero_url.unwrap_or_default();
         let logo_url = custom.logo_url.unwrap_or_default();
         let cover_url = custom.cover_url.unwrap_or_default();
@@ -302,7 +378,7 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
             playtime_minutes: custom.playtime_minutes,
             playtime_2weeks_minutes: 0,
             exe_path: Some(custom.exe_path),
-            install_dir: None,
+            install_dir,
             hero_url: hero_url.clone(),
             logo_url,
             cover_url: cover_url.clone(),
@@ -1398,6 +1474,7 @@ pub fn add_custom_game(
     cover_url: Option<String>,
     igdb_metadata: Option<crate::igdb::IgdbGame>,
     logo_url: Option<String>,
+    install_dir: Option<String>,
 ) -> Result<CustomGame, String> {
     let clean_name = name.trim().to_string();
     let clean_exe = exe_path.trim().to_string();
@@ -1418,6 +1495,7 @@ pub fn add_custom_game(
         id,
         name: clean_name,
         exe_path: clean_exe,
+        install_dir: install_dir.map(|value| value.trim().to_string()).filter(|value| !value.is_empty()),
         process_path,
         logo_url: logo_url.map(|value| value.trim().to_string()).filter(|value| !value.is_empty()),
         hero_url: hero_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -1633,7 +1711,7 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         let launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
         if let Some(args) = launch_args.clone() { settings.game_launch_args.insert(id.clone(), args); }
         settings.custom_games.push(CustomGame {
-            id: id.clone(), name: game.name.trim().to_string(), exe_path, process_path, logo_url: None, hero_url, cover_url,
+            id: id.clone(), name: game.name.trim().to_string(), exe_path, process_path, install_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()), logo_url: None, hero_url, cover_url,
             last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
             working_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()),
             igdb_id: None,
