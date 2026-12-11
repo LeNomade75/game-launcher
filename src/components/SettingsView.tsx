@@ -1159,45 +1159,69 @@ export function SettingsView({
                 </div>
 
 
-                <section className="rounded-2xl border border-white/[0.08] bg-white/[0.04] p-4 sm:p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <section className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-gradient-to-br from-white/[0.075] via-white/[0.035] to-transparent p-6 sm:p-7">
+                  <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-white/[0.035] blur-3xl" />
+                  <div className="relative flex flex-wrap items-start justify-between gap-4 mb-6">
                     <div>
-                      <div className="text-sm font-semibold text-white">{pick("Stockage des disques", "Disk storage")}</div>
-                      <div className="mt-1 text-xs text-white/45">{pick("Jeux détectés, estimation de l'espace hors jeux et espace libre par volume.", "Detected games, estimated non-game usage and free space per volume.")}</div>
+                      <h3 className="text-base font-semibold tracking-tight text-white">{pick("Espace disque de cet ordinateur", "Disk space on this computer")}</h3>
+                      <p className="mt-1 text-sm text-white/45">{pick("Jeux installés, autres fichiers et espace encore disponible.", "Installed games, other files and remaining free space.")}</p>
                     </div>
                     <button type="button" disabled={storageLoading} onClick={() => {
                       setStorageLoading(true); setStorageError(null);
                       void api.getStorageOverview().then(setStorageOverview).catch((error) => setStorageError(String(error))).finally(() => setStorageLoading(false));
-                    }} className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-xs text-white/75 hover:bg-white/10 disabled:opacity-50">
+                    }} className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.07] px-4 py-2.5 text-xs font-semibold text-white/80 transition hover:bg-white/[0.12] disabled:opacity-50">
                       <RefreshCw className={`h-3.5 w-3.5 ${storageLoading ? "animate-spin" : ""}`} /> {pick("Actualiser", "Refresh")}
                     </button>
                   </div>
-                  {storageError && <p className="text-xs text-red-300">{storageError}</p>}
-                  {!storageOverview && storageLoading && <p className="text-xs text-white/45">{pick("Analyse des disques…", "Scanning disks…")}</p>}
-                  {storageOverview && <div className="flex flex-col gap-3">
+                  {storageError && <p role="alert" className="relative mb-4 text-xs text-red-300">{storageError}</p>}
+                  {!storageOverview && storageLoading && <p className="relative py-8 text-sm text-white/45">{pick("Analyse des disques…", "Scanning disks…")}</p>}
+                  {storageOverview && <div className="relative flex flex-col gap-5">
                     {storageOverview.disks.map((disk) => {
                       const usedPct = disk.total_bytes > 0 ? Math.min(100, disk.used_bytes / disk.total_bytes * 100) : 0;
                       const gamePct = disk.total_bytes > 0 ? Math.min(usedPct, disk.games_bytes / disk.total_bytes * 100) : 0;
-                      return <div key={disk.mount_point} className="rounded-xl border border-white/[0.07] bg-black/15 p-3">
+                      const otherPct = disk.total_bytes > 0 ? Math.min(Math.max(0, usedPct - gamePct), 100 - gamePct) : 0;
+                      const freePct = Math.max(0, 100 - gamePct - otherPct);
+                      return <div key={disk.mount_point} className="rounded-2xl border border-white/[0.07] bg-black/[0.16] p-4 sm:p-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-xs font-semibold text-white">{disk.name || disk.mount_point} <span className="font-normal text-white/40">· {disk.mount_point} · {disk.file_system}</span></div>
-                          <div className="text-[11px] text-white/55">{formatSize(disk.total_bytes)} {pick("au total", "total")}</div>
-                        </div>
-                        <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
-                          <div className="flex h-full w-full">
-                            <div className="h-full bg-indigo-400" style={{ width: `${gamePct}%` }} />
-                            <div className="h-full bg-white/45" style={{ width: `${Math.max(0, usedPct - gamePct)}%` }} />
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-white truncate">{disk.name || disk.mount_point}</div>
+                            <div className="mt-1 text-[11px] text-white/40 truncate">{disk.mount_point} · {disk.file_system}</div>
                           </div>
+                          <div className="text-xs text-white/55 tabular-nums">{formatSize(disk.total_bytes)} {pick("au total", "total")}</div>
                         </div>
-                        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
-                          <div><div className="text-white/40">{pick("Jeux", "Games")}</div><div className="mt-0.5 text-white">{formatSize(disk.games_bytes)}</div></div>
-                          <div><div className="text-white/40">{pick("Hors jeux", "Non-game")}</div><div className="mt-0.5 text-white">{formatSize(disk.other_bytes)}</div></div>
-                          <div><div className="text-white/40">{pick("Libre", "Free")}</div><div className="mt-0.5 text-white">{formatSize(disk.available_bytes)}</div></div>
-                          <div><div className="text-white/40">{pick("Utilisé", "Used")}</div><div className="mt-0.5 text-white">{formatSize(disk.used_bytes)}</div></div>
+                        <div className="mt-5 flex flex-col sm:flex-row items-center gap-5 sm:gap-8">
+                          <div className="relative h-36 w-36 shrink-0 rounded-full" style={{ background: `conic-gradient(#ffffff 0% ${gamePct}%, rgba(255,255,255,0.48) ${gamePct}% ${gamePct + otherPct}%, rgba(255,255,255,0.10) ${gamePct + otherPct}% 100%)` }}>
+                            <div className="absolute inset-[18px] flex flex-col items-center justify-center rounded-full bg-[#24231f] text-center">
+                              <span className="text-2xl font-semibold tracking-tight text-white tabular-nums">{Math.round(usedPct)}%</span>
+                              <span className="mt-0.5 text-[10px] text-white/45">{pick("utilisé", "used")}</span>
+                            </div>
+                          </div>
+                          <div className="grid flex-1 grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4 w-full">
+                            <div className="flex items-center gap-3">
+                              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-white" />
+                              <div className="min-w-0 flex-1"><div className="text-xs text-white/55">{pick("Jeux détectés", "Detected games")}</div><div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{formatSize(disk.games_bytes)}</div></div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-white/50" />
+                              <div className="min-w-0 flex-1"><div className="text-xs text-white/55">{pick("Autres fichiers", "Other files")}</div><div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{formatSize(disk.other_bytes)}</div></div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-white/15" />
+                              <div className="min-w-0 flex-1"><div className="text-xs text-white/55">{pick("Espace libre", "Free space")}</div><div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{formatSize(disk.available_bytes)}</div></div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-white/25" />
+                              <div className="min-w-0 flex-1"><div className="text-xs text-white/55">{pick("Espace utilisé", "Used space")}</div><div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{formatSize(disk.used_bytes)}</div></div>
+                            </div>
+                          </div>
                         </div>
                       </div>;
                     })}
-                    <div className="text-[11px] text-white/45">{pick("Total attribué aux jeux détectés :", "Total space attributed to detected games:")} <span className="text-white/80">{formatSize(storageOverview.total_games_bytes)}</span></div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-white/45">
+                      <span>{pick("Total attribué aux jeux détectés", "Total attributed to detected games")}</span>
+                      <span className="font-semibold text-white/80 tabular-nums">{formatSize(storageOverview.total_games_bytes)}</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-white/35">{pick("« Autres fichiers » est une estimation : espace utilisé moins les dossiers de jeux détectés.", "“Other files” is an estimate: used space minus detected game folders.")}</p>
                   </div>}
                 </section>
 
