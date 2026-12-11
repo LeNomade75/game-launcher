@@ -488,7 +488,7 @@ pub fn launch_game(
         return Ok(());
     }
 
-    let path_str = exe_path.ok_or_else(|| "Chemin .exe manquant".to_string())?;
+    let path_str = exe_path.ok_or_else(|| "Chemin du jeu manquant".to_string())?;
     let path = Path::new(&path_str);
     if !path.exists() {
         return Err(format!("Exécutable introuvable: {path_str}"));
@@ -968,7 +968,7 @@ pub fn stop_game(
                 .find(|g| g.id == id)
                 .map(|g| g.exe_path.clone())
         });
-        let path_str = resolved_exe.ok_or_else(|| "Chemin .exe introuvable".to_string())?;
+        let path_str = resolved_exe.ok_or_else(|| "Chemin du jeu introuvable".to_string())?;
         let norm_exe = normalize_win_path(&path_str);
         let fname = Path::new(&path_str)
             .file_name()
@@ -1332,10 +1332,10 @@ pub fn add_custom_game(
     let clean_name = name.trim().to_string();
     let clean_exe = exe_path.trim().to_string();
     if clean_name.is_empty() || clean_exe.is_empty() {
-        return Err("Le nom et le chemin .exe sont requis".to_string());
+        return Err("Le nom et le chemin du jeu sont requis".to_string());
     }
     if !Path::new(&clean_exe).exists() {
-        return Err("Le fichier .exe sélectionné n'existe pas".to_string());
+        return Err("Le fichier ou dossier du jeu sélectionné n'existe pas".to_string());
     }
 
     let id = format!("local_{}", now_unix());
