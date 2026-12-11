@@ -28,6 +28,7 @@ use crate::models::{
     ProfileCustomization, ReplayStatus, ShareLinkResult, SteamSocialData,
 };
 use crate::optimizer;
+use crate::proc_scan::{is_java_process, ProcSnapshot};
 use crate::overlay::{self, OverlayToastPayload};
 use crate::steam_api::{
     fetch_auto_steam_social, fetch_game_achievements, fetch_game_details, fetch_hd_backdrop,
@@ -742,34 +743,6 @@ const IGNORED_UTILITY_APPIDS: &[&str] = &[
     "1391110", // Steam Linux Runtime
 ];
 
-fn process_command_line_matches_prism_instance(command_line: &str, instance_dir: &str) -> bool {
-    let lower_command = command_line.to_ascii_lowercase();
-    if !lower_command.contains("java") || !lower_command.contains("--gamedir") {
-        return false;
-    }
-
-    let canonical = fs::canonicalize(instance_dir)
-        .unwrap_or_else(|_| PathBuf::from(instance_dir));
-    let root = canonical.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-    let command = command_line.replace('\\', "/").to_ascii_lowercase();
-
-    command.match_indices(&root).any(|(start, matched)| {
-        let end = start + matched.len();
-        let boundary = command[end..].chars().next();
-        boundary.map(|next| next == '/' || next.is_whitespace() || next == '"' || next == '\'')
-            .unwrap_or(true)
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn parse_macos_ps_process_line(line: &str) -> Option<(u32, &str)> {
-    let line = line.trim_start();
-    let pid_end = line.find(char::is_whitespace)?;
-    let pid = line[..pid_end].parse::<u32>().ok()?;
-    let command = line[pid_end..].trim_start();
-    (!command.is_empty()).then_some((pid, command))
-}
-
 fn process_command_matches_prism_instance(command: &[std::ffi::OsString], instance_dir: &str) -> bool {
     let game_dir = command.iter().enumerate().find_map(|(index, arg)| {
         let value = arg.to_string_lossy();
@@ -960,45 +933,14 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
         }
     }
 
-    // macOS may expose Java process arguments incompletely through sysinfo.
-    // Ask the native process table as a fallback; -ww prevents long Java commands
-    // (which contain the instance game directory) from being truncated.
-    #[cfg(target_os = "macos")]
-    let macos_process_cmdlines: Vec<(u32, String)> = Command::new("/bin/ps")
-        .args(["-ww", "-axo", "pid=,command="])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .map(|output| {
-            output.lines()
-                .filter_map(parse_macos_ps_process_line)
-                .map(|(pid, command)| (pid, command.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    #[cfg(target_os = "macos")]
-    for (pid, command_line) in &macos_process_cmdlines {
-        for game in other_games.iter().filter(|game| game.source == "prism") {
-            if let Some(instance_dir) = game.install_dir.as_deref() {
-                if process_command_line_matches_prism_instance(command_line, instance_dir) {
-                    running_ids.insert(game.id.clone());
-                    matched_pids.insert(*pid);
-                }
-            }
-        }
-    }
-
-    // Prism's Minecraft Java process lives outside the instance directory.
-    // Its explicit --gameDir argument identifies the exact instance being played.
-    for (pid, command) in &process_cmdlines {
-        for game in other_games.iter().filter(|game| game.source == "prism") {
-            if let Some(instance_dir) = game.install_dir.as_deref() {
-                if process_command_matches_prism_instance(command, instance_dir) {
-                    running_ids.insert(game.id.clone());
-                    matched_pids.insert(*pid);
-                }
+    // Prism: match Java by executable, cwd OR any argument that references the
+    // instance root. This does not depend on --gameDir being visible on macOS.
+    let process_snapshot = ProcSnapshot::capture();
+    for game in other_games.iter().filter(|game| game.source == "prism") {
+        if let Some(instance_dir) = game.install_dir.as_deref() {
+            for pid in process_snapshot.pids_referencing_dir(Path::new(instance_dir), is_java_process) {
+                running_ids.insert(game.id.clone());
+                matched_pids.insert(pid);
             }
         }
     }
@@ -3157,29 +3099,6 @@ pub async fn download_and_install_update(app: AppHandle, url: String, filename: 
 mod prism_process_tests {
     use super::process_command_matches_prism_instance;
     use std::ffi::OsString;
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_ps_process_line_parses_pid_and_command() {
-        let (pid, command) = parse_macos_ps_process_line(
-            "  1234 /Library/Java/JavaVirtualMachines/jdk/bin/java --gameDir /Users/me/Prism/instances/Pack/.minecraft"
-        ).unwrap();
-        assert_eq!(pid, 1234);
-        assert!(command.contains("--gameDir"));
-    }
-
-    #[test]
-    fn macos_ps_command_matches_prism_instance_with_spaces() {
-        let command = "/Library/Java/JavaVirtualMachines/jdk/bin/java --gameDir \"/Users/me/Prism Launcher/instances/Pack survie/.minecraft\" net.minecraft.client.main.Main";
-        assert!(process_command_line_matches_prism_instance(
-            command,
-            "/Users/me/Prism Launcher/instances/Pack survie"
-        ));
-        assert!(!process_command_line_matches_prism_instance(
-            command,
-            "/Users/me/Prism Launcher/instances/Pack creative"
-        ));
-    }
 
     #[test]
     fn prism_instance_process_matches_game_dir_only_inside_instance() {
