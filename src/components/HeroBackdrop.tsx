@@ -59,7 +59,7 @@ export function HeroBackdrop({
     setStage(0);
     setHdStoreUrl(null);
     setFailedUrls(new Set());
-  }, [game?.id, primarySrc]);
+  }, [game?.id, primarySrc, selectionKey]);
 
   // If primary Steam hero fails (stage === 1), query Store appdetails for HD artwork/screenshot
   useEffect(() => {
