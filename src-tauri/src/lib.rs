@@ -20,6 +20,7 @@ mod steam_api;
 mod steam_local;
 mod storage;
 mod thumbs;
+mod valorant;
 mod vdf;
 mod watcher;
 
