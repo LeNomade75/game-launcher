@@ -250,6 +250,18 @@ pub fn export_launcher_diagnostics(path: String) -> Result<(), String> {
 }
 
 
+fn normalize_game_title(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
+    game_id.parse::<u32>().is_ok()
+        || source.map(|value| value.eq_ignore_ascii_case("steam")).unwrap_or(false)
+}
+
 fn directory_size_bytes(path: &Path) -> u64 {
     let Ok(metadata) = fs::symlink_metadata(path) else { return 0; };
     if metadata.file_type().is_symlink() { return 0; }
