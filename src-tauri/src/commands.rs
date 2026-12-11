@@ -1660,6 +1660,7 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
 pub fn set_game_discord_rpc_profile(app: AppHandle, game_id: String, profile: GameDiscordRpcProfile) -> Result<AppSettings, String> {
     let mut settings = load_settings(&app);
     if !settings.custom_games.iter().any(|game| game.id == game_id) { return Err("Jeu local introuvable.".to_string()); }
+    if !profile.application_id.trim().is_empty() && (!profile.application_id.trim().chars().all(|c| c.is_ascii_digit()) || profile.application_id.trim().len() < 15) { return Err("Application ID Discord du jeu invalide.".to_string()); }
     for (label, value) in [("large image URL", &profile.large_image_url), ("small image URL", &profile.small_image_url)] {
         let value = value.trim();
         if !value.is_empty() && (!value.starts_with("https://") || value.len() > 2048) { return Err(format!("{label} must be a public HTTPS URL (max 2048 characters).")); }
@@ -1810,6 +1811,9 @@ pub fn update_discord_settings(
     enabled: bool,
     client_id: String,
     webhook_url: String,
+    show_idle: bool,
+    only_selected_games: bool,
+    selected_game_ids: Vec<String>,
 ) -> Result<AppSettings, String> {
     let clean_webhook = webhook_url.trim().to_string();
     if !clean_webhook.is_empty() {
@@ -1842,15 +1846,22 @@ pub fn update_discord_settings(
     let mut settings = load_settings(&app);
     settings.discord_rpc_enabled = enabled;
     settings.discord_client_id = clean_client_id;
+    settings.discord_rpc_show_idle = show_idle;
+    settings.discord_rpc_only_selected_games = only_selected_games;
+    settings.discord_rpc_selected_games = selected_game_ids;
     settings.discord_webhook_url = clean_webhook;
     save_settings_to_disk(&app, &settings)?;
 
     let active_game = detect_active_game_name(&app);
-    discord_rpc::sync_discord_presence(
-        settings.discord_rpc_enabled,
-        &settings.discord_client_id,
-        active_game.as_deref(),
-    );
+    if active_game.is_none() && !settings.discord_rpc_show_idle {
+        discord_rpc::disconnect_discord_rpc();
+    } else {
+        discord_rpc::sync_discord_presence(
+            settings.discord_rpc_enabled,
+            &settings.discord_client_id,
+            active_game.as_deref(),
+        );
+    }
 
     Ok(settings)
 }
