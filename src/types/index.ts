@@ -172,13 +172,13 @@ export interface LauncherPreferences {
   right_list_count: number;
   glass_intensity: GlassIntensity;
   hero_vignette: HeroVignette;
-  shuffle_hero_on_reselect: boolean;
   reduced_motion: boolean;
   default_sort: LibrarySortMode;
   hide_unplayed_quick: boolean;
   minimize_on_launch: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
+  hero_shuffle_images: Record<string, string[]>;
 }
 
 export interface CloudSyncSettings {
@@ -218,7 +218,6 @@ export interface AppSettings {
   right_list_count: number;
   glass_intensity: GlassIntensity;
   hero_vignette: HeroVignette;
-  shuffle_hero_on_reselect: boolean;
   reduced_motion: boolean;
   default_sort: LibrarySortMode;
   hide_unplayed_quick: boolean;
@@ -226,6 +225,7 @@ export interface AppSettings {
   process_poll_secs: number;
   language?: AppLanguage;
   custom_heroes: Record<string, string>;
+  hero_shuffle_images: Record<string, string[]>;
   capture: CaptureSettings;
   boost?: BoostSettings;
   game_boost_profiles?: Record<string, string>;
