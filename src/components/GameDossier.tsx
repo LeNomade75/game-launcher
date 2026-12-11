@@ -8,9 +8,10 @@ import {
   RotateCcw,
   Trophy,
   Upload,
+  Package,
 } from "lucide-react";
-import type { Game, GameAchievementsSummary, GameDetails } from "../types";
-import { api, formatLastPlayed, formatMinutesShort, formatPlaytime, resolveImageSrc } from "../lib/tauri";
+import type { Game, GameAchievementsSummary, GameDetails, PrismInstanceDetails } from "../types";
+import { api, formatLastPlayed, formatMinutesShort, formatPlaytime, formatSize, resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS } from "../lib/platforms";
 import { useI18n } from "../lib/i18n";
 import { sumDaysInWindow } from "./StatsCharts";
@@ -34,6 +35,7 @@ export function GameDossier({
 }: GameDossierProps) {
   const { pick, locale } = useI18n();
   const [details, setDetails] = useState<GameDetails | null>(null);
+  const [prismDetails, setPrismDetails] = useState<PrismInstanceDetails | null>(null);
   const [achievements, setAchievements] = useState<GameAchievementsSummary | null>(
     null
   );
@@ -44,6 +46,7 @@ export function GameDossier({
   useEffect(() => {
     let cancelled = false;
     setDetails(null);
+    setPrismDetails(null);
     setAchievements(null);
     setAchFilter("all");
     setShowAllAch(false);
@@ -55,15 +58,19 @@ export function GameDossier({
 
     setLoading(true);
     const detailsPromise = api.getGameDetails(game.appid);
+    const prismPromise = game.source === "prism"
+      ? api.getPrismInstanceDetails(game.id)
+      : Promise.resolve(null);
     const achPromise =
       game.source === "steam"
         ? api.getGameAchievements(game.appid)
         : Promise.resolve(null);
 
-    void Promise.all([detailsPromise, achPromise])
-      .then(([det, ach]) => {
+    void Promise.all([detailsPromise, achPromise, prismPromise])
+      .then(([det, ach, prism]) => {
         if (!cancelled) {
           setDetails(det);
+          setPrismDetails(prism);
           setAchievements(ach);
         }
       })
@@ -228,6 +235,80 @@ export function GameDossier({
             </div>
           </div>
         </div>
+
+        {/* Prism instance: loader and installed mods resolved through Modrinth hashes */}
+        {game.source === "prism" && (
+          <div className="rounded-2xl bg-white/[0.04] border border-white/[0.07] p-5 flex flex-col gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Package className="w-4 h-4 text-white/65" />
+                <h3 className="text-sm font-semibold text-white">
+                  {pick("Instance Minecraft", "Minecraft instance", "Instancia Minecraft", "Minecraft-Instanz")}
+                </h3>
+              </div>
+              <span className="text-xs text-white/55">
+                {prismDetails ? formatSize(prismDetails.size_on_disk) : "—"}
+              </span>
+            </div>
+            {prismDetails ? (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div className="rounded-xl bg-white/[0.04] p-3">
+                    <div className="text-[11px] text-white/45">Minecraft</div>
+                    <div className="text-sm font-semibold text-white mt-1">{prismDetails.minecraft_version ?? "—"}</div>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.04] p-3">
+                    <div className="text-[11px] text-white/45">{pick("Chargeur de mods", "Mod loader", "Cargador de mods", "Mod-Loader")}</div>
+                    <div className="text-sm font-semibold text-white mt-1">{prismDetails.mod_loader ?? pick("Non détecté", "Not detected", "No detectado", "Nicht erkannt")}</div>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.04] p-3">
+                    <div className="text-[11px] text-white/45">{pick("Mods installés", "Installed mods", "Mods instalados", "Installierte Mods")}</div>
+                    <div className="text-sm font-semibold text-white mt-1">{prismDetails.mods.length}</div>
+                    <div className="text-[10px] text-white/40">{prismDetails.modrinth_matched} Modrinth</div>
+                  </div>
+                </div>
+                {prismDetails.mods.length > 0 ? (
+                  <div className="flex flex-col gap-2">
+                    {prismDetails.mods.map((mod) => (
+                      <div key={mod.file_name} className="flex items-center gap-3 rounded-xl bg-white/[0.035] px-3 py-2.5 min-w-0">
+                        {mod.icon_url ? (
+                          <img src={mod.icon_url} alt="" className="w-9 h-9 rounded-lg object-cover bg-white/5 shrink-0" />
+                        ) : (
+                          <div className="w-9 h-9 rounded-lg bg-white/[0.07] flex items-center justify-center shrink-0">
+                            <Package className="w-4 h-4 text-white/45" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-white truncate">{mod.title}</div>
+                          <div className="text-[10px] text-white/45 truncate">
+                            {mod.version ? `v${mod.version} · ` : ""}{mod.file_name}
+                          </div>
+                          {mod.description && <div className="text-[10px] text-white/55 line-clamp-2 mt-0.5">{mod.description}</div>}
+                        </div>
+                        <div className="text-[10px] text-white/40 shrink-0">{formatSize(mod.size_bytes)}</div>
+                        {mod.project_url && (
+                          <a href={mod.project_url} target="_blank" rel="noreferrer" className="text-[10px] text-white/60 hover:text-white shrink-0">
+                            Modrinth ↗
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-white/45">{pick("Aucun fichier .jar trouvé dans le dossier mods.", "No .jar files found in the mods folder.", "No se encontraron archivos .jar en mods.", "Keine .jar-Dateien im Mods-Ordner gefunden.")}</p>
+                )}
+              </>
+            ) : loading ? (
+              <div className="text-xs text-white/45 animate-pulse">
+                {pick("Analyse de l'instance et identification des mods…", "Scanning instance and identifying mods…", "Analizando la instancia e identificando mods…", "Instanz und Mods werden analysiert…")}
+              </div>
+            ) : (
+              <p className="text-xs text-white/45">
+                {pick("Impossible de lire les informations de cette instance.", "Unable to read this instance's details.", "No se pudo leer la información de esta instancia.", "Instanzinformationen konnten nicht gelesen werden.")}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Steam Achievements Showcase */}
         {game.source === "steam" && achievements && achievements.total > 0 && (() => {

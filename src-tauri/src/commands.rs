@@ -1,3 +1,4 @@
+use sha1::Digest;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use crate::epic_local::{
 use crate::launchers_local::{
     curated_external_artwork, get_external_game_details, is_external_launcher_source,
     is_ignored_launcher_helper, known_external_process_names, launch_external_launcher_game,
-    scan_other_launcher_games,
+    scan_other_launcher_games, scan_other_launcher_games_without_prism,
 };
 use crate::models::{
     AppSettings, BoostSettings, BoostStatus, CacheCleanResult, CaptureItem, CaptureSettings,
@@ -28,6 +29,7 @@ use crate::models::{
     ProfileCustomization, ReplayStatus, ShareLinkResult, SteamSocialData,
 };
 use crate::optimizer;
+use crate::proc_scan::{is_java_process, ProcSnapshot};
 use crate::overlay::{self, OverlayToastPayload};
 use crate::steam_api::{
     fetch_auto_steam_social, fetch_game_achievements, fetch_game_details, fetch_hd_backdrop,
@@ -35,7 +37,7 @@ use crate::steam_api::{
 };
 use crate::steam_local::{
     detect_active_steam_account, detect_running_steam_appid, detect_steam_path,
-    read_local_playtime, read_steam_log_appids, scan_steam_games,
+    read_local_playtime, read_steam_log_appids, scan_steam_games, scan_uninstalled_steam_games_local,
 };
 use crate::storage::{load_settings, save_settings_to_disk};
 use crate::watcher;
@@ -224,6 +226,29 @@ pub fn get_epic_path() -> Option<String> {
     detect_epic_data_path().map(|p| p.to_string_lossy().to_string())
 }
 
+#[derive(serde::Serialize)]
+pub struct LauncherDiagnostics {
+    report: crate::diagnostics::DiagnosticsReport,
+    text: String,
+}
+
+fn collect_diagnostics() -> LauncherDiagnostics {
+    let mut games = scan_steam_games();
+    games.extend(scan_epic_games());
+    games.extend(scan_other_launcher_games());
+    let report = crate::diagnostics::build_report(&games);
+    let text = crate::diagnostics::render_text(&report);
+    LauncherDiagnostics { report, text }
+}
+
+#[tauri::command]
+pub fn get_launcher_diagnostics() -> LauncherDiagnostics { collect_diagnostics() }
+
+#[tauri::command]
+pub fn export_launcher_diagnostics(path: String) -> Result<(), String> {
+    fs::write(&path, collect_diagnostics().text).map_err(|e| e.to_string())
+}
+
 fn normalize_game_title(name: &str) -> String {
     name.chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -322,6 +347,83 @@ pub fn get_storage_overview(app: AppHandle) -> StorageOverview {
 }
 
 #[tauri::command]
+pub fn get_uninstalled_steam_games(app: AppHandle) -> Vec<Game> {
+    let settings = load_settings(&app);
+    let favorites: HashSet<String> = settings.favorites.into_iter().collect();
+    let installed_ids: HashSet<String> = scan_steam_games()
+        .into_iter()
+        .map(|game| game.id)
+        .collect();
+
+    let mut games = scan_uninstalled_steam_games_local(&installed_ids);
+    for game in &mut games {
+        game.is_favorite = favorites.contains(&game.id);
+        game.cover_url = crate::thumbs::cached_or_queue(
+            &app,
+            &game.cover_url,
+            crate::thumbs::COVER_WIDTH,
+        );
+        game.icon_url = crate::thumbs::cached_or_queue(
+            &app,
+            &game.icon_url,
+            crate::thumbs::ICON_WIDTH,
+        );
+    }
+    games.sort_by(|a, b| {
+        b.last_played
+            .cmp(&a.last_played)
+            .then_with(|| b.playtime_minutes.cmp(&a.playtime_minutes))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    games
+}
+
+#[tauri::command]
+pub fn install_steam_game(appid: String) -> Result<(), String> {
+    let clean = appid.trim();
+    if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_digit()) {
+        return Err("AppID Steam invalide.".to_string());
+    }
+    crate::platform::open_uri(&format!("steam://install/{clean}"))
+        .map_err(|error| format!("Impossible d'ouvrir l'installation Steam : {error}"))
+}
+
+#[tauri::command]
+pub fn get_plugins(app: AppHandle) -> Vec<crate::plugins::PluginInfo> {
+    let settings = load_settings(&app);
+    crate::plugins::list_plugins(&settings.enabled_plugins)
+}
+
+#[tauri::command]
+pub fn set_plugin_enabled(
+    app: AppHandle,
+    id: String,
+    enabled: bool,
+) -> Result<Vec<crate::plugins::PluginInfo>, String> {
+    if !crate::plugins::is_known_plugin(&id) {
+        return Err("Unknown launcher plugin.".to_string());
+    }
+    let mut settings = load_settings(&app);
+    let status = crate::plugins::list_plugins(&settings.enabled_plugins)
+        .into_iter()
+        .find(|plugin| plugin.id == id)
+        .ok_or_else(|| "Launcher plugin not found.".to_string())?;
+    if !status.supported {
+        return Err("This launcher plugin is not supported on this platform.".to_string());
+    }
+    if enabled {
+        if !settings.enabled_plugins.iter().any(|current| current == &id) {
+            settings.enabled_plugins.push(id);
+        }
+    } else {
+        settings.enabled_plugins.retain(|current| current != &id);
+    }
+    settings.plugins_initialized = true;
+    save_settings_to_disk(&app, &settings)?;
+    Ok(crate::plugins::list_plugins(&settings.enabled_plugins))
+}
+
+#[tauri::command]
 pub fn get_games(app: AppHandle) -> Vec<Game> {
     let settings = load_settings(&app);
     let fav_set: HashSet<String> = settings.favorites.into_iter().collect();
@@ -336,24 +438,34 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         }
     }
 
-    for g in scan_epic_games().into_iter().chain(scan_other_launcher_games()) {
+    let plugin_games = crate::plugins::scan_plugin_games(&settings.enabled_plugins);
+    let other_games = scan_other_launcher_games_without_prism();
+    for g in scan_epic_games().into_iter()
+        .chain(other_games)
+        .chain(plugin_games)
+    {
         if !seen_ids.insert(g.id.clone()) {
             continue;
         }
         let title_key = normalize_game_title(&g.name);
-        if let Some(&existing_idx) = title_index.get(&title_key) {
-            let existing = &games[existing_idx];
-            // Replace only if the existing entry lacks cover art while the new one has valid art
-            let existing_has_art = !existing.cover_url.is_empty() || !existing.hero_url.is_empty();
-            let new_has_art = !g.cover_url.is_empty() || !g.hero_url.is_empty();
-            if !existing_has_art && new_has_art {
-                games[existing_idx] = g;
+        let is_minecraft_instance = matches!(g.source.as_str(), "prism" | "multimc" | "atlauncher");
+        if !is_minecraft_instance {
+            if let Some(&existing_idx) = title_index.get(&title_key) {
+                let existing = &games[existing_idx];
+                // Replace only if the existing entry lacks cover art while the new one has valid art
+                let existing_has_art = !existing.cover_url.is_empty() || !existing.hero_url.is_empty();
+                let new_has_art = !g.cover_url.is_empty() || !g.hero_url.is_empty();
+                if !existing_has_art && new_has_art {
+                    games[existing_idx] = g;
+                }
+                continue;
             }
-            continue;
+            if !title_key.is_empty() {
+                title_index.insert(title_key, games.len());
+            }
         }
-        if !title_key.is_empty() {
-            title_index.insert(title_key, games.len());
-        }
+        // Minecraft launcher instances are distinct playable profiles, even when
+        // their display names match the base Minecraft entry or another instance.
         games.push(g);
     }
     let steam_path_opt = detect_steam_path();
@@ -524,6 +636,20 @@ pub fn launch_game(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    if matches!(source.as_str(), "curseforge" | "modrinth") {
+        let game = crate::plugins::scan_plugin_games(&settings.enabled_plugins)
+            .into_iter()
+            .find(|game| game.id == id && game.source == source)
+            .ok_or_else(|| "This Minecraft launcher instance is not enabled or no longer exists.".to_string())?;
+        trigger_launch_boost_if_enabled(&settings, &id, game.name.clone(), None);
+        crate::plugins::launch_plugin_game(&game)?;
+        settings.game_last_played.insert(id, now_unix());
+        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        save_settings_to_disk(&app, &settings)?;
+        return Ok(());
+    }
+
     if source == "steam" {
         trigger_launch_boost_if_enabled(&settings, &id, format!("Jeu {id}"), exe_path.clone());
         let uri = if let Some(ref args) = custom_args {
@@ -571,8 +697,14 @@ pub fn launch_game(
                 .find(|g| g.id == id)
                 .and_then(|g| g.appid)
                 .unwrap_or_else(|| id.strip_prefix("epic_").unwrap_or(&id).to_string());
+            // Native Epic Launcher records carry namespace:item:app ids;
+            // Heroic/Legendary records keep the bare app name.
             #[cfg(target_os = "linux")]
-            let uri = crate::heroic_local::heroic_launch_uri("legendary", &launch_id);
+            let uri = if launch_id.contains(':') {
+                crate::epic_local::epic_launch_uri(&launch_id)
+            } else {
+                crate::heroic_local::heroic_launch_uri("legendary", &launch_id)
+            };
             #[cfg(not(target_os = "linux"))]
             let uri = crate::epic_local::epic_launch_uri(&launch_id);
             crate::platform::open_uri(&uri)
@@ -708,8 +840,35 @@ const IGNORED_UTILITY_APPIDS: &[&str] = &[
     "1391110", // Steam Linux Runtime
 ];
 
+fn process_command_matches_prism_instance(command: &[std::ffi::OsString], instance_dir: &str) -> bool {
+    let game_dir = command.iter().enumerate().find_map(|(index, arg)| {
+        let value = arg.to_string_lossy();
+        if value == "--gameDir" {
+            command.get(index + 1).map(|next| next.to_string_lossy().into_owned())
+        } else {
+            value.strip_prefix("--gameDir=").map(str::to_string)
+        }
+    });
+    let Some(game_dir) = game_dir else {
+        return false;
+    };
+
+    let normalize = |raw: &str| {
+        let path = Path::new(raw);
+        let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let value = canonical.to_string_lossy().replace('\\', "/");
+        if cfg!(target_os = "windows") { value.to_ascii_lowercase() } else { value }
+    };
+    let root = normalize(instance_dir).trim_end_matches('/').to_string();
+    let game = normalize(&game_dir).trim_end_matches('/').to_string();
+    game == root || game.starts_with(&format!("{root}/"))
+}
+
 pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>) {
+    #[cfg(target_os = "macos")]
     let mut settings = load_settings(app);
+    #[cfg(not(target_os = "macos"))]
+    let settings = load_settings(app);
     #[cfg(target_os = "macos")]
     {
         let mut settings_changed = false;
@@ -762,7 +921,9 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+        ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::OnlyIfNotSet)
+            .with_cmd(UpdateKind::Always),
     );
 
     let steam_dirs: Vec<(String, String)> = steam_games
@@ -853,8 +1014,10 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
 
     let steam_ids: HashSet<&str> = steam_games.iter().map(|g| g.id.as_str()).collect();
     let mut proc_entries: Vec<(u32, PathBuf)> = Vec::new();
+    let mut process_cmdlines: Vec<(u32, Vec<std::ffi::OsString>)> = Vec::new();
     for (pid, proc_info) in sys.processes() {
         let pid_u32 = pid.as_u32();
+        process_cmdlines.push((pid_u32, proc_info.cmd().to_vec()));
         if let Some(exe) = proc_info.exe() {
             proc_entries.push((pid_u32, exe.to_path_buf()));
         }
@@ -866,6 +1029,30 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
             if !IGNORED_UTILITY_APPIDS.contains(&app_id.as_str()) && steam_ids.contains(app_id.as_str()) {
                 running_ids.insert(app_id);
                 matched_pids.insert(pid_u32);
+            }
+        }
+    }
+
+    // Prism: match Java by executable, cwd OR any argument that references the
+    // instance root. This does not depend on --gameDir being visible on macOS.
+    let process_snapshot = ProcSnapshot::capture();
+    // Optional CurseForge and Modrinth instances are Java processes whose command
+    // line or working directory points into the corresponding instance directory.
+    for game in crate::plugins::scan_plugin_games(&settings.enabled_plugins)
+        .into_iter()
+        .filter(|game| matches!(game.source.as_str(), "curseforge" | "modrinth"))
+    {
+        let pids = crate::plugins::plugin_game_pids(&game, &process_snapshot);
+        if !pids.is_empty() {
+            running_ids.insert(game.id.clone());
+            matched_pids.extend(pids);
+        }
+    }
+    for game in other_games.iter().filter(|game| game.source == "prism") {
+        if let Some(instance_dir) = game.install_dir.as_deref() {
+            for pid in process_snapshot.pids_referencing_dir(Path::new(instance_dir), is_java_process) {
+                running_ids.insert(game.id.clone());
+                matched_pids.insert(pid);
             }
         }
     }
@@ -1059,6 +1246,13 @@ pub fn stop_game(
                 target_pids.push(pid.as_u32());
             }
         }
+    } else if matches!(source.as_str(), "curseforge" | "modrinth") {
+        let game = crate::plugins::scan_plugin_games(&load_settings(&app).enabled_plugins)
+            .into_iter()
+            .find(|game| game.id == id && game.source == source)
+            .ok_or_else(|| "Minecraft launcher instance not found.".to_string())?;
+        let snapshot = ProcSnapshot::capture();
+        target_pids.extend(crate::plugins::plugin_game_pids(&game, &snapshot));
     } else if is_external_launcher_source(&source) {
         let target_game = scan_other_launcher_games()
             .into_iter()
@@ -1156,6 +1350,7 @@ pub fn stop_game(
             let process_executable = proc_info.exe();
             let process_path = process_executable
                 .map(|exe| normalize_win_path(&exe.to_string_lossy()));
+            #[cfg(target_os = "macos")]
             let process_name = proc_info.name().to_string_lossy().trim().to_ascii_lowercase();
             // Derive the basename before path normalization: on macOS, backslashes
             // are not native separators and Path::file_name would otherwise fail.
@@ -1238,7 +1433,7 @@ pub fn update_preferences(
     settings.minimize_on_launch = preferences.minimize_on_launch;
     settings.process_poll_secs = preferences.process_poll_secs.clamp(2, 15);
     settings.language = match preferences.language.trim().to_ascii_lowercase().as_str() {
-        "en" | "es" | "de" | "fr" => preferences.language.trim().to_ascii_lowercase(),
+        "en" | "es" | "de" | "fr" | "pl" => preferences.language.trim().to_ascii_lowercase(),
         _ => "fr".to_string(),
     };
     save_settings_to_disk(&app, &settings)?;
@@ -1831,23 +2026,198 @@ pub async fn get_hd_backdrop(appid: String) -> Option<String> {
     resolved
 }
 
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PrismInstalledMod {
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub title: String,
+    pub description: Option<String>,
+    pub icon_url: Option<String>,
+    pub project_url: Option<String>,
+    pub version: Option<String>,
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PrismInstanceDetails {
+    pub size_on_disk: u64,
+    pub minecraft_version: Option<String>,
+    pub mod_loader: Option<String>,
+    pub mods: Vec<PrismInstalledMod>,
+    pub modrinth_matched: usize,
+}
+
+fn prism_loader_metadata(instance_dir: &Path) -> (Option<String>, Option<String>) {
+    let pack_path = instance_dir.join("mmc-pack.json");
+    let Ok(raw) = fs::read_to_string(pack_path) else {
+        return (None, None);
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return (None, None);
+    };
+    let mut minecraft = None;
+    let mut loader = None;
+    if let Some(components) = json.get("components").and_then(|v| v.as_array()) {
+        for component in components {
+            let uid = component.get("uid").and_then(|v| v.as_str()).unwrap_or("");
+            let version = component.get("version")
+                .or_else(|| component.get("cachedVersion"))
+                .and_then(|v| v.as_str()).unwrap_or("");
+            if uid == "net.minecraft" {
+                if !version.is_empty() { minecraft = Some(version.to_string()); }
+            } else {
+                let name = if uid.contains("fabric-loader") { Some("Fabric") }
+                    else if uid.contains("neoforge") { Some("NeoForge") }
+                    else if uid.contains("forge") { Some("Forge") }
+                    else if uid.contains("quilt-loader") { Some("Quilt") }
+                    else if uid.contains("liteloader") { Some("LiteLoader") }
+                    else { None };
+                if let Some(name) = name {
+                    loader = Some(if version.is_empty() { name.to_string() } else { format!("{name} {version}") });
+                }
+            }
+        }
+    }
+    (minecraft, loader)
+}
+
+fn prism_mods_dir(instance_dir: &Path) -> PathBuf {
+    let game_dir = [instance_dir.join("minecraft"), instance_dir.join(".minecraft")]
+        .into_iter().find(|p| p.is_dir()).unwrap_or_else(|| instance_dir.to_path_buf());
+    let mods = game_dir.join("mods");
+    if mods.is_dir() { mods } else { instance_dir.join("mods") }
+}
+
+#[tauri::command]
+pub async fn get_prism_instance_details(game_id: String) -> Option<PrismInstanceDetails> {
+    let game = scan_other_launcher_games().into_iter()
+        .find(|game| game.id == game_id && game.source == "prism")?;
+    let instance_dir = PathBuf::from(game.install_dir.as_deref()?);
+    if !instance_dir.is_dir() { return None; }
+
+    let (minecraft_version, mod_loader) = prism_loader_metadata(&instance_dir);
+    let mods_dir = prism_mods_dir(&instance_dir);
+    let mut local_mods: Vec<(String, u64, String)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&mods_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() || !path.extension().and_then(|v| v.to_str())
+                .map(|v| v.eq_ignore_ascii_case("jar")).unwrap_or(false) {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else { continue };
+            let size = bytes.len() as u64;
+            let hash = format!("{:x}", sha1::Sha1::digest(&bytes));
+            let file_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            local_mods.push((file_name, size, hash));
+        }
+    }
+    local_mods.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+
+    let mut version_by_hash: HashMap<String, (String, Option<String>)> = HashMap::new();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("GameLauncher/2.0.0 (https://github.com/LeNomade75/game-launcher)")
+        .build().ok();
+
+    if let Some(client) = client.as_ref() {
+        let hashes: Vec<String> = local_mods.iter().map(|item| item.2.clone()).collect();
+        for batch in hashes.chunks(100) {
+            if batch.is_empty() { continue; }
+            let response = client.post("https://api.modrinth.com/v2/version_files")
+                .json(&serde_json::json!({ "hashes": batch, "algorithm": "sha1" }))
+                .send().await;
+            let Ok(response) = response else { continue };
+            if !response.status().is_success() { continue; }
+            let Ok(value) = response.json::<serde_json::Value>().await else { continue };
+            if let Some(map) = value.as_object() {
+                for (hash, version) in map {
+                    let Some(project_id) = version.get("project_id").and_then(|v| v.as_str()) else { continue };
+                    let version_number = version.get("version_number").and_then(|v| v.as_str()).map(str::to_string);
+                    version_by_hash.insert(hash.clone(), (project_id.to_string(), version_number));
+                }
+            }
+        }
+    }
+
+    let mut projects: HashMap<String, (String, Option<String>, Option<String>, Option<String>)> = HashMap::new();
+    if let Some(client) = client.as_ref() {
+        let mut ids: Vec<String> = version_by_hash.values().map(|v| v.0.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        for batch in ids.chunks(100) {
+            if let Ok(ids_json) = serde_json::to_string(batch) {
+                if let Ok(response) = client.get("https://api.modrinth.com/v2/projects")
+                    .query(&[("ids", ids_json)])
+                    .send().await {
+                    if response.status().is_success() {
+                        if let Ok(value) = response.json::<serde_json::Value>().await {
+                            if let Some(items) = value.as_array() {
+                                for project in items {
+                                    let Some(id) = project.get("id").and_then(|v| v.as_str()) else { continue };
+                                    let title = project.get("title").and_then(|v| v.as_str()).unwrap_or(id).to_string();
+                                    let description = project.get("description").and_then(|v| v.as_str()).map(str::to_string);
+                                    let icon = project.get("icon_url").and_then(|v| v.as_str()).map(str::to_string);
+                                    let slug = project.get("slug").and_then(|v| v.as_str()).map(str::to_string);
+                                    projects.insert(id.to_string(), (title, description, icon, slug));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut mods = Vec::with_capacity(local_mods.len());
+    let mut modrinth_matched = 0usize;
+    for (file_name, size_bytes, hash) in local_mods {
+        let lookup = version_by_hash.get(&hash);
+        let project_id = lookup.map(|v| v.0.clone());
+        let version = lookup.and_then(|v| v.1.clone());
+        let metadata = project_id.as_ref().and_then(|id| projects.get(id));
+        if metadata.is_some() { modrinth_matched += 1; }
+        let fallback = Path::new(&file_name).file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let (title, description, icon_url, project_url) = if let Some((title, description, icon, slug)) = metadata {
+            (title.clone(), description.clone(), icon.clone(), slug.as_ref().map(|s| format!("https://modrinth.com/mod/{s}")))
+        } else {
+            (fallback, None, None, None)
+        };
+        mods.push(PrismInstalledMod {
+            file_name, size_bytes, title, description, icon_url, project_url, version, project_id,
+        });
+    }
+
+    Some(PrismInstanceDetails {
+        size_on_disk: game.size_on_disk,
+        minecraft_version,
+        mod_loader,
+        mods,
+        modrinth_matched,
+    })
+}
+
+
 static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<String, GameDetails>>> = OnceLock::new();
 
 #[tauri::command]
-pub async fn get_game_details(appid: String) -> Option<GameDetails> {
+pub async fn get_game_details(app: AppHandle, appid: String) -> Option<GameDetails> {
     let key = appid.trim().to_string();
     if key.is_empty() {
         return None;
     }
 
+    let language = load_settings(&app).language;
+    let cache_key = format!("{language}:{key}");
     let cache = GAME_DETAILS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock() {
-        if let Some(cached) = guard.get(&key) {
+        if let Some(cached) = guard.get(&cache_key) {
             return Some(cached.clone());
         }
     }
 
-    let resolved = if let Some(ext) = get_external_game_details(&key) {
+    let resolved = if let Some(ext) = get_external_game_details(&key, &language) {
         Some(ext)
     } else if key.contains(':') || key.starts_with("epic_") {
         get_epic_game_details(&key)
@@ -1856,7 +2226,7 @@ pub async fn get_game_details(appid: String) -> Option<GameDetails> {
     };
     if let Some(ref val) = resolved {
         if let Ok(mut guard) = cache.lock() {
-            guard.insert(key, val.clone());
+            guard.insert(cache_key, val.clone());
         }
     }
     resolved
@@ -3018,4 +3388,27 @@ pub async fn download_and_install_update(app: AppHandle, url: String, filename: 
     });
 
     Ok(target_path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod prism_process_tests {
+    use super::process_command_matches_prism_instance;
+    use std::ffi::OsString;
+
+    #[test]
+    fn prism_instance_process_matches_game_dir_only_inside_instance() {
+        let command = vec![
+            OsString::from("java"),
+            OsString::from("--gameDir"),
+            OsString::from("/home/user/PrismLauncher/instances/Survival/minecraft"),
+        ];
+        assert!(process_command_matches_prism_instance(
+            &command,
+            "/home/user/PrismLauncher/instances/Survival"
+        ));
+        assert!(!process_command_matches_prism_instance(
+            &command,
+            "/home/user/PrismLauncher/instances/Creative"
+        ));
+    }
 }

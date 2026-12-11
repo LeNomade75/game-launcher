@@ -19,7 +19,19 @@ pub fn load_settings(app: &AppHandle) -> AppSettings {
     let Ok(raw) = fs::read_to_string(path) else {
         return AppSettings::default();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    let mut settings: AppSettings = serde_json::from_str(&raw).unwrap_or_default();
+
+    // Prism was previously always part of the built-in launcher scan. Surface it as
+    // an optional plugin without silently turning it off for existing installations.
+    if !settings.plugins_initialized {
+        if !settings.enabled_plugins.iter().any(|id| id == "minecraft_prism") {
+            settings.enabled_plugins.push("minecraft_prism".to_string());
+        }
+        settings.plugins_initialized = true;
+        let _ = save_settings_to_disk(app, &settings);
+    }
+
+    settings
 }
 
 pub fn save_settings_to_disk(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {

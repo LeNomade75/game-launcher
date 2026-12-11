@@ -20,6 +20,7 @@ import type {
 import { api, playCaptureChime, type UpdateCheckResult } from "./lib/tauri";
 import { detectSystemLanguage, I18nProvider, normalizeLang, pickText } from "./lib/i18n";
 import { installSmoothWheelScroll } from "./lib/smoothScroll";
+import { useGamepadNavigation } from "./lib/gamepadNav";
 import { HeroBackdrop } from "./components/HeroBackdrop";
 import { HeroDetails } from "./components/HeroDetails";
 import { LeftDock } from "./components/LeftDock";
@@ -38,6 +39,16 @@ export default function App() {
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("hero");
   const [libraryFilter, setLibraryFilter] = useState<"all" | "favorites">("all");
+  const [showUninstalledSteam, setShowUninstalledSteam] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("game_launcher_show_uninstalled_steam") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [uninstalledSteamGames, setUninstalledSteamGames] = useState<Game[]>([]);
+  const [loadingUninstalled, setLoadingUninstalled] = useState(false);
+  const [uninstalledSteamLoaded, setUninstalledSteamLoaded] = useState(false);
   const [settings, setSettings] = useState<AppSettings>({
     steam_api_key: "",
     steam_id: "",
@@ -89,6 +100,11 @@ export default function App() {
     },
   });
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("activity");
+  const [gamepadNavigationEnabled, setGamepadNavigationEnabled] = useState(true);
+  useGamepadNavigation(gamepadNavigationEnabled, () => {
+    setSettingsTab("system");
+    setViewMode("settings");
+  });
   const prevViewRef = useRef<ViewMode>("hero");
   // Overlay -> overlay swaps are instant; only hero <-> overlay fades
   const [nav, setNav] = useState({ cur: "hero" as ViewMode, instant: false });
@@ -175,6 +191,58 @@ export default function App() {
       setToast((prev) => (prev === message ? null : prev));
     }, 3200);
   }, []);
+
+  const loadUninstalledSteam = useCallback(async (notify = false) => {
+    setLoadingUninstalled(true);
+    try {
+      const list = await api.getUninstalledSteamGames();
+      setUninstalledSteamGames(list);
+      setUninstalledSteamLoaded(true);
+      if (notify) {
+        showToast(
+          list.length > 0
+            ? pick(
+                `${list.length} jeu(x) Steam non installé(s) détecté(s)`,
+                `Found ${list.length} uninstalled Steam game(s)`
+              )
+            : pick(
+                "Aucun jeu Steam non installé détecté dans le cache local",
+                "No uninstalled Steam games found in the local cache"
+              )
+        );
+      }
+    } catch (error) {
+      setUninstalledSteamLoaded(true);
+      if (notify) showToast(`${pick("Erreur Steam", "Steam error")}: ${String(error)}`);
+    } finally {
+      setLoadingUninstalled(false);
+    }
+  }, [pick, showToast]);
+
+  useEffect(() => {
+    if (
+      viewMode === "library" &&
+      showUninstalledSteam &&
+      !uninstalledSteamLoaded &&
+      !loadingUninstalled
+    ) {
+      void loadUninstalledSteam(false);
+    }
+  }, [viewMode, showUninstalledSteam, uninstalledSteamLoaded, loadingUninstalled, loadUninstalledSteam]);
+
+  const handleToggleShowUninstalled = useCallback(() => {
+    const next = !showUninstalledSteam;
+    setShowUninstalledSteam(next);
+    if (!next) setUninstalledSteamLoaded(false);
+    try {
+      localStorage.setItem("game_launcher_show_uninstalled_steam", next ? "1" : "0");
+    } catch {
+      // Ignore unavailable local storage.
+    }
+    if (next && !uninstalledSteamLoaded) {
+      void loadUninstalledSteam(true);
+    }
+  }, [showUninstalledSteam, uninstalledSteamLoaded, loadUninstalledSteam]);
 
   const loadLibrary = useCallback(async () => {
     setRefreshingLibrary(true);
@@ -407,8 +475,12 @@ export default function App() {
   }, [sortedGames, settings.hide_unplayed_quick]);
 
   const selectedGame = useMemo(
-    () => sortedGames.find((g) => g.id === selectedGameId) ?? sortedGames[0] ?? null,
-    [sortedGames, selectedGameId]
+    () =>
+      sortedGames.find((g) => g.id === selectedGameId) ??
+      uninstalledSteamGames.find((g) => g.id === selectedGameId) ??
+      sortedGames[0] ??
+      null,
+    [sortedGames, uninstalledSteamGames, selectedGameId]
   );
 
   const quickDockGames = useMemo(() => {
@@ -431,6 +503,21 @@ export default function App() {
   );
 
   const handlePlay = async (game: Game) => {
+    if (game.source === "steam" && !game.install_dir && game.appid) {
+      try {
+        await api.installSteamGame(game.appid);
+        showToast(
+          pick(
+            `Installation Steam ouverte pour ${game.name}`,
+            `Opened Steam install for ${game.name}`
+          )
+        );
+      } catch (error) {
+        showToast(`${pick("Erreur", "Error")}: ${String(error)}`);
+      }
+      return;
+    }
+
     setLaunching(true);
     try {
       await api.launchGame(game.id, game.source, game.exe_path);
@@ -1099,6 +1186,10 @@ export default function App() {
             <LibraryGrid
               key="library"
               games={sortedGames}
+              uninstalledGames={uninstalledSteamGames}
+              showUninstalled={showUninstalledSteam}
+              loadingUninstalled={loadingUninstalled}
+              onToggleShowUninstalled={handleToggleShowUninstalled}
               runningGameIds={runningGameIds}
               initialFilter={libraryFilter}
               defaultSort={settings.default_sort ?? "recent"}
@@ -1155,6 +1246,8 @@ export default function App() {
               epicPath={epicPath}
               profile={social?.profile ?? null}
               hasFriendsDock={hasFriendsDock}
+              gamepadNavigationEnabled={gamepadNavigationEnabled}
+              onGamepadNavigationChange={setGamepadNavigationEnabled}
               onUpdatePreferences={handleUpdatePreferences}
               onUpdateCaptureSettings={handleUpdateCaptureSettings}
               onUpdateBoostSettings={handleUpdateBoostSettings}

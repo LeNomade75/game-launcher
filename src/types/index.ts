@@ -2,7 +2,7 @@ export type AccentPalette = "mono" | "ocean" | "sage" | "amber";
 export type GlassIntensity = "subtle" | "normal" | "strong";
 export type HeroVignette = "light" | "normal" | "dark";
 export type LibrarySortMode = "recent" | "playtime" | "name" | "size";
-export type AppLanguage = "fr" | "en" | "es" | "de";
+export type AppLanguage = "fr" | "en" | "es" | "de" | "pl";
 export type GameSource =
   | "steam"
   | "epic"
@@ -10,8 +10,16 @@ export type GameSource =
   | "battlenet"
   | "ubisoft"
   | "ea"
+  | "rockstar"
+  | "recomp"
   | "gog"
   | "xbox"
+  | "roblox"
+  | "prism"
+  | "multimc"
+  | "atlauncher"
+  | "curseforge"
+  | "modrinth"
   | "playnite"
   | "local";
 export type ProfileStatusMode = "auto" | "online" | "busy" | "away" | "offline";
@@ -103,6 +111,25 @@ export interface GameDetails {
   metacritic_score: number | null;
   screenshots: string[];
   header_image: string;
+}
+
+export interface PrismInstalledMod {
+  file_name: string;
+  size_bytes: number;
+  title: string;
+  description: string | null;
+  icon_url: string | null;
+  project_url: string | null;
+  version: string | null;
+  project_id: string | null;
+}
+
+export interface PrismInstanceDetails {
+  size_on_disk: number;
+  minecraft_version: string | null;
+  mod_loader: string | null;
+  mods: PrismInstalledMod[];
+  modrinth_matched: number;
 }
 
 export type VideoCodec = "h264" | "hevc" | "av1";
@@ -202,6 +229,21 @@ export interface AppSettings {
   game_boost_profiles?: Record<string, string>;
   game_launch_args?: Record<string, string>;
   game_discord_rpc_profiles?: Record<string, GameDiscordRpcProfile>;
+  enabled_plugins?: string[];
+  plugins_initialized?: boolean;
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  category: string;
+  platforms: string[];
+  supported: boolean;
+  enabled: boolean;
+  detected: boolean;
+  data_path: string | null;
+  instance_count: number;
+  direct_launch: boolean;
 }
 
 export interface SteamProfile {
@@ -413,6 +455,7 @@ export interface BoostStatus {
   cpu_usage_pct: number;
   power_plan_name: string;
   boosted_pids_count: number;
+  protected_pids_count: number;
   throttled_apps_count: number;
   game_mode_enabled: boolean;
   hags_enabled: boolean;

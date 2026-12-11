@@ -269,6 +269,14 @@ impl Default for ProfileCustomization {
 pub struct GameDiscordRpcProfile { pub enabled: bool, pub application_id: String, pub details: String, pub state: String, pub large_image_url: String, pub large_text: String, pub small_image_url: String, pub small_text: String, pub show_elapsed_time: bool }
 impl Default for GameDiscordRpcProfile { fn default() -> Self { Self { enabled:false, application_id:String::new(), details:String::new(), state:String::new(), large_image_url:String::new(), large_text:String::new(), small_image_url:String::new(), small_text:String::new(), show_elapsed_time:true } } }
 
+fn default_enabled_plugins() -> Vec<String> {
+    vec!["minecraft_prism".to_string()]
+}
+
+fn default_plugins_initialized() -> bool {
+    false
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -357,6 +365,12 @@ pub struct AppSettings {
     pub game_launch_args: HashMap<String, String>,
     #[serde(default)]
     pub game_discord_rpc_profiles: HashMap<String, GameDiscordRpcProfile>,
+    /// Optional launcher plugins selected by the user. Prism is enabled by default.
+    #[serde(default = "default_enabled_plugins")]
+    pub enabled_plugins: Vec<String>,
+    /// One-time migration marker for installations that predate the optional Prism plugin.
+    #[serde(default = "default_plugins_initialized")]
+    pub plugins_initialized: bool,
 }
 
 impl Default for AppSettings {
@@ -406,6 +420,8 @@ impl Default for AppSettings {
             game_boost_profiles: HashMap::new(),
             game_launch_args: HashMap::new(),
             game_discord_rpc_profiles: HashMap::new(),
+            enabled_plugins: default_enabled_plugins(),
+            plugins_initialized: true,
         }
     }
 }
@@ -728,6 +744,7 @@ pub struct BoostStatus {
     pub cpu_usage_pct: f32,
     pub power_plan_name: String,
     pub boosted_pids_count: usize,
+    pub protected_pids_count: usize,
     pub throttled_apps_count: usize,
     pub game_mode_enabled: bool,
     pub hags_enabled: bool,

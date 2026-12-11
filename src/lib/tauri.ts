@@ -18,6 +18,8 @@ import type {
   LauncherPreferences,
   OverlayToastPayload,
   PlatformInfo,
+  PluginInfo,
+  PrismInstanceDetails,
   PlaytimeAnalytics,
   ProfileCustomization,
   ReplayStatus,
@@ -26,6 +28,25 @@ import type {
   StorageOverview,
 } from "../types";
 import { getActiveLanguage, LOCALE_BY_LANG, pickText } from "./i18n";
+
+export interface LauncherDiagnostics {
+  report: {
+    app_version: string;
+    os: string;
+    arch: string;
+    generated_at_unix: number;
+    launchers: Array<{
+      id: string;
+      name: string;
+      supported: boolean;
+      detected: boolean;
+      games: number;
+      hint: string;
+      probes: Array<{ kind: string; target: string; found: boolean }>;
+    }>;
+  };
+  text: string;
+}
 
 export interface UpdateCheckResult {
   current_version: string;
@@ -71,7 +92,11 @@ export const api = {
     invoke<SaveManagerCommandResult>("save_manager_run", { action, gameName: gameName ?? null }),
   getSteamPath: () => invoke<string | null>("get_steam_path"),
   getEpicPath: () => invoke<string | null>("get_epic_path"),
+  getLauncherDiagnostics: () => invoke<LauncherDiagnostics>("get_launcher_diagnostics"),
+  exportLauncherDiagnostics: (path: string) => invoke<void>("export_launcher_diagnostics", { path }),
   getGames: () => invoke<Game[]>("get_games"),
+  getUninstalledSteamGames: () => invoke<Game[]>("get_uninstalled_steam_games"),
+  installSteamGame: (appid: string) => invoke<void>("install_steam_game", { appid }),
   getStorageOverview: () => invoke<StorageOverview>("get_storage_overview"),
   getPlaytimeAnalytics: () =>
     invoke<PlaytimeAnalytics>("get_playtime_analytics"),
@@ -83,6 +108,9 @@ export const api = {
   stopGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("stop_game", { id, source, exePath }),
   getSettings: () => invoke<AppSettings>("get_settings"),
+  getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
+  setPluginEnabled: (id: string, enabled: boolean) =>
+    invoke<PluginInfo[]>("set_plugin_enabled", { id, enabled }),
   getAutostartEnabled: () => invoke<boolean>("get_autostart_enabled"),
   setAutostartEnabled: (enabled: boolean) =>
     invoke<boolean>("set_autostart_enabled", { enabled }),
@@ -177,6 +205,8 @@ export const api = {
     invoke<string | null>("get_hd_backdrop", { appid }),
   getGameDetails: (appid: string) =>
     invoke<GameDetails | null>("get_game_details", { appid }),
+  getPrismInstanceDetails: (gameId: string) =>
+    invoke<PrismInstanceDetails | null>("get_prism_instance_details", { gameId }),
   setCustomHero: (gameId: string, heroUrl: string) =>
     invoke<AppSettings>("set_custom_hero", { gameId, heroUrl }),
   openGameFolder: (id: string, source: GameSource, exePath: string | null) =>

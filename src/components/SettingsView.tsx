@@ -52,7 +52,9 @@ import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { usePlatformInfo } from "../lib/platformInfo";
 import { ActivityHeatmap } from "./ActivityHeatmap";
+import { LauncherDiagnosticsPanel } from "./LauncherDiagnosticsPanel";
 import SaveManagerPanel from "./SaveManagerPanel";
+import { PluginsPanel } from "./PluginsPanel";
 import {
   ActivityKpiGrid,
   ActivityPerformanceGauge,
@@ -113,7 +115,7 @@ const PALETTES: { id: AccentPalette; label: string; sw: string[] }[] = [
 
 const CALM: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
-function CorbelSwitch({
+export function CorbelSwitch({
   on,
   onChange,
   label,
@@ -243,6 +245,8 @@ interface SettingsViewProps {
   epicPath: string | null;
   profile: SteamProfile | null;
   hasFriendsDock: boolean;
+  gamepadNavigationEnabled: boolean;
+  onGamepadNavigationChange: (enabled: boolean) => void;
   onUpdatePreferences: (patch: Partial<LauncherPreferences>) => Promise<void>;
   onUpdateCaptureSettings: (capture: CaptureSettings) => Promise<void>;
   onUpdateBoostSettings: (boost: BoostSettings) => Promise<void>;
@@ -286,6 +290,8 @@ export function SettingsView({
   epicPath,
   profile,
   hasFriendsDock,
+  gamepadNavigationEnabled,
+  onGamepadNavigationChange,
   onUpdatePreferences,
   onUpdateCaptureSettings,
   onUpdateBoostSettings,
@@ -3191,6 +3197,7 @@ export function SettingsView({
 
             {tab === "local" && (
               <div className="flex flex-col gap-5 pb-6">
+                <PluginsPanel onPluginsChanged={onRescanSteam} />
                 {/* IGDB credentials */}
                 <section className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.075] via-white/[0.04] to-transparent p-5 sm:p-6 flex flex-col gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -4190,6 +4197,41 @@ export function SettingsView({
                   </div>
                 </div>
 
+                {/* Navigation à la manette */}
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.08]">
+                        <Gamepad2 className="h-4 w-4 text-white/80" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Navigation à la manette", "Gamepad navigation", "Navegación con mando", "Gamepad-Navigation")}
+                        </div>
+                        <div className="mt-0.5 text-xs text-white/50">
+                          {pick(
+                            "Manettes Xbox, PlayStation et Switch (mode standard) : croix directionnelle ou stick gauche pour naviguer, bouton du bas pour valider, bouton de droite pour revenir, LB/RB pour changer d’onglet. Fonctionne lorsque l’application est au premier plan.",
+                            "Xbox, PlayStation and Switch controllers (standard mapping): D-pad or left stick to navigate, bottom button to select, right button to go back, LB/RB to change tabs. Works while the app is focused.",
+                            "Mandos Xbox, PlayStation y Switch (modo estándar): cruceta o stick izquierdo para navegar, botón inferior para confirmar, botón derecho para volver y LB/RB para cambiar de pestaña.",
+                            "Xbox-, PlayStation- und Switch-Controller (Standardbelegung): Steuerkreuz oder linker Stick zum Navigieren, untere Taste zum Bestätigen, rechte Taste für Zurück und LB/RB zum Tabwechsel."
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={gamepadNavigationEnabled}
+                      label={pick("Activer la navigation à la manette", "Enable gamepad navigation", "Activar navegación con mando", "Gamepad-Navigation aktivieren")}
+                      onChange={onGamepadNavigationChange}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between border-t border-white/10 pt-3 text-xs">
+                    <span className="text-white/45">{pick("Déplacement", "Movement", "Movimiento", "Bewegung")}</span>
+                    <span className="rounded-full bg-white/[0.08] px-3 py-1 font-medium text-white/75">
+                      {pick("Croix directionnelle / Stick gauche", "D-pad / Left stick", "Cruceta / Stick izquierdo", "Steuerkreuz / Linker Stick")}
+                    </span>
+                  </div>
+                </div>
+
                 {/* Intégrations Discord */}
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4401,6 +4443,10 @@ export function SettingsView({
                             )}
                       </div>
                     </div>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4">
+                    <LauncherDiagnosticsPanel />
                   </div>
 
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">

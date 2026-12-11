@@ -2,6 +2,7 @@ mod auth;
 mod igdb;
 mod capture;
 mod commands;
+mod diagnostics;
 mod discord_rpc;
 mod epic_local;
 #[cfg(target_os = "linux")]
@@ -12,11 +13,14 @@ mod ocr;
 mod optimizer;
 mod overlay;
 mod platform;
+mod plugins;
+mod proc_scan;
 mod save_manager;
 mod steam_api;
 mod steam_local;
 mod storage;
 mod thumbs;
+mod valorant;
 mod vdf;
 mod watcher;
 
@@ -24,9 +28,9 @@ use commands::{
     add_custom_game, add_timeline_bookmark, apply_boost_preset, apply_windows_gaming_baseline,
     capture_clip_frame, check_for_update, clean_shader_and_temp_cache, compress_for_discord,
     copy_capture_to_clipboard, delete_capture, download_and_install_update, get_boost_status, get_clip_waveform,
-    get_app_version, get_discord_rpc_status, get_epic_path, get_game_achievements, get_game_details, get_games,
-    get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, export_playtime_csv, get_replay_status, get_storage_overview,
-    get_running_games, get_settings, get_steam_path, get_steam_social, import_playnite_custom_games, install_cs2_gsi,
+    get_app_version, get_discord_rpc_status, get_epic_path, get_launcher_diagnostics, export_launcher_diagnostics, get_game_achievements, get_game_details, get_games,
+    get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_prism_instance_details, export_playtime_csv, get_replay_status, get_storage_overview,
+    get_running_games, get_plugins, set_plugin_enabled, get_settings, get_steam_path, get_steam_social, get_uninstalled_steam_games, install_steam_game, import_playnite_custom_games, install_cs2_gsi,
     debug_log, get_debug_log_path, get_platform_info, install_dota2_gsi, launch_game, list_audio_devices, list_captures, open_app_data_folder,
     open_captures_folder, open_game_folder, remove_custom_game, set_custom_game_logo, set_game_discord_rpc_profile, rename_capture,
     reset_custom_heroes, reset_local_playtime_data, restore_boost, run_manual_boost, save_replay_clip, save_settings,
@@ -173,6 +177,8 @@ pub fn run() {
                     );
                 });
             }
+            // Remove stale dedicated-GPU preferences left by earlier Kuro builds.
+            std::thread::spawn(optimizer::repair_gpu_preferences_once);
             let rt_app = handle.clone();
             optimizer::start_realtime_boost_daemon(rt_app);
             watcher::start_background_watcher(handle);
@@ -181,7 +187,13 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_steam_path,
             get_epic_path,
+            get_launcher_diagnostics,
+            export_launcher_diagnostics,
             get_games,
+            get_plugins,
+            set_plugin_enabled,
+            get_uninstalled_steam_games,
+            install_steam_game,
             get_storage_overview,
             get_playtime_analytics,
             reset_local_playtime_data,
@@ -225,6 +237,7 @@ pub fn run() {
             get_steam_social,
             get_hd_backdrop,
             get_game_details,
+            get_prism_instance_details,
             set_custom_hero,
             open_game_folder,
             open_app_data_folder,

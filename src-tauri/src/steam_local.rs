@@ -793,6 +793,282 @@ pub fn read_steam_playtime_analytics(
     parse_gameprocess_log(&combined, name_lookup)
 }
 
+fn read_u32_le(data: &[u8], pos: &mut usize) -> Option<u32> {
+    let slice = data.get(*pos..*pos + 4)?;
+    *pos += 4;
+    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn read_i64_le(data: &[u8], pos: &mut usize) -> Option<i64> {
+    let slice = data.get(*pos..*pos + 8)?;
+    *pos += 8;
+    Some(i64::from_le_bytes([
+        slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
+    ]))
+}
+
+fn read_cstr(data: &[u8], pos: &mut usize) -> Option<String> {
+    let start = *pos;
+    let rel_end = data.get(start..)?.iter().position(|&b| b == 0)?;
+    let s = String::from_utf8_lossy(&data[start..start + rel_end]).to_string();
+    *pos = start + rel_end + 1;
+    Some(s)
+}
+
+fn read_vdf_key<'a>(
+    data: &'a [u8],
+    pos: &mut usize,
+    string_table: Option<&'a [String]>,
+) -> Option<std::borrow::Cow<'a, str>> {
+    if let Some(table) = string_table {
+        let idx = read_u32_le(data, pos)? as usize;
+        table.get(idx).map(|s| std::borrow::Cow::Borrowed(s.as_str()))
+    } else {
+        read_cstr(data, pos).map(std::borrow::Cow::Owned)
+    }
+}
+
+fn walk_appinfo_map(
+    data: &[u8],
+    end: usize,
+    pos: &mut usize,
+    string_table: Option<&[String]>,
+    in_common: bool,
+    depth: u8,
+    out_name: &mut Option<String>,
+    out_type: &mut Option<String>,
+) {
+    if depth > 12 {
+        return;
+    }
+    while *pos < end {
+        let tag = data[*pos];
+        *pos += 1;
+        if tag == 0x08 {
+            return;
+        }
+        let Some(key) = read_vdf_key(data, pos, string_table) else {
+            return;
+        };
+        match tag {
+            0x00 => {
+                let is_common = in_common || (depth == 1 && key.eq_ignore_ascii_case("common"));
+                walk_appinfo_map(
+                    data,
+                    end,
+                    pos,
+                    string_table,
+                    is_common,
+                    depth + 1,
+                    out_name,
+                    out_type,
+                );
+            }
+            0x01 => {
+                let Some(val) = read_cstr(data, pos) else {
+                    return;
+                };
+                if in_common {
+                    if key.eq_ignore_ascii_case("name") && out_name.is_none() {
+                        *out_name = Some(val);
+                    } else if key.eq_ignore_ascii_case("type") && out_type.is_none() {
+                        *out_type = Some(val);
+                    }
+                }
+            }
+            0x02 | 0x03 | 0x04 | 0x06 => {
+                if *pos + 4 > end {
+                    return;
+                }
+                *pos += 4;
+            }
+            0x05 => {
+                // UTF-16LE null-terminated wide string
+                while *pos + 1 < end {
+                    let lo = data[*pos];
+                    let hi = data[*pos + 1];
+                    *pos += 2;
+                    if lo == 0 && hi == 0 {
+                        break;
+                    }
+                }
+            }
+            0x07 | 0x0A => {
+                if *pos + 8 > end {
+                    return;
+                }
+                *pos += 8;
+            }
+            _ => return,
+        }
+    }
+}
+
+/// Parses Steam's binary `appcache/appinfo.vdf` (v27/v28/v29) and returns
+/// `(appid, name)` for every entry whose `common.type` is `"Game"`.
+pub fn parse_appinfo_vdf_games(data: &[u8]) -> Vec<(String, String)> {
+    let mut pos = 0usize;
+    let Some(magic) = read_u32_le(data, &mut pos) else {
+        return Vec::new();
+    };
+    let is_v29 = magic == 0x0756_4429;
+    let has_bin_hash = magic == 0x0756_4428 || is_v29;
+    if magic != 0x0756_4427 && !has_bin_hash {
+        return Vec::new();
+    }
+    let Some(_universe) = read_u32_le(data, &mut pos) else {
+        return Vec::new();
+    };
+
+    let string_table: Option<Vec<String>> = if is_v29 {
+        let Some(offset) = read_i64_le(data, &mut pos) else {
+            return Vec::new();
+        };
+        if offset <= 0 || (offset as usize) >= data.len() {
+            return Vec::new();
+        }
+        let mut spos = offset as usize;
+        let Some(count) = read_u32_le(data, &mut spos) else {
+            return Vec::new();
+        };
+        let mut table = Vec::with_capacity((count as usize).min(200_000));
+        for _ in 0..count {
+            let Some(s) = read_cstr(data, &mut spos) else {
+                break;
+            };
+            table.push(s);
+        }
+        Some(table)
+    } else {
+        None
+    };
+
+    let mut out = Vec::new();
+    let header_rest_size = if has_bin_hash { 60usize } else { 40usize };
+
+    while pos + 8 <= data.len() {
+        let Some(appid) = read_u32_le(data, &mut pos) else {
+            break;
+        };
+        if appid == 0 {
+            break;
+        }
+        let Some(size) = read_u32_le(data, &mut pos) else {
+            break;
+        };
+        let entry_end = pos.saturating_add(size as usize).min(data.len());
+        if pos + header_rest_size >= entry_end {
+            pos = entry_end;
+            continue;
+        }
+        pos += header_rest_size;
+
+        let mut name: Option<String> = None;
+        let mut app_type: Option<String> = None;
+        walk_appinfo_map(
+            data,
+            entry_end,
+            &mut pos,
+            string_table.as_deref(),
+            false,
+            0,
+            &mut name,
+            &mut app_type,
+        );
+
+        if let (Some(n), Some(t)) = (name, app_type) {
+            let clean_name = n.trim();
+            if t.eq_ignore_ascii_case("game") && !clean_name.is_empty() {
+                out.push((appid.to_string(), clean_name.to_string()));
+            }
+        }
+        pos = entry_end;
+    }
+
+    out
+}
+
+/// Instant 100%-offline scan of all owned, uninstalled Steam games (including 0h never-downloaded)
+/// directly from `appcache/appinfo.vdf` + `userdata/*/config/localconfig.vdf`.
+pub fn scan_uninstalled_steam_games_local(installed_ids: &HashSet<String>) -> Vec<Game> {
+    let Some(steam_path) = detect_steam_path() else {
+        return Vec::new();
+    };
+    let Ok(bytes) = fs::read(steam_path.join("appcache").join("appinfo.vdf")) else {
+        return Vec::new();
+    };
+    let all_games = parse_appinfo_vdf_games(&bytes);
+    if all_games.is_empty() {
+        return Vec::new();
+    }
+
+    let active_acc = detect_active_steam_account();
+    let mut playtime_map = active_acc
+        .as_ref()
+        .map(|acc| read_local_playtime(&steam_path, acc.account_id))
+        .unwrap_or_default();
+    if playtime_map.is_empty() {
+        if let Ok(entries) = fs::read_dir(steam_path.join("userdata")) {
+            for entry in entries.flatten() {
+                if let Ok(acc_id) = entry.file_name().to_string_lossy().parse::<u64>() {
+                    for (k, v) in read_local_playtime(&steam_path, acc_id) {
+                        playtime_map.entry(k).or_insert(v);
+                    }
+                }
+            }
+        }
+    }
+
+    // appinfo.vdf is a catalog cache, not proof of ownership. Restrict results
+    // to AppIDs present in a local account's playtime data or Steam's library artwork
+    // cache, which also covers owned games that have never been downloaded.
+    let mut owned_ids: HashSet<String> = playtime_map.keys().cloned().collect();
+    let librarycache_dir = steam_path.join("appcache").join("librarycache");
+    if let Ok(entries) = fs::read_dir(librarycache_dir) {
+        for entry in entries.flatten() {
+            let folder = entry.file_name().to_string_lossy().to_string();
+            let digits: String = folder.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.len() >= 3 {
+                owned_ids.insert(digits);
+            }
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (appid, name) in all_games {
+        if installed_ids.contains(&appid)
+            || !owned_ids.contains(&appid)
+            || !seen.insert(appid.clone())
+        {
+            continue;
+        }
+        let pt = playtime_map.get(&appid);
+        let (cdn_hero, cdn_logo, cdn_cover, cdn_icon) = steam_cdn_urls(&appid);
+        let (loc_hero, loc_logo, loc_cover, loc_icon) = find_local_steam_art(&steam_path, &appid);
+        out.push(Game {
+            id: appid.clone(),
+            appid: Some(appid),
+            name,
+            source: "steam".to_string(),
+            size_on_disk: 0,
+            last_played: pt.map(|p| p.last_played).unwrap_or(0),
+            playtime_minutes: pt.map(|p| p.playtime_minutes).unwrap_or(0),
+            playtime_2weeks_minutes: pt.map(|p| p.playtime_2weeks_minutes).unwrap_or(0),
+            exe_path: None,
+            install_dir: None,
+            hero_url: loc_hero.unwrap_or(cdn_hero),
+            logo_url: loc_logo.unwrap_or(cdn_logo),
+            cover_url: loc_cover.unwrap_or(cdn_cover),
+            icon_url: loc_icon.unwrap_or(cdn_icon),
+            is_favorite: false,
+            tag: "Uninstalled".to_string(),
+        });
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(not(target_os = "windows"))]
