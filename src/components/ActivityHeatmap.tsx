@@ -15,6 +15,7 @@ const WEEKDAYS_BY_LANG = {
   en: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
   es: ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"],
   de: ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"],
+  pl: ["Ndz", "Pon", "Wt", "Śr", "Czw", "Pt", "Sob"],
 };
 
 const PALETTE_STEPS: Record<AccentPalette, [string, string, string, string]> = {
