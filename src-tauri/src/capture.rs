@@ -5,9 +5,9 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
@@ -89,6 +89,19 @@ static REPLAY_STATE: OnceLock<Mutex<ReplayState>> = OnceLock::new();
 static HOTKEY_REGISTRY: OnceLock<Mutex<HotkeyRegistry>> = OnceLock::new();
 static EXPORT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static FILE_SEQ: AtomicU64 = AtomicU64::new(1);
+/// Serialises replay starts: auto-start and the game watcher can ask at the
+/// same time, and two ffmpeg would then record into the same buffer.
+static START_LOCK: Mutex<()> = Mutex::new(());
+/// Clips saved since the current match started (all / automatic).
+static MATCH_CLIPS: AtomicU32 = AtomicU32::new(0);
+static MATCH_AUTO_CLIPS: AtomicU32 = AtomicU32::new(0);
+
+/// Clips saved since the last call (all, automatic), resetting the counters.
+pub fn take_match_clip_counts() -> (u32, u32) {
+    (MATCH_CLIPS.swap(0, Ordering::Relaxed), MATCH_AUTO_CLIPS.swap(0, Ordering::Relaxed))
+}
+/// Label of the last pipeline that recorded successfully, tried first next time.
+static LAST_GOOD_PIPELINE: Mutex<Option<String>> = Mutex::new(None);
 
 fn state_mutex() -> &'static Mutex<ReplayState> {
     REPLAY_STATE.get_or_init(|| Mutex::new(ReplayState::default()))
@@ -209,15 +222,26 @@ fn remove_meta_entry(dir: &Path, filename: &str) {
     }
 }
 
+/// Probing spawns a process, and replay status is polled during games: a hit
+/// is remembered for good, a miss is retried every 30s (ffmpeg may get installed).
 pub fn is_ffmpeg_available() -> bool {
-    Command::new("ffmpeg")
+    static PROBE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
+    let mut probe = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+    match *probe {
+        Some((true, _)) => return true,
+        Some((false, at)) if at.elapsed() < Duration::from_secs(30) => return false,
+        _ => {}
+    }
+    let ok = Command::new("ffmpeg")
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .no_window()
         .status()
         .map(|s| s.success())
-        .unwrap_or(false)
+        .unwrap_or(false);
+    *probe = Some((ok, Instant::now()));
+    ok
 }
 
 /// Discovers all DirectShow audio capture devices available on Windows.
@@ -672,6 +696,63 @@ fn encoder_candidates_for_codec(codec: &str, cq: &str) -> Vec<(&'static str, &'s
     list
 }
 
+#[cfg(target_os = "windows")]
+fn primary_screen_height() -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CYSCREEN};
+    let h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    u32::try_from(h).ok().filter(|h| *h > 0)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn primary_screen_height() -> Option<u32> {
+    None
+}
+
+/// Audio part of the filter graph: `(input args, filter chains, output maps)`.
+/// `first_idx` is the ffmpeg input index the first audio device will get.
+fn audio_graph(
+    first_idx: usize,
+    sys: Option<&str>,
+    mic: Option<&str>,
+    mic_ns: bool,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mic_filter = if mic_ns { ",highpass=f=80,afftdn=nf=-25" } else { "" };
+    let norm = "aresample=async=1:first_pts=0,aformat=channel_layouts=stereo";
+    let mut inputs = Vec::new();
+    let mut next_idx = first_idx;
+    let sys_idx = sys.map(|s| {
+        inputs.extend(audio_input_args(s));
+        next_idx += 1;
+        next_idx - 1
+    });
+    let mic_idx = mic.map(|m| {
+        inputs.extend(audio_input_args(m));
+        next_idx
+    });
+
+    let chain = match (sys_idx, mic_idx) {
+        (Some(si), Some(mi)) => format!(
+            "[{si}:a]{norm}[sa];[{mi}:a]{norm}{mic_filter}[ma];[sa][ma]amix=inputs=2:duration=longest:dropout_transition=0[aout]"
+        ),
+        (Some(si), None) => format!("[{si}:a]{norm}[aout]"),
+        (None, Some(mi)) => format!("[{mi}:a]{norm}{mic_filter}[aout]"),
+        (None, None) => return (inputs, Vec::new(), Vec::new()),
+    };
+    let maps = ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k", "-ac", "2"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    (inputs, vec![chain], maps)
+}
+
+/// Every capture pipeline worth trying, best first. On Windows:
+/// 1. Desktop Duplication straight into the GPU encoder (zero-copy: frames never
+///    leave VRAM, the Medal/ShadowPlay approach, near-zero CPU cost).
+/// 2. Desktop Duplication with a CPU round-trip (needed for downscaling).
+/// 3. GDI grab (legacy, slow; last resort).
+///
+/// Each is offered with system+mic audio, then system only, then video only, so
+/// an audio driver problem never prevents recording.
 fn build_video_pipelines(
     fps: u32,
     codec: &str,
@@ -687,185 +768,60 @@ fn build_video_pipelines(
     let mut out = Vec::new();
 
     let append_audio_mode = |list: &mut Vec<PipelineSpec>, sys: Option<&str>, mic: Option<&str>| {
-        let has_sys = sys.is_some();
+        let has_audio = sys.is_some() || mic.is_some();
         let has_mic = mic.is_some();
-        let mic_filter = if mic_ns {
-            ",highpass=f=80,afftdn=nf=-25"
-        } else {
-            ""
-        };
 
-        // 1) Try DDA + NVENC (zero-copy or hybrid) when NVENC is in encoders (Windows only)
         #[cfg(target_os = "windows")]
-        for (enc_label, _family, enc_args) in encoders.iter().filter(|(_, fam, _)| *fam == "nvenc") {
-            let dda_video_filter = match scale_opt {
-                Some(sc) => format!(
-                    "ddagrab=framerate={fps}:draw_mouse={draw_mouse},hwdownload,format=bgra,{sc},format=yuv420p,setpts=PTS-STARTPTS[vout]"
-                ),
-                None => format!(
-                    "ddagrab=framerate={fps}:draw_mouse={draw_mouse},hwdownload,format=bgra,format=yuv420p,setpts=PTS-STARTPTS[vout]"
-                ),
+        {
+            let dda = format!("ddagrab=framerate={fps}:draw_mouse={draw_mouse}");
+            let mut push_dda = |label: String, video_chain: String, enc_args: &Vec<String>| {
+                let (inputs, mut fc_parts, maps) = audio_graph(0, sys, mic, mic_ns);
+                fc_parts.insert(0, format!("{video_chain},setpts=PTS-STARTPTS[vout]"));
+                let mut args = vec!["-init_hw_device".to_string(), "d3d11va".to_string()];
+                args.extend(inputs);
+                args.extend(["-filter_complex".into(), fc_parts.join(";")]);
+                args.extend(["-map".into(), "[vout]".into()]);
+                args.extend(maps);
+                args.extend(enc_args.iter().cloned());
+                list.push(PipelineSpec { label, has_audio, has_mic, args });
             };
 
-            let mut fc_parts = vec![dda_video_filter];
-            let mut inputs = Vec::new();
-            let mut next_idx = 0usize;
-
-            let sys_idx = sys.map(|s| {
-                inputs.extend(audio_input_args(s));
-                let i = next_idx;
-                next_idx += 1;
-                i
-            });
-            let mic_idx = mic.map(|m| {
-                inputs.extend(audio_input_args(m));
-                next_idx
-            });
-
-            let mut maps = vec!["-map".into(), "[vout]".into()];
-            match (sys_idx, mic_idx) {
-                (Some(si), Some(mi)) => {
-                    fc_parts.push(format!(
-                        "[{si}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo[sa];[{mi}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo{mic_filter}[ma];[sa][ma]amix=inputs=2:duration=longest:dropout_transition=0[aout]"
-                    ));
-                    maps.extend([
-                        "-map".into(),
-                        "[aout]".into(),
-                        "-c:a".into(),
-                        "aac".into(),
-                        "-b:a".into(),
-                        "128k".into(),
-                        "-ac".into(),
-                        "2".into(),
-                    ]);
+            // 1) Zero-copy: NVENC and AMF take D3D11 textures directly; QSV maps them.
+            if scale_opt.is_none() {
+                for (enc_label, family, enc_args) in &encoders {
+                    let chain = match *family {
+                        "nvenc" | "amf" => dda.clone(),
+                        "qsv" => format!("{dda},hwmap=derive_device=qsv,format=qsv"),
+                        _ => continue,
+                    };
+                    push_dda(format!("DDA+{enc_label} zero-copy"), chain, enc_args);
                 }
-                (Some(si), None) => {
-                    fc_parts.push(format!(
-                        "[{si}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo[aout]"
-                    ));
-                    maps.extend([
-                        "-map".into(),
-                        "[aout]".into(),
-                        "-c:a".into(),
-                        "aac".into(),
-                        "-b:a".into(),
-                        "128k".into(),
-                        "-ac".into(),
-                        "2".into(),
-                    ]);
-                }
-                (None, Some(mi)) => {
-                    fc_parts.push(format!(
-                        "[{mi}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo{mic_filter}[aout]"
-                    ));
-                    maps.extend([
-                        "-map".into(),
-                        "[aout]".into(),
-                        "-c:a".into(),
-                        "aac".into(),
-                        "-b:a".into(),
-                        "128k".into(),
-                        "-ac".into(),
-                        "2".into(),
-                    ]);
-                }
-                (None, None) => {}
             }
 
-            let mut args = vec!["-init_hw_device".into(), "d3d11va".into()];
-            args.extend(inputs);
-            args.extend(["-filter_complex".into(), fc_parts.join(";")]);
-            args.extend(maps);
-            args.extend(enc_args.clone());
-
-            list.push(PipelineSpec {
-                label: format!("DDA+{enc_label}"),
-                has_audio: has_sys || has_mic,
-                has_mic,
-                args,
-            });
+            // 2) DDA with a CPU round-trip, for downscaling or encoders refusing GPU frames.
+            for (enc_label, family, enc_args) in &encoders {
+                let pix = if *family == "qsv" { "nv12" } else { "yuv420p" };
+                let scale = scale_opt.map(|sc| format!("{sc},")).unwrap_or_default();
+                let chain = format!("{dda},hwdownload,format=bgra,{scale}format={pix}");
+                push_dda(format!("DDA+{enc_label}"), chain, enc_args);
+            }
         }
 
-        // 2) Try gdigrab/x11grab across all matching encoders
+        // 3) gdigrab (Windows) / x11grab (Linux).
         for (enc_label, family, enc_args) in &encoders {
             let mut args = video_input_args(&fps_str, draw_mouse);
-            let mut next_idx = 1usize;
-            let sys_idx = sys.map(|s| {
-                args.extend(audio_input_args(s));
-                let i = next_idx;
-                next_idx += 1;
-                i
-            });
-            let mic_idx = mic.map(|m| {
-                args.extend(audio_input_args(m));
-                next_idx
-            });
-
+            let (inputs, mut fc_parts, maps) = audio_graph(1, sys, mic, mic_ns);
+            args.extend(inputs);
             let pix = if *family == "qsv" { "nv12" } else { "yuv420p" };
-            let v_filter = match scale_opt {
-                Some(sc) => format!("[0:v]{sc},format={pix},setpts=PTS-STARTPTS[vout]"),
-                None => format!("[0:v]format={pix},setpts=PTS-STARTPTS[vout]"),
-            };
-
-            let mut fc_parts = vec![v_filter];
-            let mut maps = vec!["-map".into(), "[vout]".into()];
-
-            match (sys_idx, mic_idx) {
-                (Some(si), Some(mi)) => {
-                    fc_parts.push(format!(
-                        "[{si}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo[sa];[{mi}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo{mic_filter}[ma];[sa][ma]amix=inputs=2:duration=longest:dropout_transition=0[aout]"
-                    ));
-                    maps.extend([
-                        "-map".into(),
-                        "[aout]".into(),
-                        "-c:a".into(),
-                        "aac".into(),
-                        "-b:a".into(),
-                        "128k".into(),
-                        "-ac".into(),
-                        "2".into(),
-                    ]);
-                }
-                (Some(si), None) => {
-                    fc_parts.push(format!(
-                        "[{si}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo[aout]"
-                    ));
-                    maps.extend([
-                        "-map".into(),
-                        "[aout]".into(),
-                        "-c:a".into(),
-                        "aac".into(),
-                        "-b:a".into(),
-                        "128k".into(),
-                        "-ac".into(),
-                        "2".into(),
-                    ]);
-                }
-                (None, Some(mi)) => {
-                    fc_parts.push(format!(
-                        "[{mi}:a]aresample=async=1:first_pts=0,aformat=channel_layouts=stereo{mic_filter}[aout]"
-                    ));
-                    maps.extend([
-                        "-map".into(),
-                        "[aout]".into(),
-                        "-c:a".into(),
-                        "aac".into(),
-                        "-b:a".into(),
-                        "128k".into(),
-                        "-ac".into(),
-                        "2".into(),
-                    ]);
-                }
-                (None, None) => {}
-            }
-
+            let scale = scale_opt.map(|sc| format!("{sc},")).unwrap_or_default();
+            fc_parts.insert(0, format!("[0:v]{scale}format={pix},setpts=PTS-STARTPTS[vout]"));
             args.extend(["-filter_complex".into(), fc_parts.join(";")]);
+            args.extend(["-map".into(), "[vout]".into()]);
             args.extend(maps);
-            args.extend(enc_args.clone());
-
+            args.extend(enc_args.iter().cloned());
             list.push(PipelineSpec {
                 label: (*enc_label).to_string(),
-                has_audio: has_sys || has_mic,
+                has_audio,
                 has_mic,
                 args,
             });
@@ -893,6 +849,7 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         return Err("FFmpeg introuvable dans le PATH système".to_string());
     }
 
+    let _starting = START_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let current = get_replay_status(app);
     if current.active {
         return Ok(current);
@@ -912,11 +869,15 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
     let wrap_count = (segments + 3).to_string();
 
     let scale_opt = match cap_cfg.resolution.as_str() {
-        "1440p" => Some("scale=-2:1440"),
-        "1080p" => Some("scale=-2:1080"),
-        "720p" => Some("scale=-2:720"),
+        "1440p" => Some((1440, "scale=-2:1440")),
+        "1080p" => Some((1080, "scale=-2:1080")),
+        "720p" => Some((720, "scale=-2:720")),
         _ => None,
-    };
+    }
+    // Scaling forces the CPU round-trip; skip it when the screen is no taller
+    // than the target so capture stays zero-copy.
+    .filter(|(h, _)| primary_screen_height().is_none_or(|screen| screen > *h))
+    .map(|(_, filter)| filter);
 
     let buf_dir = buffer_dir(app)?;
     clear_buffer_ts(&buf_dir);
@@ -936,6 +897,12 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         mic_audio.as_deref(),
         cap_cfg.mic_noise_suppression,
     );
+
+    let mut pipelines = pipelines;
+    if let Some(good) = LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        // Stable: keeps that pipeline's audio variants in their usual order.
+        pipelines.sort_by_key(|p| p.label != good);
+    }
 
     let mut last_stderr_msg = String::new();
 
@@ -966,6 +933,7 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         let Ok(mut child) = cmd.spawn() else {
             continue;
         };
+        crate::platform::tie_to_app_lifetime(&child);
 
         let stderr_tail = Arc::new(Mutex::new(String::new()));
         if let Some(stderr) = child.stderr.take() {
@@ -1028,6 +996,7 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
                 if spec.has_mic { " + Micro" } else { "" }
             ));
             drop(guard);
+            *LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec.label.clone());
             return Ok(get_replay_status(app));
         }
 
@@ -1041,6 +1010,15 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
             } else if !exited_early {
                 last_stderr_msg = format!("{}: aucune trame capturée", spec.label);
             }
+        }
+        // Why each pipeline was skipped, so a fallback to a heavier one can be explained.
+        if let Ok(mut log) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(buf_dir.join("replay.log"))
+        {
+            use std::io::Write;
+            let _ = writeln!(log, "{} {} ({}): {last_stderr_msg}", now_unix(), spec.label, if spec.has_audio { "audio" } else { "video" });
         }
         clear_buffer_ts(&buf_dir);
     }
@@ -1158,22 +1136,38 @@ pub fn save_replay_clip_with_meta(
         return Err("Buffer en cours d'initialisation, patientez 2 secondes".to_string());
     }
 
-    if segments.len() >= 2 {
-        if let Some((newest_t, _)) = segments.last() {
-            if newest_t
-                .elapsed()
-                .map(|d| d < Duration::from_millis(700))
-                .unwrap_or(false)
-            {
-                segments.pop();
-            }
-        }
+    // The segment ffmpeg is still writing holds the last seconds before the
+    // hotkey, the moment the user wants: MPEG-TS is readable mid-write, so it is
+    // kept, cut just before its unfinished tail (`outpoint`) to avoid a torn frame.
+    let newest_in_progress = segments
+        .last()
+        .and_then(|(t, _)| t.elapsed().ok())
+        .map(|d| d < Duration::from_millis(700))
+        .unwrap_or(false);
+    // Recorded length of the partial segment: it started when the one before it
+    // was last written.
+    let partial_secs = if newest_in_progress && segments.len() >= 2 {
+        segments[segments.len() - 2]
+            .0
+            .elapsed()
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0)
+            .min(SEGMENT_SECS as f64)
+            - 0.3
+    } else {
+        0.0
+    };
+    if newest_in_progress && partial_secs < 0.5 && segments.len() >= 2 {
+        segments.pop();
     }
+    let partial = (newest_in_progress && partial_secs >= 0.5).then_some(partial_secs);
 
-    let start_idx = segments.len().saturating_sub(keep_segments);
+    let take = keep_segments + usize::from(partial.is_some());
+    let start_idx = segments.len().saturating_sub(take);
     let chosen = &segments[start_idx..];
 
-    let clip_span_secs = (chosen.len() as f64) * (SEGMENT_SECS as f64);
+    let full_count = chosen.len() - usize::from(partial.is_some());
+    let clip_span_secs = full_count as f64 * SEGMENT_SECS as f64 + partial.unwrap_or(0.0);
     let now_sys = SystemTime::now();
     let clip_start_sys = now_sys
         .checked_sub(Duration::from_secs_f64(clip_span_secs))
@@ -1189,6 +1183,11 @@ pub fn save_replay_clip_with_meta(
             .replace('\\', "/")
             .replace('\'', "'\\''");
         concat_body.push_str(&format!("file '{escaped}'\n"));
+    }
+    if let (Some(secs), Some((_, last))) = (partial, chosen.last()) {
+        // outpoint is in the segment's own clock, which starts at its start_time
+        // (~1.4s for MPEG-TS), not at 0.
+        concat_body.push_str(&format!("outpoint {:.3}\n", probe_start_secs(last) + secs));
     }
     fs::write(&concat_path, concat_body)
         .map_err(|e| format!("Erreur création liste concat: {e}"))?;
@@ -1280,6 +1279,10 @@ pub fn save_replay_clip_with_meta(
                     )
                 });
             record_engine_event(evt);
+            MATCH_CLIPS.fetch_add(1, Ordering::Relaxed);
+            if auto_captured {
+                MATCH_AUTO_CLIPS.fetch_add(1, Ordering::Relaxed);
+            }
 
             let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
             Ok(CaptureItem {
@@ -1415,6 +1418,21 @@ pub fn trim_clip(
         custom_title,
         markers: shifted_markers,
     })
+}
+
+/// Timestamp of a file's first packet (MPEG-TS segments start around 1.4s, not 0).
+fn probe_start_secs(path: &Path) -> f64 {
+    Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .no_window()
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .unwrap_or(1.4)
 }
 
 fn probe_duration_secs(path: &Path) -> f64 {
