@@ -18,6 +18,7 @@ import type {
   LauncherPreferences,
   OverlayToastPayload,
   PlatformInfo,
+  PrismInstanceDetails,
   PlaytimeAnalytics,
   ProfileCustomization,
   ReplayStatus,
@@ -198,6 +199,8 @@ export const api = {
     invoke<string | null>("get_hd_backdrop", { appid }),
   getGameDetails: (appid: string) =>
     invoke<GameDetails | null>("get_game_details", { appid }),
+  getPrismInstanceDetails: (gameId: string) =>
+    invoke<PrismInstanceDetails | null>("get_prism_instance_details", { gameId }),
   setCustomHero: (gameId: string, heroUrl: string) =>
     invoke<AppSettings>("set_custom_hero", { gameId, heroUrl }),
   openGameFolder: (id: string, source: GameSource, exePath: string | null) =>
