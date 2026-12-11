@@ -47,9 +47,16 @@ body,
 }
 
 
-/* Visible focus target while navigating with a game controller */
-.pad-mode :focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.9) !important;
+/* Keep the white rectangular focus marker visible for programmatic gamepad focus too.
+   HTMLElement.focus() does not consistently trigger :focus-visible across WebViews. */
+.pad-mode :focus {
+  outline: 2px solid rgba(255, 255, 255, 0.92) !important;
   outline-offset: 3px;
   border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+
+/* Never show the controller marker on the document itself. */
+.pad-mode body:focus {
+  outline: none !important;
 }
