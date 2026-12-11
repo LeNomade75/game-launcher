@@ -877,7 +877,10 @@ fn process_command_matches_prism_instance(command: &[std::ffi::OsString], instan
 }
 
 pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>) {
+    #[cfg(target_os = "macos")]
     let mut settings = load_settings(app);
+    #[cfg(not(target_os = "macos"))]
+    let settings = load_settings(app);
     #[cfg(target_os = "macos")]
     {
         let mut settings_changed = false;
@@ -1359,6 +1362,7 @@ pub fn stop_game(
             let process_executable = proc_info.exe();
             let process_path = process_executable
                 .map(|exe| normalize_win_path(&exe.to_string_lossy()));
+            #[cfg(target_os = "macos")]
             let process_name = proc_info.name().to_string_lossy().trim().to_ascii_lowercase();
             // Derive the basename before path normalization: on macOS, backslashes
             // are not native separators and Path::file_name would otherwise fail.
@@ -2210,7 +2214,7 @@ pub async fn get_prism_instance_details(game_id: String) -> Option<PrismInstance
 static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<String, GameDetails>>> = OnceLock::new();
 
 #[tauri::command]
-pub async fn get_game_details(appid: String) -> Option<GameDetails> {
+pub async fn get_game_details(app: AppHandle, appid: String) -> Option<GameDetails> {
     let key = appid.trim().to_string();
     if key.is_empty() {
         return None;
@@ -2223,7 +2227,8 @@ pub async fn get_game_details(appid: String) -> Option<GameDetails> {
         }
     }
 
-    let resolved = if let Some(ext) = get_external_game_details(&key) {
+    let language = load_settings(&app).language;
+    let resolved = if let Some(ext) = get_external_game_details(&key, &language) {
         Some(ext)
     } else if key.contains(':') || key.starts_with("epic_") {
         get_epic_game_details(&key)
