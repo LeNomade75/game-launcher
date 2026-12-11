@@ -964,9 +964,9 @@ pub fn stop_game(
         let resolved_exe = exe_path.or_else(|| {
             settings
                 .custom_games
-                .into_iter()
+                .iter()
                 .find(|g| g.id == id)
-                .map(|g| g.exe_path)
+                .map(|g| g.exe_path.clone())
         });
         let path_str = resolved_exe.ok_or_else(|| "Chemin .exe introuvable".to_string())?;
         let norm_exe = normalize_win_path(&path_str);
@@ -981,6 +981,19 @@ pub fn stop_game(
             .unwrap_or(false)
             .then(|| macos_app_executable(Path::new(&path_str)))
             .flatten();
+        #[cfg(target_os = "macos")]
+        let app_executable_name_is_unique = app_executable
+            .as_ref()
+            .map(|(expected_name, _)| {
+                settings.custom_games.iter()
+                    .filter(|game| {
+                        macos_app_executable(Path::new(&game.exe_path))
+                            .map(|(name, _)| name == *expected_name)
+                            .unwrap_or(false)
+                    })
+                    .count() == 1
+            })
+            .unwrap_or(false);
 
         for (pid, proc_info) in sys.processes() {
             let process_executable = proc_info.exe();
@@ -1001,7 +1014,9 @@ pub fn stop_game(
                     let canonical_process_path = process_executable
                         .and_then(|path| fs::canonicalize(path).ok());
                     let by_path = canonical_process_path.as_ref() == Some(expected_path);
-                    let by_name = canonical_process_path.is_none() && process_name == *expected_name;
+                    let by_name = canonical_process_path.is_none()
+                        && app_executable_name_is_unique
+                        && process_name == *expected_name;
                     by_path || by_name
                 })
                 .unwrap_or(false);
