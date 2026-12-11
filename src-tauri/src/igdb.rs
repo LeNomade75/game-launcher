@@ -1,5 +1,6 @@
 use keyring::{Entry, Error as KeyringError};
 use reqwest::Client;
+use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -10,6 +11,7 @@ const CLIENT_ID_ACCOUNT: &str = "twitch-client-id";
 const CLIENT_SECRET_ACCOUNT: &str = "twitch-client-secret";
 const TOKEN_URL: &str = "https://id.twitch.tv/oauth2/token";
 const GAMES_URL: &str = "https://api.igdb.com/v4/games";
+const LOGOS_URL: &str = "https://api.igdb.com/v4/logos";
 const MAX_RESULTS: usize = 12;
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,6 +29,7 @@ pub struct IgdbGame {
     pub summary: Option<String>,
     pub first_release_date: Option<u64>,
     pub cover_url: Option<String>,
+    pub logo_url: Option<String>,
     pub artwork_urls: Vec<String>,
     pub genres: Vec<String>,
     pub platforms: Vec<String>,
@@ -44,6 +47,35 @@ struct TwitchTokenResponse {
 #[derive(Debug, Deserialize)]
 struct IgdbImage {
     image_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct IgdbApiLogo {
+    game: u64,
+    url: Option<String>,
+    alpha_channel: Option<bool>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+fn normalized_igdb_logo_url(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let https_url = if let Some(path) = trimmed.strip_prefix("//") {
+        format!("https://{path}")
+    } else if let Some(path) = trimmed.strip_prefix("http://") {
+        format!("https://{path}")
+    } else {
+        trimmed.to_string()
+    };
+    if !https_url.starts_with("https://images.igdb.com/") {
+        return None;
+    }
+    // IGDB returns the small thumbnail URL; request its dedicated logo size
+    // while preserving the original extension (including transparent PNGs).
+    Some(https_url.replacen("/t_thumb/", "/t_logo_med/", 1))
 }
 
 #[derive(Debug, Deserialize)]
@@ -209,7 +241,7 @@ fn unique_names(items: Option<Vec<IgdbNamedItem>>) -> Vec<String> {
     names
 }
 
-fn map_game(game: IgdbApiGame) -> IgdbGame {
+fn map_game(game: IgdbApiGame, logo_url: Option<String>) -> IgdbGame {
     let cover_url = game.cover
         .and_then(|cover| cover.image_id)
         .map(|image_id| image_url(&image_id, "cover_big"));
@@ -256,6 +288,7 @@ fn map_game(game: IgdbApiGame) -> IgdbGame {
         summary: game.summary,
         first_release_date: game.first_release_date,
         cover_url,
+        logo_url,
         artwork_urls,
         genres: unique_names(game.genres),
         platforms: unique_names(game.platforms),
@@ -365,5 +398,65 @@ pub async fn search_igdb_games(query: String) -> Result<Vec<IgdbGame>, String> {
         .await
         .map_err(|error| format!("Réponse IGDB invalide : {error}"))?;
 
-    Ok(games.into_iter().map(map_game).collect())
+    // Game logos live on IGDB's dedicated /logos endpoint rather than the
+    // games record. Fetch all matching IDs in one request to avoid N+1 calls.
+    let logo_urls_by_game = if games.is_empty() {
+        HashMap::new()
+    } else {
+        let game_ids = games.iter().map(|game| game.id.to_string()).collect::<Vec<_>>().join(",");
+        let logo_body = format!(
+            "fields game,url,alpha_channel,width,height; where game = ({game_ids}); limit 200;"
+        );
+        let logo_response = http_client()
+            .and_then(|client| {
+                // Keep the authenticated batched request in the same async flow.
+                Ok(client)
+            });
+        let mut selected = HashMap::<u64, (bool, u32, u32, String)>::new();
+        if let Ok(client) = logo_response {
+            if let Ok(response) = client
+                .post(LOGOS_URL)
+                .header("Client-ID", &client_id)
+                .bearer_auth(&token)
+                .header("Accept", "application/json")
+                .body(logo_body)
+                .send()
+                .await
+            {
+                if response.status().is_success() {
+                    if let Ok(logos) = response.json::<Vec<IgdbApiLogo>>().await {
+                        for logo in logos {
+                            let Some(url) = logo.url.as_deref().and_then(normalized_igdb_logo_url) else {
+                                continue;
+                            };
+                            let candidate = (
+                                logo.alpha_channel.unwrap_or(false),
+                                logo.width.unwrap_or(0),
+                                logo.height.unwrap_or(0),
+                                url,
+                            );
+                            let replace = selected.get(&logo.game)
+                                .map(|current| {
+                                    (candidate.0, candidate.1, candidate.2)
+                                        > (current.0, current.1, current.2)
+                                })
+                                .unwrap_or(true);
+                            if replace {
+                                selected.insert(logo.game, candidate);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        selected.into_iter().map(|(game_id, (_, _, _, url))| (game_id, url)).collect()
+    };
+
+    Ok(games
+        .into_iter()
+        .map(|game| {
+            let logo_url = logo_urls_by_game.get(&game.id).cloned();
+            map_game(game, logo_url)
+        })
+        .collect())
 }
