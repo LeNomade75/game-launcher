@@ -1601,6 +1601,50 @@ export function PlaytimeByHourHeatmap({
 }
 
 
+function getCoverAccentColor(url: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (!url || typeof document === "undefined") { resolve(null); return; }
+    const image = new Image();
+    if (/^https?:/i.test(url)) image.crossOrigin = "anonymous";
+    image.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 24;
+        canvas.height = 24;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (!context) { resolve(null); return; }
+        context.drawImage(image, 0, 0, 24, 24);
+        const pixels = context.getImageData(0, 0, 24, 24).data;
+        const buckets = new Map<string, { count: number; r: number; g: number; b: number; score: number }>();
+        for (let i = 0; i < pixels.length; i += 16) {
+          const alpha = pixels[i + 3] / 255;
+          if (alpha < 0.65) continue;
+          const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+          const max = Math.max(r, g, b), min = Math.min(r, g, b);
+          const saturation = max === 0 ? 0 : (max - min) / max;
+          if (max < 35 || saturation < 0.16) continue;
+          const key = `${Math.round(r / 32)}-${Math.round(g / 32)}-${Math.round(b / 32)}`;
+          const bucket = buckets.get(key) ?? { count: 0, r: 0, g: 0, b: 0, score: 0 };
+          bucket.count += 1; bucket.r += r; bucket.g += g; bucket.b += b;
+          bucket.score += saturation * (0.55 + max / 510);
+          buckets.set(key, bucket);
+        }
+        const dominant = [...buckets.values()].sort((a, b) => (b.count * b.score) - (a.count * a.score))[0];
+        if (!dominant) { resolve(null); return; }
+        const r = Math.round(dominant.r / dominant.count);
+        const g = Math.round(dominant.g / dominant.count);
+        const b = Math.round(dominant.b / dominant.count);
+        resolve(`rgb(${r}, ${g}, ${b})`);
+      } catch {
+        // Remote cover art may not allow canvas sampling; the chart uses its fallback palette.
+        resolve(null);
+      }
+    };
+    image.onerror = () => resolve(null);
+    image.src = url;
+  });
+}
+
 /* -------------------------------------------------------------------------
    3. Storage Breakdown Donut with Real Game Icons
    ------------------------------------------------------------------------- */
@@ -1614,6 +1658,7 @@ export function StorageBreakdownDonut({
   const { pick } = useI18n();
   const colors = PALETTE_HEX[palette];
   const [focusIdx, setFocusIdx] = useState<number>(-1);
+  const [coverColors, setCoverColors] = useState<Record<string, string>>({});
 
   const { parts, totalBytes } = useMemo(() => {
     const total = games.reduce((s, g) => s + (g.size_on_disk || 0), 0);
@@ -1628,6 +1673,24 @@ export function StorageBreakdownDonut({
     }));
     return { parts: allGames, totalBytes: Math.max(1, total) };
   }, [games, pick]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all(parts.filter((part) => part.game).map(async (part) => {
+      const game = part.game!;
+      const url = resolveImageSrc(game.cover_url || game.icon_url || game.hero_url);
+      const color = await getCoverAccentColor(url);
+      return color ? [game.id, color] as const : null;
+    })).then((entries) => {
+      if (!active) return;
+      setCoverColors((current) => {
+        const next = { ...current };
+        for (const entry of entries) if (entry) next[entry[0]] = entry[1];
+        return next;
+      });
+    });
+    return () => { active = false; };
+  }, [parts]);
 
   let acc = 0;
   const segs = parts.map((p) => {
@@ -1731,7 +1794,7 @@ export function StorageBreakdownDonut({
                     cy="80"
                     r="60"
                     fill="none"
-                    stroke={colors[i % colors.length]}
+                    stroke={parts[i]?.game ? coverColors[parts[i].game!.id] ?? colors[i % colors.length] : colors[i % colors.length]}
                     strokeWidth={18}
                     pathLength={100}
                     strokeDasharray={`${segLen} 100`}
