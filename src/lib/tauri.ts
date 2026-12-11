@@ -191,7 +191,6 @@ export const api = {
     invoke<void>("set_custom_game_logo", { gameId, logoUrl }),
   removeCustomGame: (gameId: string) =>
     invoke<void>("remove_custom_game", { gameId }),
-    invoke<PlayniteImportResult>("import_playnite_custom_games", { filePath }),
   getSteamSocial: () => invoke<SteamSocialData | null>("get_steam_social"),
   getHdBackdrop: (appid: string) =>
     invoke<string | null>("get_hd_backdrop", { appid }),
