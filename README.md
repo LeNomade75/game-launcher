@@ -1,6 +1,7 @@
 <div align="center">
   <img src="website/public/game-launcher-logo.png" alt="Game Launcher logo" width="84" />
   <h1>Game Launcher</h1>
+  <p><a href="https://github.com/LeNomade75/game-launcher/releases/latest"><img src="https://img.shields.io/github/v/release/LeNomade75/game-launcher?display_name=tag" alt="Latest release" /></a> <a href="https://github.com/LeNomade75/game-launcher/blob/master/LICENSE"><img src="https://img.shields.io/github/license/LeNomade75/game-launcher" alt="License" /></a> <a href="https://github.com/LeNomade75/game-launcher"><img src="https://img.shields.io/github/stars/LeNomade75/game-launcher" alt="GitHub stars" /></a></p>
   <p><strong>A cross-platform desktop game library, playtime dashboard, performance toolkit and capture studio.</strong></p>
 
   <p>
@@ -169,7 +170,7 @@ Presets include **Balanced**, **Competitive** and **Extreme**, with per-game pro
 
 Get the latest packaged desktop release from [GitHub Releases](https://github.com/LeNomade75/game-launcher/releases/latest).
 
-The release workflow builds Windows, Linux and universal macOS packages. The Playnite exporter <code>GameLauncherCustomGamesExporter.pext</code> is attached to the same release from the Windows build job.
+The release workflow is configured to build Windows, Linux and macOS packages. Available installers and assets are published on the [latest release page](https://github.com/LeNomade75/game-launcher/releases/latest). The Playnite exporter is packaged by a dedicated Windows workflow.
 
 ## Build from source
 
@@ -234,7 +235,7 @@ npm run build
 npm run preview
 ~~~
 
-The GitHub Pages workflow deploys the built site when changes are pushed to <code>master</code> or <code>main</code>.
+The public website is deployed through the GitHub Pages workflow.
 
 ### Playnite exporter
 
@@ -274,6 +275,21 @@ See [the exporter guide](tools/playnite-exporter/README.md) for the full manual 
 - Supabase migrations enable Row Level Security and scope user-owned rows to the authenticated user. Never put an administrator/service-role key in the desktop client.
 - Date-based activity views use Game Launcher-recorded sessions. Imported lifetime counters are not converted into historical daily activity.
 - See [SECURITY_NOTES.md](SECURITY_NOTES.md) for the current security caveats and data-handling details.
+
+## Contributing
+
+Contributions, bug reports and feature ideas are welcome. Before opening a pull request, please:
+
+1. Check existing [issues](https://github.com/LeNomade75/game-launcher/issues) to avoid duplicates.
+2. Describe the affected operating system and steps to reproduce when reporting a bug.
+3. Keep platform-specific behavior explicit and avoid introducing unsupported platform assumptions.
+4. Run the relevant build checks locally and include a clear summary of the change.
+
+For security-sensitive reports, avoid posting credentials, webhook URLs, tokens or private configuration in public issues. Review [SECURITY_NOTES.md](SECURITY_NOTES.md) before sharing diagnostic data.
+
+## License
+
+No `LICENSE` file is currently present in the repository. Until a license is added, the project should not be assumed to be available for redistribution, modification or commercial reuse under an open-source license.
 
 ## Community
 
