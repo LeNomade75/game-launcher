@@ -482,7 +482,10 @@ export function GameDossier({
               </button>
               {hasCustomHero && (
                 <button
-                  onClick={() => void onSetCustomHero(game.id, "")}
+                  onClick={async () => {
+                    await onSetCustomHero(game.id, "");
+                    if (customHeroUrl) await onUpdateShuffleImages(game.id, shuffleImages.filter((url) => url !== customHeroUrl));
+                  }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-white/75 hover:text-white transition"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -507,8 +510,9 @@ export function GameDossier({
                 return (
                   <button
                     key={shotUrl}
-                    onClick={() => void onSetCustomHero(game.id, shotUrl)}
-                    title="Définir comme fond d'écran"
+                    onClick={() => shuffleEnabled ? toggleShuffleImage(shotUrl) : void onSetCustomHero(game.id, shotUrl)}
+                    title={shuffleEnabled ? pick("Inclure ou exclure du shuffle", "Include or exclude from shuffle") : pick("Définir comme fond d’écran", "Set as wallpaper")}
+                    aria-pressed={isSelected}
                     className={`group relative aspect-video rounded-xl overflow-hidden bg-zinc-900 transition-transform duration-200 hover:scale-[1.02] ${
                       isSelected ? "ring-2 ring-white" : ""
                     }`}
