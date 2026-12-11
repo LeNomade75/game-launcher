@@ -18,6 +18,7 @@ import type {
   LauncherPreferences,
   OverlayToastPayload,
   PlatformInfo,
+  PluginInfo,
   PrismInstanceDetails,
   PlaytimeAnalytics,
   ProfileCustomization,
@@ -107,6 +108,9 @@ export const api = {
   stopGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("stop_game", { id, source, exePath }),
   getSettings: () => invoke<AppSettings>("get_settings"),
+  getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
+  setPluginEnabled: (id: string, enabled: boolean) =>
+    invoke<PluginInfo[]>("set_plugin_enabled", { id, enabled }),
   getAutostartEnabled: () => invoke<boolean>("get_autostart_enabled"),
   setAutostartEnabled: (enabled: boolean) =>
     invoke<boolean>("set_autostart_enabled", { enabled }),
