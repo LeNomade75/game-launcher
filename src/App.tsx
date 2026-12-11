@@ -65,7 +65,6 @@ export default function App() {
     right_list_count: 6,
     glass_intensity: "normal",
     hero_vignette: "normal",
-    shuffle_hero_on_reselect: true,
     reduced_motion: false,
     default_sort: "recent",
     hide_unplayed_quick: false,
@@ -73,7 +72,7 @@ export default function App() {
     process_poll_secs: 3,
     language: detectSystemLanguage(),
     custom_heroes: {},
-    capture: {
+    hero_shuffle_images: {},    capture: {
       clip_hotkey: "F9",
       screenshot_hotkey: "F8",
       bookmark_hotkey: "F10",
@@ -625,6 +624,7 @@ export default function App() {
       right_list_count: patch.right_list_count ?? settings.right_list_count ?? 6,
       glass_intensity: patch.glass_intensity ?? settings.glass_intensity ?? "normal",
       hero_vignette: patch.hero_vignette ?? settings.hero_vignette ?? "normal",
+      hero_shuffle_images: patch.hero_shuffle_images ?? settings.hero_shuffle_images ?? {},
       reduced_motion: patch.reduced_motion ?? settings.reduced_motion ?? false,
       default_sort: patch.default_sort ?? settings.default_sort ?? "recent",
       hide_unplayed_quick:
@@ -1118,7 +1118,6 @@ export default function App() {
           )}
           reducedMotion={settings.reduced_motion ?? false}
           selectionNonce={heroSelectionNonce}
-          shuffleOnReselect={settings.shuffle_hero_on_reselect ?? true}
         />
 
         {/* Left Navigation Dock */}
@@ -1226,6 +1225,16 @@ export default function App() {
               hasCustomHero={Boolean(
                 selectedGame && settings.custom_heroes?.[selectedGame.id]
               )}
+              customHeroUrl={selectedGame ? settings.custom_heroes?.[selectedGame.id] ?? null : null}
+              shuffleImages={selectedGame ? settings.hero_shuffle_images?.[selectedGame.id] ?? [] : []}
+              onUpdateShuffleImages={(gameId, images) =>
+                handleUpdatePreferences({
+                  hero_shuffle_images: {
+                    ...(settings.hero_shuffle_images ?? {}),
+                    [gameId]: images,
+                  },
+                })
+              }
               hasFriendsDock={hasFriendsDock}
               onSetCustomHero={handleSetCustomHero}
               onOpenFolder={handleOpenFolder}
