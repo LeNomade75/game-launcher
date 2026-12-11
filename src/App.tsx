@@ -23,6 +23,7 @@ import { installSmoothWheelScroll } from "./lib/smoothScroll";
 import { useGamepadNavigation } from "./lib/gamepadNav";
 import { HeroBackdrop } from "./components/HeroBackdrop";
 import { HeroDetails } from "./components/HeroDetails";
+import { HeroQuickDock } from "./components/HeroQuickDock";
 import { LeftDock } from "./components/LeftDock";
 import { TopBar } from "./components/TopBar";
 import { FriendsDock } from "./components/FriendsDock";
@@ -1190,6 +1191,18 @@ export default function App() {
                   onOpenSettings={() => setViewMode("settings")}
                 />
               )}
+
+              {settings.show_favorites_bar ?? true ? (
+                <HeroQuickDock
+                  games={quickDockGames}
+                  selectedGameId={selectedGame?.id ?? null}
+                  onSelectGame={handleSelectGame}
+                  onOpenLibrary={() => {
+                    setLibraryFilter("all");
+                    setViewMode("library");
+                  }}
+                />
+              ) : null}
             </main>
 
             <GameDossier
