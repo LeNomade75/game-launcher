@@ -1194,6 +1194,7 @@ export function SettingsView({
                       })}
                       {selectedStorageDisks !== null && <button type="button" onClick={() => setSelectedStorageDisks(null)} className="rounded-full px-2 py-1.5 text-xs text-white/45 hover:text-white">{pick("Tout afficher", "Show all")}</button>}
                     </div>
+                    {selectedStorageDisks !== null && selectedStorageDisks.length === 0 && <p className="rounded-xl border border-white/[0.07] bg-black/[0.12] px-4 py-5 text-xs text-white/45">{pick("Aucun disque sélectionné.", "No drives selected.")}</p>}
                     {storageOverview.disks.filter((disk) => selectedStorageDisks === null || selectedStorageDisks.includes(disk.mount_point)).map((disk) => {
                       const usedPct = disk.total_bytes > 0 ? Math.min(100, disk.used_bytes / disk.total_bytes * 100) : 0;
                       const gamePct = disk.total_bytes > 0 ? Math.min(usedPct, disk.games_bytes / disk.total_bytes * 100) : 0;
@@ -1269,8 +1270,8 @@ export function SettingsView({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-white/45">
-                      <span>{pick("Total attribué aux jeux détectés", "Total attributed to detected games")}</span>
-                      <span className="font-semibold text-white/80 tabular-nums">{formatSize(storageOverview.total_games_bytes)}</span>
+                      <span>{pick("Total des jeux sur les disques affichés", "Games total on displayed drives")}</span>
+                      <span className="font-semibold text-white/80 tabular-nums">{formatSize(storageOverview.disks.filter((disk) => selectedStorageDisks === null || selectedStorageDisks.includes(disk.mount_point)).reduce((total, disk) => total + disk.games_bytes, 0))}</span>
                     </div>
                     <p className="text-[11px] leading-relaxed text-white/35">{pick("« Autres fichiers » est une estimation : espace utilisé moins les dossiers de jeux détectés.", "“Other files” is an estimate: used space minus detected game folders.")}</p>
                   </div>}
