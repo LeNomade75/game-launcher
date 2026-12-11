@@ -341,6 +341,8 @@ pub struct AppSettings {
     pub glass_intensity: String,
     #[serde(default = "default_hero_vignette")]
     pub hero_vignette: String,
+    #[serde(default = "default_true")]
+    pub shuffle_hero_on_reselect: bool,
     #[serde(default)]
     pub reduced_motion: bool,
     #[serde(default = "default_sort")]
@@ -408,6 +410,7 @@ impl Default for AppSettings {
             right_list_count: default_right_list_count(),
             glass_intensity: default_glass_intensity(),
             hero_vignette: default_hero_vignette(),
+            shuffle_hero_on_reselect: true,
             reduced_motion: false,
             default_sort: default_sort(),
             language: default_language(),
