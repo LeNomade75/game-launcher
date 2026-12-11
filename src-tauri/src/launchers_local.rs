@@ -240,6 +240,25 @@ fn clean_exe_path(raw: &str) -> Option<String> {
     }
 }
 
+fn dir_size_recursive(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let Ok(entries) = fs::read_dir(current) else { continue };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                if let Ok(metadata) = entry.metadata() {
+                    total = total.saturating_add(metadata.len());
+                }
+            }
+        }
+    }
+    total
+}
+
 fn dir_size_quick(dir: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
@@ -2145,7 +2164,7 @@ fn scan_prism_games() -> Vec<Game> {
                 appid: Some(folder_name),
                 name,
                 source: "prism".to_string(),
-                size_on_disk: dir_size_quick(&instance_dir),
+                size_on_disk: dir_size_recursive(&instance_dir),
                 last_played: last_launch,
                 playtime_minutes: total_seconds / 60,
                 playtime_2weeks_minutes: 0,
