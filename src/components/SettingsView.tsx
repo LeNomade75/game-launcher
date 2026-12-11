@@ -3956,19 +3956,6 @@ export function SettingsView({
 
             {tab === "system" && (
               <div className="flex flex-col gap-5 pb-6">
-                <section className="rounded-2xl border border-white/[0.08] bg-white/[0.04] p-5 space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                    <Gamepad2 className="w-4 h-4" />
-                    {pick("Navigation à la manette", "Controller navigation")}
-                  </div>
-                  <p className="text-xs leading-relaxed text-white/55">
-                    {pick(
-                      "Manettes Xbox, PlayStation et Switch compatibles (mode standard) : croix directionnelle ou stick pour naviguer, bouton du bas pour valider, bouton de droite pour revenir, LB/RB pour changer d’onglet et Menu/Start pour ouvrir ces paramètres. La navigation agit uniquement lorsque Game Launcher est au premier plan.",
-                      "Xbox, PlayStation and Switch controllers are supported (standard mapping): D-pad or stick to navigate, bottom button to select, right button to go back, LB/RB to change tabs, and Menu/Start to open these settings. Input is handled only while Game Launcher is focused."
-                    )}
-                  </p>
-                </section>
-
                 {/* Startup & background behavior */}
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-4">
                   <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
@@ -4221,10 +4208,10 @@ export function SettingsView({
                         </div>
                         <div className="mt-0.5 text-xs text-white/50">
                           {pick(
-                            "Active ou désactive le déplacement dans l'interface avec la croix directionnelle ou le stick gauche.",
-                            "Enable or disable interface navigation with the D-pad or left stick.",
-                            "Activa o desactiva la navegación por la interfaz con la cruceta o el stick izquierdo.",
-                            "Aktiviert oder deaktiviert die Navigation mit Steuerkreuz oder linkem Stick."
+                            "Manettes Xbox, PlayStation et Switch (mode standard) : croix directionnelle ou stick gauche pour naviguer, bouton du bas pour valider, bouton de droite pour revenir, LB/RB pour changer d’onglet. Fonctionne lorsque l’application est au premier plan.",
+                            "Xbox, PlayStation and Switch controllers (standard mapping): D-pad or left stick to navigate, bottom button to select, right button to go back, LB/RB to change tabs. Works while the app is focused.",
+                            "Mandos Xbox, PlayStation y Switch (modo estándar): cruceta o stick izquierdo para navegar, botón inferior para confirmar, botón derecho para volver y LB/RB para cambiar de pestaña.",
+                            "Xbox-, PlayStation- und Switch-Controller (Standardbelegung): Steuerkreuz oder linker Stick zum Navigieren, untere Taste zum Bestätigen, rechte Taste für Zurück und LB/RB zum Tabwechsel."
                           )}
                         </div>
                       </div>
@@ -4456,10 +4443,12 @@ export function SettingsView({
                     </div>
                   </div>
 
+                  <div className="border-t border-white/10 pt-4">
+                    <LauncherDiagnosticsPanel />
+                  </div>
+
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
-                  <LauncherDiagnosticsPanel />
-
                       <div className="text-sm font-semibold text-white">
                         {pick(
                           "Fonds d'écran personnalisés",
