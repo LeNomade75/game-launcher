@@ -2238,7 +2238,7 @@ pub async fn get_game_details(app: AppHandle, appid: String) -> Option<GameDetai
     };
     if let Some(ref val) = resolved {
         if let Ok(mut guard) = cache.lock() {
-            guard.insert(key, val.clone());
+            guard.insert(cache_key, val.clone());
         }
     }
     resolved
