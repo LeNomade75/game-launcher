@@ -594,8 +594,14 @@ pub fn launch_game(
                 .find(|g| g.id == id)
                 .and_then(|g| g.appid)
                 .unwrap_or_else(|| id.strip_prefix("epic_").unwrap_or(&id).to_string());
+            // Native Epic Launcher records carry namespace:item:app ids;
+            // Heroic/Legendary records keep the bare app name.
             #[cfg(target_os = "linux")]
-            let uri = crate::heroic_local::heroic_launch_uri("legendary", &launch_id);
+            let uri = if launch_id.contains(':') {
+                crate::epic_local::epic_launch_uri(&launch_id)
+            } else {
+                crate::heroic_local::heroic_launch_uri("legendary", &launch_id)
+            };
             #[cfg(not(target_os = "linux"))]
             let uri = crate::epic_local::epic_launch_uri(&launch_id);
             crate::platform::open_uri(&uri)
