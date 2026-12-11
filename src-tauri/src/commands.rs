@@ -1427,6 +1427,7 @@ pub fn update_preferences(
     settings.right_list_count = preferences.right_list_count.clamp(4, 16);
     settings.glass_intensity = preferences.glass_intensity;
     settings.hero_vignette = preferences.hero_vignette;
+    settings.hero_shuffle_images = preferences.hero_shuffle_images;
     settings.reduced_motion = preferences.reduced_motion;
     settings.default_sort = preferences.default_sort;
     settings.hide_unplayed_quick = preferences.hide_unplayed_quick;

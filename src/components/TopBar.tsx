@@ -5,6 +5,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Gamepad2,
   Image as ImageIcon,
   LayoutGrid,
@@ -517,8 +519,29 @@ export function TopBar({
           </div>
         )}
 
-        {showGameAndProfile && showFavorites && quickGames.length > 0 && (
-          <div className="pointer-events-auto h-11 flex items-center gap-2 px-2.5 rounded-full bg-black border-0 shadow-[0_10px_30px_rgba(0,0,0,0.65)]">
+<AnimatePresence initial={false}>
+          {!showGameAndProfile && showFavorites && quickGames.length > 0 && (
+            <motion.div
+              key="topbar-quick-dock"
+              initial={{ opacity: 0, y: -10, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.97 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-auto h-11 flex items-center gap-2 px-2.5 rounded-full bg-black border-0 shadow-[0_10px_30px_rgba(0,0,0,0.65)]"
+            >
+            <button
+              type="button"
+              onClick={() => {
+                const index = quickGames.findIndex((game) => game.id === selectedGameId);
+                const current = index >= 0 ? index : 0;
+                onSelectGame(quickGames[(current - 1 + quickGames.length) % quickGames.length]);
+              }}
+              disabled={quickGames.length < 2}
+              aria-label={pick("Jeu précédent", "Previous game", "Juego anterior", "Vorheriges Spiel")}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 disabled:opacity-30 transition"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
             <div className="flex items-center gap-1.5">
               {quickGames.map((game) => (
                 <GameDockIcon
@@ -529,19 +552,32 @@ export function TopBar({
                 />
               ))}
             </div>
-
+            <button
+              type="button"
+              onClick={() => {
+                const index = quickGames.findIndex((game) => game.id === selectedGameId);
+                const current = index >= 0 ? index : 0;
+                onSelectGame(quickGames[(current + 1) % quickGames.length]);
+              }}
+              disabled={quickGames.length < 2}
+              aria-label={pick("Jeu suivant", "Next game", "Siguiente juego", "Nächstes Spiel")}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 disabled:opacity-30 transition"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
             <div className="h-5 border-l border-white/10 mx-0.5" />
-
             <button
               type="button"
               onClick={onOpenLibrary}
               title={pick("Voir toute la bibliothèque", "View full library", "Ver toda la biblioteca", "Gesamte Bibliothek anzeigen")}
+              aria-label={pick("Bibliothèque complète", "Full library", "Biblioteca completa", "Gesamte Bibliothek")}
               className="w-8 h-8 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 transition"
             >
               <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
             </button>
-          </div>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {showGameAndProfile && showProfile && (
           <div ref={profileContainerRef} className="pointer-events-auto relative">
@@ -874,6 +910,7 @@ export function TopBar({
           </button>
         </div>
       </header>
+
     </>
   );
 }

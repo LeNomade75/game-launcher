@@ -356,6 +356,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub custom_heroes: HashMap<String, String>,
     #[serde(default)]
+    pub hero_shuffle_images: HashMap<String, Vec<String>>,
+    #[serde(default)]
     pub capture: CaptureSettings,
     #[serde(default)]
     pub boost: BoostSettings,
@@ -415,6 +417,7 @@ impl Default for AppSettings {
             minimize_on_launch: false,
             process_poll_secs: default_poll_secs(),
             custom_heroes: HashMap::new(),
+            hero_shuffle_images: HashMap::new(),
             capture: CaptureSettings::default(),
             boost: BoostSettings::default(),
             game_boost_profiles: HashMap::new(),
@@ -436,6 +439,8 @@ pub struct PreferencesPayload {
     pub right_list_count: u32,
     pub glass_intensity: String,
     pub hero_vignette: String,
+    #[serde(default)]
+    pub hero_shuffle_images: HashMap<String, Vec<String>>,
     pub reduced_motion: bool,
     pub default_sort: String,
     pub hide_unplayed_quick: bool,

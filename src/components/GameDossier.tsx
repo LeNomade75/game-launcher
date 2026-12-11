@@ -9,6 +9,7 @@ import {
   Trophy,
   Upload,
   Package,
+  Shuffle,
 } from "lucide-react";
 import type { Game, GameAchievementsSummary, GameDetails, PrismInstanceDetails } from "../types";
 import { api, formatLastPlayed, formatMinutesShort, formatPlaytime, formatSize, resolveImageSrc } from "../lib/tauri";
@@ -20,6 +21,9 @@ interface GameDossierProps {
   game: Game | null;
   gameDailyMinutes?: Record<string, number>;
   hasCustomHero: boolean;
+  customHeroUrl: string | null;
+  shuffleImages: string[];
+  onUpdateShuffleImages: (gameId: string, images: string[]) => Promise<void>;
   hasFriendsDock: boolean;
   onSetCustomHero: (gameId: string, heroUrl: string) => Promise<void>;
   onOpenFolder: (game: Game) => Promise<void>;
@@ -29,6 +33,9 @@ export function GameDossier({
   game,
   gameDailyMinutes,
   hasCustomHero,
+  customHeroUrl,
+  shuffleImages,
+  onUpdateShuffleImages,
   hasFriendsDock,
   onSetCustomHero,
   onOpenFolder,
@@ -95,10 +102,17 @@ export function GameDossier({
     });
     if (typeof selected === "string" && selected) {
       await onSetCustomHero(game.id, selected);
+      if (shuffleEnabled && !shuffleImages.includes(selected)) await onUpdateShuffleImages(game.id, [...shuffleImages, selected]);
     }
   };
 
   const screenshots = details?.screenshots ?? [];
+  const wallpaperOptions = Array.from(new Set([game.hero_url, ...screenshots, customHeroUrl ?? ""].filter(Boolean)));
+  const shuffleEnabled = shuffleImages.length > 0;
+  const toggleShuffleImage = (imageUrl: string) => {
+    const next = shuffleImages.includes(imageUrl) ? shuffleImages.filter((url) => url !== imageUrl) : [...shuffleImages, imageUrl];
+    void onUpdateShuffleImages(game.id, next);
+  };
   const real14DaysMins = Math.max(
     game.playtime_2weeks_minutes || 0,
     sumDaysInWindow(gameDailyMinutes, 14)
@@ -449,6 +463,17 @@ export function GameDossier({
 
             <div className="flex items-center gap-2">
               <button
+                type="button"
+                onClick={() => void onUpdateShuffleImages(game.id, shuffleEnabled ? [] : wallpaperOptions)}
+                disabled={wallpaperOptions.length < 2 && !shuffleEnabled}
+                aria-pressed={shuffleEnabled}
+                title={pick("Mélanger uniquement les images cochées", "Shuffle only the checked images")}
+                className={"inline-flex items-center gap-1.5 px-1.5 py-1.5 text-xs font-semibold transition disabled:opacity-30 " + (shuffleEnabled ? "text-yellow-400" : "text-white/60 hover:text-white")}
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+                <span>shuffle</span>
+              </button>
+              <button
                 onClick={() => void handleBrowseWallpaper()}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-xs font-medium text-white transition"
               >
@@ -457,7 +482,10 @@ export function GameDossier({
               </button>
               {hasCustomHero && (
                 <button
-                  onClick={() => void onSetCustomHero(game.id, "")}
+                  onClick={async () => {
+                    await onSetCustomHero(game.id, "");
+                    if (customHeroUrl) await onUpdateShuffleImages(game.id, shuffleImages.filter((url) => url !== customHeroUrl));
+                  }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-white/75 hover:text-white transition"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -467,22 +495,30 @@ export function GameDossier({
             </div>
           </div>
 
-          {screenshots.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
-              {screenshots.map((shotUrl) => {
-                const isSelected =
-                  resolveImageSrc(game.hero_url) === resolveImageSrc(shotUrl);
+          {wallpaperOptions.length > 0 ? (
+            <>
+              {shuffleEnabled && (
+                <p className="text-xs text-yellow-400/80">
+                  {shuffleImages.length} image(s) sélectionnée(s) pour le shuffle.
+                </p>
+              )}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+                {wallpaperOptions.map((shotUrl) => {
+                const isSelected = shuffleEnabled
+                  ? shuffleImages.includes(shotUrl)
+                  : resolveImageSrc(customHeroUrl ?? game.hero_url) === resolveImageSrc(shotUrl);
                 return (
                   <button
                     key={shotUrl}
-                    onClick={() => void onSetCustomHero(game.id, shotUrl)}
-                    title="Définir comme fond d'écran"
+                    onClick={() => shuffleEnabled ? toggleShuffleImage(shotUrl) : void onSetCustomHero(game.id, shotUrl)}
+                    title={shuffleEnabled ? pick("Inclure ou exclure du shuffle", "Include or exclude from shuffle") : pick("Définir comme fond d’écran", "Set as wallpaper")}
+                    aria-pressed={isSelected}
                     className={`group relative aspect-video rounded-xl overflow-hidden bg-zinc-900 transition-transform duration-200 hover:scale-[1.02] ${
                       isSelected ? "ring-2 ring-white" : ""
                     }`}
                   >
                     <img
-                      src={shotUrl}
+                      src={resolveImageSrc(shotUrl)}
                       alt={game.name}
                       loading="lazy"
                       className="w-full h-full object-cover"
@@ -502,7 +538,8 @@ export function GameDossier({
                   </button>
                 );
               })}
-            </div>
+              </div>
+            </>
           ) : (
             !loading && (
               <p className="text-xs text-white/45">

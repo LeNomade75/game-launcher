@@ -81,7 +81,53 @@ function navigate(direction: Direction) {
       const score = along + across * 2.2;
       if (score < bestScore) { best = el; bestScore = score; }
     }
-    if (best) focusElement(best);
+    if (best) {
+      focusElement(best);
+      return;
+    }
+
+    // At the edge of the poster grid, allow navigation to surrounding controls
+    // (filters, search, left navigation dock) instead of trapping focus in cards.
+    const surrounding = focusable().filter(
+      (el) => !el.hasAttribute("data-pad-library-card") && !el.closest("[data-pad-library-card]")
+    );
+    const origin = current?.getBoundingClientRect();
+    if (origin) {
+      const ax = origin.left + origin.width / 2;
+      const ay = origin.top + origin.height / 2;
+      let outsideBest: HTMLElement | null = null;
+      let outsideScore = Infinity;
+      for (const el of surrounding) {
+        const rect = el.getBoundingClientRect();
+        const bx = rect.left + rect.width / 2;
+        const by = rect.top + rect.height / 2;
+        let along = 0;
+        let across = 0;
+        if (direction === "right") {
+          if (bx <= ax) continue;
+          along = Math.max(0, rect.left - origin.right);
+          across = Math.abs(by - ay);
+        } else if (direction === "left") {
+          if (bx >= ax) continue;
+          along = Math.max(0, origin.left - rect.right);
+          across = Math.abs(by - ay);
+        } else if (direction === "down") {
+          if (by <= ay) continue;
+          along = Math.max(0, rect.top - origin.bottom);
+          across = Math.abs(bx - ax);
+        } else {
+          if (by >= ay) continue;
+          along = Math.max(0, origin.top - rect.bottom);
+          across = Math.abs(bx - ax);
+        }
+        const score = along + across * 2.2;
+        if (score < outsideScore) {
+          outsideBest = el;
+          outsideScore = score;
+        }
+      }
+      if (outsideBest) focusElement(outsideBest);
+    }
     return;
   }
 
@@ -148,6 +194,18 @@ function scrollWithRightStick(axis: number) {
   else window.scrollBy(0, amount);
 }
 
+function switchLibraryFilter(delta: number): boolean {
+  const filters = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-pad-library-filter]:not([disabled])")
+  ).filter(visible);
+  if (!filters.length) return false;
+  const current = filters.findIndex((filter) => filter.getAttribute("aria-pressed") === "true");
+  const next = filters[(Math.max(0, current) + delta + filters.length) % filters.length];
+  next.click();
+  focusElement(next);
+  return true;
+}
+
 function switchTab(delta: number) {
   const tabs = Array.from(document.querySelectorAll<HTMLElement>("[role='tab']:not([disabled])")).filter(visible);
   if (!tabs.length) return;
@@ -157,16 +215,22 @@ function switchTab(delta: number) {
   focusElement(next);
 }
 
-function dispatch(action: Action, onMenu: () => void) {
+function dispatch(
+  action: Action,
+  onMenu: () => void,
+  onHeroNavigate?: (delta: number) => boolean
+) {
   if (["up", "down", "left", "right"].includes(action)) navigate(action as Direction);
   else if (action === "confirm") (document.activeElement as HTMLElement | null)?.click();
   else if (action === "back") {
     (document.activeElement as HTMLElement | null)?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })
     );
-  } else if (action === "prev_tab") switchTab(-1);
-  else if (action === "next_tab") switchTab(1);
-  else if (action === "menu") onMenu();
+  } else if (action === "prev_tab") {
+    if (!onHeroNavigate?.(-1) && !switchLibraryFilter(-1)) switchTab(-1);
+  } else if (action === "next_tab") {
+    if (!onHeroNavigate?.(1) && !switchLibraryFilter(1)) switchTab(1);
+  } else if (action === "menu") onMenu();
   else if (action === "favorite" || action === "secondary") {
     const card = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-pad-card]");
     card?.querySelector<HTMLElement>(`[data-pad-action='${action === "favorite" ? "favorite" : "play"}']`)?.click();
@@ -174,9 +238,15 @@ function dispatch(action: Action, onMenu: () => void) {
 }
 
 /** Standard Gamepad API mapping works with Xbox, PlayStation and Switch Pro pads. */
-export function useGamepadNavigation(enabled: boolean, onMenu: () => void) {
+export function useGamepadNavigation(
+  enabled: boolean,
+  onMenu: () => void,
+  onHeroNavigate?: (delta: number) => boolean
+) {
   const menuRef = useRef(onMenu);
   menuRef.current = onMenu;
+  const heroNavigateRef = useRef(onHeroNavigate);
+  heroNavigateRef.current = onHeroNavigate;
 
   useEffect(() => {
     if (!enabled || typeof navigator.getGamepads !== "function") return;
@@ -191,7 +261,11 @@ export function useGamepadNavigation(enabled: boolean, onMenu: () => void) {
 
     const act = (action: Action) => {
       root.classList.add("pad-mode");
-      dispatch(action, () => menuRef.current());
+      dispatch(
+        action,
+        () => menuRef.current(),
+        (delta) => heroNavigateRef.current?.(delta) ?? false
+      );
     };
 
     const tick = (now: number) => {

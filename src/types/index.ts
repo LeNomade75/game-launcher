@@ -178,6 +178,7 @@ export interface LauncherPreferences {
   minimize_on_launch: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
+  hero_shuffle_images: Record<string, string[]>;
 }
 
 export interface CloudSyncSettings {
@@ -224,6 +225,7 @@ export interface AppSettings {
   process_poll_secs: number;
   language?: AppLanguage;
   custom_heroes: Record<string, string>;
+  hero_shuffle_images: Record<string, string[]>;
   capture: CaptureSettings;
   boost?: BoostSettings;
   game_boost_profiles?: Record<string, string>;
