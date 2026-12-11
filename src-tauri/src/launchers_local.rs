@@ -1886,6 +1886,81 @@ fn prism_instances_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+
+fn multimc_instances_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(target_os = "windows")]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(appdata).join("MultiMC/instances"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = crate::platform::home_dir() {
+        dirs.push(home.join("Library/Application Support/MultiMC/instances"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(data_home) = crate::platform::xdg_data_home() {
+            dirs.push(data_home.join("multimc/instances"));
+            dirs.push(data_home.join("MultiMC/instances"));
+        }
+        if let Some(home) = crate::platform::home_dir() {
+            dirs.push(home.join(".local/share/multimc/instances"));
+            dirs.push(home.join(".local/share/MultiMC/instances"));
+        }
+    }
+    dirs
+}
+
+fn scan_multimc_games() -> Vec<Game> {
+    let mut games = Vec::new();
+    let mut seen = HashSet::new();
+    let (hero_url, cover_url) =
+        curated_external_artwork("minecraft", "Minecraft").unwrap_or_default();
+
+    for instances_dir in multimc_instances_dirs() {
+        let Ok(entries) = fs::read_dir(&instances_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let instance_dir = entry.path();
+            if !instance_dir.is_dir() {
+                continue;
+            }
+            let folder_name = entry.file_name().to_string_lossy().trim().to_string();
+            if folder_name.is_empty() || !seen.insert(folder_name.to_ascii_lowercase()) {
+                continue;
+            }
+            if !instance_dir.join("mmc-pack.json").is_file()
+                && !instance_dir.join("instance.cfg").is_file()
+            {
+                continue;
+            }
+            let cfg = fs::read_to_string(instance_dir.join("instance.cfg")).unwrap_or_default();
+            let name = parse_prism_instance_name(&cfg, &folder_name);
+            let path = instance_dir.to_string_lossy().to_string();
+            games.push(Game {
+                id: format!("multimc_{folder_name}"),
+                appid: Some(folder_name),
+                name,
+                source: "multimc".to_string(),
+                size_on_disk: dir_size_quick(&instance_dir),
+                last_played: 0,
+                playtime_minutes: 0,
+                playtime_2weeks_minutes: 0,
+                exe_path: None,
+                install_dir: Some(path),
+                hero_url: hero_url.clone(),
+                logo_url: String::new(),
+                cover_url: cover_url.clone(),
+                icon_url: cover_url.clone(),
+                is_favorite: false,
+                tag: "MultiMC".to_string(),
+            });
+        }
+    }
+    games
+}
+
 fn scan_prism_games() -> Vec<Game> {
     let mut games = Vec::new();
     let mut seen = HashSet::new();
@@ -1950,13 +2025,14 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
     games.extend(scan_xbox_games());
     games.extend(scan_roblox_games());
     games.extend(scan_prism_games());
+    games.extend(scan_multimc_games());
     games
 }
 
 pub fn is_external_launcher_source(source: &str) -> bool {
     matches!(
         source,
-        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox" | "roblox" | "prism"
+        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox" | "roblox" | "prism" | "multimc"
     )
 }
 
@@ -1971,6 +2047,7 @@ pub fn is_external_launcher_id(id: &str) -> bool {
         || id.starts_with("xbox_")
         || id.starts_with("roblox_")
         || id.starts_with("prism_")
+        || id.starts_with("multimc_")
 }
 
 pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
@@ -2069,6 +2146,54 @@ pub fn launch_external_launcher_game(
     if source == "recomp" {
         let appid = id.strip_prefix("recomp_").unwrap_or(id);
         return launch_recomp_game(appid, exe_path, &extra_tokens);
+    }
+
+    if source == "multimc" {
+        let instance = id.strip_prefix("multimc_").unwrap_or(id);
+        #[cfg(target_os = "macos")]
+        {
+            Command::new("open")
+                .args(["-a", "MultiMC", "--args", "--launch", instance])
+                .spawn()
+                .map_err(|error| format!("Impossible de lancer l'instance MultiMC ({instance}): {error}"))?;
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if crate::platform::has_tool("multimc") {
+                Command::new("multimc")
+                    .args(["--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer MultiMC ({instance}): {error}"))?;
+                return Ok(());
+            }
+            return Err("MultiMC est détecté, mais la commande multimc est introuvable.".to_string());
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut candidates = Vec::new();
+            if let Some(appdata) = std::env::var_os("APPDATA") {
+                candidates.push(PathBuf::from(appdata).join("MultiMC/MultiMC.exe"));
+            }
+            if let Some(program_files) = std::env::var_os("PROGRAMFILES") {
+                candidates.push(PathBuf::from(program_files).join("MultiMC/MultiMC.exe"));
+            }
+            if let Some(exe) = candidates.into_iter().find(|path| path.is_file()) {
+                Command::new(exe)
+                    .args(["--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer MultiMC ({instance}): {error}"))?;
+                return Ok(());
+            }
+            if crate::platform::has_tool("MultiMC") {
+                Command::new("MultiMC")
+                    .args(["--launch", instance])
+                    .spawn()
+                    .map_err(|error| format!("Impossible de lancer MultiMC ({instance}): {error}"))?;
+                return Ok(());
+            }
+            return Err("MultiMC est détecté, mais son exécutable est introuvable.".to_string());
+        }
     }
 
     if source == "prism" {
@@ -2281,6 +2406,12 @@ mod tests {
     fn test_prism_is_registered_as_external_launcher() {
         assert!(is_external_launcher_source("prism"));
         assert!(is_external_launcher_id("prism_Survie moddé"));
+    }
+
+    #[test]
+    fn test_multimc_is_registered_as_external_launcher() {
+        assert!(is_external_launcher_source("multimc"));
+        assert!(is_external_launcher_id("multimc_survie"));
     }
 
     #[test]
