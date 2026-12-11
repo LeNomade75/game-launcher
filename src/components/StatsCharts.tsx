@@ -1668,7 +1668,7 @@ export function StorageBreakdownDonut({
       .filter((game) => game.size_on_disk > 0)
       .sort((a, b) => b.size_on_disk - a.size_on_disk);
 
-    const allGames = sorted.map((game) => ({
+    const allGames: { label: string; value: number; game?: Game; isFreeSpace: boolean }[] = sorted.map((game) => ({
       label: game.name,
       value: game.size_on_disk,
       game,
