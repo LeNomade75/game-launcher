@@ -115,7 +115,7 @@ const PALETTES: { id: AccentPalette; label: string; sw: string[] }[] = [
 
 const CALM: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
-function CorbelSwitch({
+export function CorbelSwitch({
   on,
   onChange,
   label,
