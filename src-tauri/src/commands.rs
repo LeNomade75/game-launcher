@@ -1840,97 +1840,161 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
 
     let import_dir = json_path.parent().unwrap_or_else(|| Path::new("."));
     let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let existing_library = get_games(app.clone());
-    let mut known_paths: HashSet<String> = existing_library.iter().filter_map(|g| g.exe_path.as_deref()).map(normalized_import_path).collect();
-    let mut known_titles: HashSet<String> = existing_library.iter().map(|g| normalize_game_title(&g.name)).filter(|s| !s.is_empty()).collect();
+    // Only custom_games are eligible for in-place enrichment. The visible library
+    // also contains automatically discovered Steam/storefront entries; those must
+    // not cause a Playnite custom game to be silently discarded.
+    let mut known_paths: HashSet<String> = settings.custom_games.iter()
+        .map(|g| normalized_import_path(&g.exe_path))
+        .collect();
+    let mut known_titles: HashSet<String> = settings.custom_games.iter()
+        .map(|g| normalize_game_title(&g.name))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let discovered_library = get_games(app.clone());
     let mut result = PlayniteImportResult { imported: 0, enriched: 0, skipped_duplicates: 0, skipped_invalid: 0, already_completed: false };
 
     for game in payload.games {
         if !game.is_custom_game || game.name.trim().is_empty() || game.executable_path.trim().is_empty() {
-            result.skipped_invalid += 1; continue;
-        }
-        let raw_exe_path = game.executable_path.trim().to_string();
-        if !Path::new(&raw_exe_path).exists() { result.skipped_invalid += 1; continue; }
-        #[cfg(target_os = "macos")]
-        let (exe_path, process_path) = match resolve_custom_game_import_path(&raw_exe_path) {
-            Ok(paths) => paths,
-            Err(_) => { result.skipped_invalid += 1; continue; }
-        };
-        #[cfg(not(target_os = "macos"))]
-        let (exe_path, process_path) = (raw_exe_path, None);
-        let path_key = normalized_import_path(&exe_path);
-        let title_key = normalize_game_title(&game.name);
-        let suffix = game.id.trim().replace('-', "");
-        let id = format!("playnite_{}", if suffix.is_empty() { now_unix().to_string() } else { suffix });
-        if known_paths.contains(&path_key) || (!title_key.is_empty() && known_titles.contains(&title_key)) {
-            // Prefer an existing stable Playnite identity; otherwise promote the
-            // matching manually-created custom game to the UUID from this export.
-            let existing_index = settings.custom_games.iter().position(|g| g.id == id)
-                .or_else(|| settings.custom_games.iter().position(|g| normalized_import_path(&g.exe_path) == path_key));
-            if let Some(index) = existing_index {
-                let old_id = settings.custom_games[index].id.clone();
-                let mut changed = false;
-                if old_id != id {
-                    migrate_custom_game_id_references(&mut settings, &old_id, &id);
-                    settings.custom_games[index].id = id.clone();
-                    changed = true;
-                }
-                let existing = &mut settings.custom_games[index];
-                if existing.exe_path != exe_path {
-                    existing.exe_path = exe_path.clone();
-                    changed = true;
-                }
-                if existing.process_path != process_path {
-                    existing.process_path = process_path.clone();
-                    changed = true;
-                }
-                if existing.hero_url.as_deref().unwrap_or("").is_empty() {
-                    existing.hero_url = copy_playnite_art(game.background_path.clone(), import_dir, &app_data_dir, &id, "background");
-                    changed |= existing.hero_url.is_some();
-                }
-                if existing.cover_url.as_deref().unwrap_or("").is_empty() {
-                    existing.cover_url = copy_playnite_art(game.cover_path.clone(), import_dir, &app_data_dir, &id, "cover");
-                    changed |= existing.cover_url.is_some();
-                }
-                let minutes = game.playtime_seconds / 60;
-                if minutes > existing.playtime_minutes { existing.playtime_minutes = minutes; changed = true; }
-                if let Some(last) = game.last_activity.as_deref().and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok()).map(|v| v.timestamp().max(0) as u64) {
-                    if last > existing.last_played { existing.last_played = last; changed = true; }
-                }
-                if existing.launch_args.as_deref().unwrap_or("").is_empty() {
-                    existing.launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
-                    changed |= existing.launch_args.is_some();
-                }
-                if existing.working_dir.as_deref().unwrap_or("").is_empty() {
-                    existing.working_dir = game.working_directory.clone().filter(|v| !v.trim().is_empty());
-                    changed |= existing.working_dir.is_some();
-                }
-                if changed { result.enriched += 1; } else { result.skipped_duplicates += 1; }
-            } else { result.skipped_duplicates += 1; }
+            result.skipped_invalid += 1;
             continue;
         }
-        let hero_url = copy_playnite_art(game.background_path, import_dir, &app_data_dir, &id, "background");
-        let cover_url = copy_playnite_art(game.cover_path, import_dir, &app_data_dir, &id, "cover");
-        let last_played = game.last_activity.as_deref().and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok()).map(|v| v.timestamp().max(0) as u64).unwrap_or(0);
-        let launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
-        if let Some(args) = launch_args.clone() { settings.game_launch_args.insert(id.clone(), args); }
-        let install_dir = infer_custom_game_install_dir(&exe_path);
-        settings.custom_games.push(CustomGame {
-            id: id.clone(), name: game.name.trim().to_string(), exe_path, process_path, install_dir, logo_url: None, hero_url, cover_url,
-            last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
-            working_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()),
-            igdb_id: None,
-            igdb_summary: None,
-            igdb_first_release_date: None,
-            igdb_genres: Vec::new(),
-            igdb_platforms: Vec::new(),
-            igdb_developers: Vec::new(),
-            igdb_publishers: Vec::new(),
-            igdb_url: None,
+
+        // Playnite exports paths from the source computer. A path can legitimately
+        // be absent on this computer (different drive letter or install location).
+        // Prefer a same-title local executable/bundle discovered here when possible.
+        let raw_exe_path = game.executable_path.trim().to_string();
+        let title_key = normalize_game_title(&game.name);
+        let matching_discovered = discovered_library.iter().find(|candidate| {
+            candidate.source != "playnite"
+                && candidate.exe_path.as_deref().map(normalized_import_path)
+                    .map(|candidate_path| known_paths.contains(&candidate_path)).unwrap_or(false) == false
+                && normalize_game_title(&candidate.name) == title_key
+                && candidate.exe_path.as_deref().map(|path| Path::new(path).exists()).unwrap_or(false)
         });
+        let resolved_exe = if Path::new(&raw_exe_path).exists() {
+            raw_exe_path.clone()
+        } else if let Some(candidate_path) = matching_discovered.and_then(|candidate| candidate.exe_path.clone()) {
+            candidate_path
+        } else {
+            result.skipped_invalid += 1;
+            continue;
+        };
+
+        #[cfg(target_os = "macos")]
+        let (exe_path, process_path) = match resolve_custom_game_import_path(&resolved_exe) {
+            Ok(paths) => paths,
+            Err(_) => {
+                result.skipped_invalid += 1;
+                continue;
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (exe_path, process_path) = (resolved_exe, None);
+
+        let path_key = normalized_import_path(&exe_path);
+        let suffix = game.id.trim().replace('-', "");
+        let id = format!("playnite_{}", if suffix.is_empty() { now_unix().to_string() } else { suffix });
+
+        // A matching custom game is enriched and promoted to Playnite's stable ID.
+        // An automatically discovered game is copied into custom_games so the imported
+        // Playnite entry becomes independently launchable/manageable as a local game.
+        let existing_custom_index = settings.custom_games.iter().position(|g| g.id == id)
+            .or_else(|| settings.custom_games.iter().position(|g| normalized_import_path(&g.exe_path) == path_key))
+            .or_else(|| {
+                (!title_key.is_empty()).then(|| settings.custom_games.iter().position(|g|
+                    normalize_game_title(&g.name) == title_key
+                )).flatten()
+            });
+
+        let background = copy_playnite_art(game.background_path, import_dir, &app_data_dir, &id, "background");
+        let cover = copy_playnite_art(game.cover_path, import_dir, &app_data_dir, &id, "cover");
+        let launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
+        let working_dir = game.working_directory.clone().filter(|v| !v.trim().is_empty());
+        let last_played = game.last_activity.as_deref()
+            .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+            .map(|v| v.timestamp().max(0) as u64)
+            .unwrap_or(0);
+        let minutes = game.playtime_seconds / 60;
+
+        if let Some(index) = existing_custom_index {
+            let old_id = settings.custom_games[index].id.clone();
+            if old_id != id {
+                migrate_custom_game_id_references(&mut settings, &old_id, &id);
+                settings.custom_games[index].id = id.clone();
+            }
+            let existing = &mut settings.custom_games[index];
+            let mut changed = old_id != id;
+            if existing.exe_path != exe_path {
+                existing.exe_path = exe_path.clone();
+                changed = true;
+            }
+            if existing.process_path != process_path {
+                existing.process_path = process_path.clone();
+                changed = true;
+            }
+            if existing.install_dir.is_none() {
+                existing.install_dir = infer_custom_game_install_dir(&exe_path);
+                changed |= existing.install_dir.is_some();
+            }
+            if existing.hero_url.as_deref().unwrap_or("").is_empty() && background.is_some() {
+                existing.hero_url = background;
+                changed = true;
+            }
+            if existing.cover_url.as_deref().unwrap_or("").is_empty() && cover.is_some() {
+                existing.cover_url = cover;
+                changed = true;
+            }
+            if minutes > existing.playtime_minutes {
+                existing.playtime_minutes = minutes;
+                changed = true;
+            }
+            if last_played > existing.last_played {
+                existing.last_played = last_played;
+                changed = true;
+            }
+            if existing.launch_args.as_deref().unwrap_or("").is_empty() && launch_args.is_some() {
+                existing.launch_args = launch_args.clone();
+                changed = true;
+            }
+            if existing.working_dir.as_deref().unwrap_or("").is_empty() && working_dir.is_some() {
+                existing.working_dir = working_dir.clone();
+                changed = true;
+            }
+            if let Some(args) = launch_args.clone() {
+                settings.game_launch_args.entry(id.clone()).or_insert(args);
+            }
+            if changed { result.enriched += 1; } else { result.skipped_duplicates += 1; }
+        } else {
+            if let Some(args) = launch_args.clone() {
+                settings.game_launch_args.insert(id.clone(), args);
+            }
+            let install_dir = working_dir.clone().or_else(|| infer_custom_game_install_dir(&exe_path));
+            settings.custom_games.push(CustomGame {
+                id: id.clone(),
+                name: game.name.trim().to_string(),
+                exe_path: exe_path.clone(),
+                process_path,
+                install_dir,
+                logo_url: None,
+                hero_url: background,
+                cover_url: cover,
+                last_played,
+                playtime_minutes: minutes,
+                launch_args,
+                working_dir,
+                igdb_id: None,
+                igdb_summary: None,
+                igdb_first_release_date: None,
+                igdb_genres: Vec::new(),
+                igdb_platforms: Vec::new(),
+                igdb_developers: Vec::new(),
+                igdb_publishers: Vec::new(),
+                igdb_url: None,
+            });
+            result.imported += 1;
+        }
         known_paths.insert(path_key);
         if !title_key.is_empty() { known_titles.insert(title_key); }
-        result.imported += 1;
     }
     // Keep the one-time action available if some entries could not be imported (for example,
     // because their executable path no longer exists on this machine).
