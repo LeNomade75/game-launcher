@@ -218,6 +218,7 @@ export interface AppSettings {
   right_list_count: number;
   glass_intensity: GlassIntensity;
   hero_vignette: HeroVignette;
+  shuffle_hero_on_reselect: boolean;
   reduced_motion: boolean;
   default_sort: LibrarySortMode;
   hide_unplayed_quick: boolean;
