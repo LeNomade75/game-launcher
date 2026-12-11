@@ -1,3 +1,4 @@
+use sha1::Digest;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1905,6 +1906,179 @@ pub async fn get_hd_backdrop(appid: String) -> Option<String> {
     }
     resolved
 }
+
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PrismInstalledMod {
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub title: String,
+    pub description: Option<String>,
+    pub icon_url: Option<String>,
+    pub project_url: Option<String>,
+    pub version: Option<String>,
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PrismInstanceDetails {
+    pub size_on_disk: u64,
+    pub minecraft_version: Option<String>,
+    pub mod_loader: Option<String>,
+    pub mods: Vec<PrismInstalledMod>,
+    pub modrinth_matched: usize,
+}
+
+fn prism_loader_metadata(instance_dir: &Path) -> (Option<String>, Option<String>) {
+    let pack_path = instance_dir.join("mmc-pack.json");
+    let Ok(raw) = fs::read_to_string(pack_path) else {
+        return (None, None);
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return (None, None);
+    };
+    let mut minecraft = None;
+    let mut loader = None;
+    if let Some(components) = json.get("components").and_then(|v| v.as_array()) {
+        for component in components {
+            let uid = component.get("uid").and_then(|v| v.as_str()).unwrap_or("");
+            let version = component.get("version")
+                .or_else(|| component.get("cachedVersion"))
+                .and_then(|v| v.as_str()).unwrap_or("");
+            if uid == "net.minecraft" {
+                if !version.is_empty() { minecraft = Some(version.to_string()); }
+            } else {
+                let name = if uid.contains("fabric-loader") { Some("Fabric") }
+                    else if uid.contains("neoforge") { Some("NeoForge") }
+                    else if uid.contains("forge") { Some("Forge") }
+                    else if uid.contains("quilt-loader") { Some("Quilt") }
+                    else if uid.contains("liteloader") { Some("LiteLoader") }
+                    else { None };
+                if let Some(name) = name {
+                    loader = Some(if version.is_empty() { name.to_string() } else { format!("{name} {version}") });
+                }
+            }
+        }
+    }
+    (minecraft, loader)
+}
+
+fn prism_mods_dir(instance_dir: &Path) -> PathBuf {
+    let game_dir = [instance_dir.join("minecraft"), instance_dir.join(".minecraft")]
+        .into_iter().find(|p| p.is_dir()).unwrap_or_else(|| instance_dir.to_path_buf());
+    let mods = game_dir.join("mods");
+    if mods.is_dir() { mods } else { instance_dir.join("mods") }
+}
+
+#[tauri::command]
+pub async fn get_prism_instance_details(game_id: String) -> Option<PrismInstanceDetails> {
+    let game = scan_other_launcher_games().into_iter()
+        .find(|game| game.id == game_id && game.source == "prism")?;
+    let instance_dir = PathBuf::from(game.install_dir.as_deref()?);
+    if !instance_dir.is_dir() { return None; }
+
+    let (minecraft_version, mod_loader) = prism_loader_metadata(&instance_dir);
+    let mods_dir = prism_mods_dir(&instance_dir);
+    let mut local_mods: Vec<(String, u64, String)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&mods_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() || !path.extension().and_then(|v| v.to_str())
+                .map(|v| v.eq_ignore_ascii_case("jar")).unwrap_or(false) {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else { continue };
+            let size = bytes.len() as u64;
+            let hash = format!("{:x}", sha1::Sha1::digest(&bytes));
+            let file_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            local_mods.push((file_name, size, hash));
+        }
+    }
+    local_mods.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+
+    let mut version_by_hash: HashMap<String, (String, Option<String>)> = HashMap::new();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("GameLauncher/2.0.0 (https://github.com/LeNomade75/game-launcher)")
+        .build().ok();
+
+    if let Some(client) = client.as_ref() {
+        let hashes: Vec<String> = local_mods.iter().map(|item| item.2.clone()).collect();
+        for batch in hashes.chunks(100) {
+            if batch.is_empty() { continue; }
+            let response = client.post("https://api.modrinth.com/v2/version_files")
+                .json(&serde_json::json!({ "hashes": batch, "algorithm": "sha1" }))
+                .send().await;
+            let Ok(response) = response else { continue };
+            if !response.status().is_success() { continue; }
+            let Ok(value) = response.json::<serde_json::Value>().await else { continue };
+            if let Some(map) = value.as_object() {
+                for (hash, version) in map {
+                    let Some(project_id) = version.get("project_id").and_then(|v| v.as_str()) else { continue };
+                    let version_number = version.get("version_number").and_then(|v| v.as_str()).map(str::to_string);
+                    version_by_hash.insert(hash.clone(), (project_id.to_string(), version_number));
+                }
+            }
+        }
+    }
+
+    let mut projects: HashMap<String, (String, Option<String>, Option<String>, Option<String>)> = HashMap::new();
+    if let Some(client) = client.as_ref() {
+        let mut ids: Vec<String> = version_by_hash.values().map(|v| v.0.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        if !ids.is_empty() {
+            if let Ok(ids_json) = serde_json::to_string(&ids) {
+                if let Ok(response) = client.get("https://api.modrinth.com/v2/projects")
+                    .query(&[("ids", ids_json)])
+                    .send().await {
+                    if response.status().is_success() {
+                        if let Ok(value) = response.json::<serde_json::Value>().await {
+                            if let Some(items) = value.as_array() {
+                                for project in items {
+                                    let Some(id) = project.get("id").and_then(|v| v.as_str()) else { continue };
+                                    let title = project.get("title").and_then(|v| v.as_str()).unwrap_or(id).to_string();
+                                    let description = project.get("description").and_then(|v| v.as_str()).map(str::to_string);
+                                    let icon = project.get("icon_url").and_then(|v| v.as_str()).map(str::to_string);
+                                    let slug = project.get("slug").and_then(|v| v.as_str()).map(str::to_string);
+                                    projects.insert(id.to_string(), (title, description, icon, slug));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut mods = Vec::with_capacity(local_mods.len());
+    let mut modrinth_matched = 0usize;
+    for (file_name, size_bytes, hash) in local_mods {
+        let lookup = version_by_hash.get(&hash);
+        let project_id = lookup.map(|v| v.0.clone());
+        let version = lookup.and_then(|v| v.1.clone());
+        let metadata = project_id.as_ref().and_then(|id| projects.get(id));
+        if metadata.is_some() { modrinth_matched += 1; }
+        let fallback = Path::new(&file_name).file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let (title, description, icon_url, project_url) = if let Some((title, description, icon, slug)) = metadata {
+            (title.clone(), description.clone(), icon.clone(), slug.as_ref().map(|s| format!("https://modrinth.com/mod/{s}")))
+        } else {
+            (fallback, None, None, None)
+        };
+        mods.push(PrismInstalledMod {
+            file_name, size_bytes, title, description, icon_url, project_url, version, project_id,
+        });
+    }
+
+    Some(PrismInstanceDetails {
+        size_on_disk: game.size_on_disk,
+        minecraft_version,
+        mod_loader,
+        mods,
+        modrinth_matched,
+    })
+}
+
 
 static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<String, GameDetails>>> = OnceLock::new();
 
