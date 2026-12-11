@@ -169,26 +169,21 @@ pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Returns the release date as ISO `YYYY-MM-DD`; the UI formats it in the
+/// user's language.
 fn format_epic_release_date(raw: &str) -> String {
     let date_part = raw.trim().get(..10).unwrap_or("");
     let mut parts = date_part.split('-');
     let (Some(y), Some(m), Some(d)) = (parts.next(), parts.next(), parts.next()) else {
         return String::new();
     };
-    let Ok(month_num) = m.parse::<usize>() else {
+    let (Ok(year), Ok(month), Ok(day)) = (y.parse::<u32>(), m.parse::<u32>(), d.parse::<u32>()) else {
         return String::new();
     };
-    let Ok(day_num) = d.parse::<u32>() else {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return String::new();
-    };
-    const MONTHS_FR: &[&str] = &[
-        "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
-        "déc.",
-    ];
-    let Some(month_label) = month_num.checked_sub(1).and_then(|i| MONTHS_FR.get(i)) else {
-        return String::new();
-    };
-    format!("{day_num} {month_label} {y}")
+    }
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 fn pick_key_image(images: &[RawCatalogKeyImage], priorities: &[&str]) -> String {
@@ -525,6 +520,8 @@ fn load_launcher_installed_fallback(
             let install_loc = entry.install_location.trim().replace('/', "\\");
             #[cfg(target_os = "macos")]
             let install_loc = entry.install_location.trim().to_string();
+            #[cfg(not(target_os = "windows"))]
+            let install_loc = entry.install_location.trim().to_string();
             if app_name.is_empty()
                 || ns.eq_ignore_ascii_case("ue")
                 || install_loc.is_empty()
@@ -578,6 +575,17 @@ fn load_launcher_installed_fallback(
 }
 
 pub fn scan_epic_games() -> Vec<Game> {
+    let mut games = scan_epic_launcher_games();
+    let known: HashSet<String> = games.iter().map(|g| g.id.clone()).collect();
+    games.extend(
+        scan_legendary_games()
+            .into_iter()
+            .filter(|g| !known.contains(&g.id)),
+    );
+    games
+}
+
+fn scan_epic_launcher_games() -> Vec<Game> {
     #[cfg(target_os = "linux")]
     if detect_epic_data_path().is_none() {
         let mut games = scan_native_linux_games();
@@ -590,10 +598,13 @@ pub fn scan_epic_games() -> Vec<Game> {
         return games;
     }
     let mut games = Vec::new();
-    let mut catalog = HashMap::new();
+    let data_path = detect_epic_data_path();
+    let catalog = data_path
+        .as_deref()
+        .map(load_epic_catalog)
+        .unwrap_or_default();
 
-    if let Some(data_path) = detect_epic_data_path() {
-        catalog = load_epic_catalog(&data_path);
+    if let Some(data_path) = data_path {
         let manifests_dir = data_path.join("Manifests");
         if let Ok(entries) = fs::read_dir(&manifests_dir) {
             let mut manifests = Vec::new();
@@ -770,7 +781,145 @@ fn scan_native_linux_games() -> Vec<Game> {
 }
 
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+/// Data dir of the native Epic Games Launcher for Linux (AppImage).
+#[cfg(target_os = "linux")]
+pub fn native_linux_dir() -> Option<PathBuf> {
+    let dir = crate::platform::xdg_data_home()?.join("com.epicgames.eglv2");
+    dir.join("installations.jsonl").is_file().then_some(dir)
+}
+
+/// Games installed by the native Linux launcher. `installations.jsonl` is an
+/// append-only log: the last record per installation wins.
+#[cfg(target_os = "linux")]
+fn scan_native_linux_games() -> Vec<Game> {
+    let Some(dir) = native_linux_dir() else {
+        return Vec::new();
+    };
+    let Ok(raw) = fs::read_to_string(dir.join("installations.jsonl")) else {
+        return Vec::new();
+    };
+    let mut latest: Vec<(String, serde_json::Value)> = Vec::new();
+    for line in raw.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(id) = v.get("installationId").and_then(|x| x.as_str()) else {
+            continue;
+        };
+        match latest.iter_mut().find(|(k, _)| k == id) {
+            Some(slot) => slot.1 = v,
+            None => latest.push((id.to_string(), v)),
+        }
+    }
+
+    let cache = dir.join("cache/prod");
+    let catalog = fs::read(cache.join("catalog-cache.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("items").and_then(|i| i.as_object()).cloned())
+        .map(|items| {
+            let list: Vec<serde_json::Value> = items
+                .into_values()
+                .filter_map(|i| i.get("item").cloned())
+                .collect();
+            parse_epic_catalog_json(&serde_json::to_vec(&list).unwrap_or_default())
+        })
+        .unwrap_or_default();
+    let mut titles: HashMap<String, String> = HashMap::new();
+    if let Ok(accounts) = fs::read_dir(cache.join("account")) {
+        for acc in accounts.flatten() {
+            let Ok(b) = fs::read(acc.path().join("library-cache.json")) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else {
+                continue;
+            };
+            for it in v.get("items").and_then(|i| i.as_array()).into_iter().flatten() {
+                if let (Some(app), Some(t)) = (
+                    it.pointer("/appId/appName").and_then(|x| x.as_str()),
+                    it.get("title").and_then(|x| x.as_str()),
+                ) {
+                    titles.insert(app.to_string(), t.to_string());
+                }
+            }
+        }
+    }
+
+    let product_art = fs::read(cache.join("product-art-cache.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("entries").cloned());
+
+    let text = |v: &serde_json::Value, k: &str| {
+        v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
+    };
+    let mut games = Vec::new();
+    for (id, v) in latest.iter().map(|(k, v)| (k.as_str(), v)) {
+        let (install, app, namespace, item_id) = (
+            text(v, "dir"),
+            text(v, "artifactId"),
+            text(v, "namespace"),
+            text(v, "itemId"),
+        );
+        let complete = v.get("complete").and_then(|x| x.as_bool()).unwrap_or(false);
+        let has_version = !text(v, "version").is_empty();
+        if app.is_empty() || install.is_empty() || !(complete || has_version) {
+            continue;
+        }
+        if !Path::new(&install).exists() {
+            continue;
+        }
+        let size = fs::read(dir.join("cache/manifest-summaries").join(format!("{id}.json")))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|s| s.get("installSize").and_then(|x| x.as_u64()))
+            .unwrap_or(0);
+        let launch = text(v, "launchExecutable");
+        let exe = (!launch.is_empty())
+            .then(|| Path::new(&install).join(launch).to_string_lossy().to_string())
+            .filter(|p| Path::new(p).exists());
+        let cat = catalog
+            .get(&item_id)
+            .or_else(|| catalog.get(&item_id.to_ascii_lowercase()));
+        let name = titles.get(&app).cloned().unwrap_or_else(|| app.clone());
+        let art = product_art.as_ref().and_then(|e| {
+            let slug: String = name
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_lowercase())
+                .collect();
+            e.as_object()?
+                .iter()
+                .find(|(k, _)| k.rsplit(':').next().map(|s| s.replace('-', "")) == Some(slug.clone()))
+                .and_then(|(_, v)| v.get("art").cloned())
+        });
+        let art_url = |k: &str| art.as_ref().and_then(|a| a.get(k)).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let pick = |c: Option<&String>, fallback: String| match c {
+            Some(c) if !c.is_empty() => c.clone(),
+            _ => fallback,
+        };
+        games.push(Game {
+            id: format!("epic_{app}"),
+            appid: Some(format!("{namespace}:{item_id}:{app}")),
+            name,
+            source: "epic".to_string(),
+            size_on_disk: size,
+            last_played: 0,
+            playtime_minutes: 0,
+            playtime_2weeks_minutes: 0,
+            exe_path: exe,
+            install_dir: Some(install),
+            hero_url: pick(cat.map(|c| &c.hero_url), art_url("landscapeUrl")),
+            logo_url: pick(cat.map(|c| &c.logo_url), art_url("logoUrl")),
+            cover_url: pick(cat.map(|c| &c.cover_url), art_url("portraitUrl")),
+            icon_url: pick(cat.map(|c| &c.icon_url), art_url("portraitUrl")),
+            is_favorite: false,
+            tag: "Epic".to_string(),
+        });
+    }
+    games
+}
+
 pub fn epic_launch_uri(appid: &str) -> String {
     let encoded = appid.trim().replace(':', "%3A");
     format!("com.epicgames.launcher://apps/{encoded}?action=launch&silent=true")
@@ -960,9 +1109,346 @@ pub fn get_epic_game_details(appid: &str) -> Option<GameDetails> {
     None
 }
 
+/* -------------------------------------------------------------------------
+   Linux: Epic Games through Heroic Games Launcher / Legendary
+   -------------------------------------------------------------------------
+   There is no native Epic Games Launcher on Linux. Heroic (native or Flatpak)
+   and the standalone `legendary` CLI both keep Legendary's data layout:
+     <config>/installed.json          installed games
+     <config>/metadata/<app>.json      catalog item (art, description, ids)
+   Heroic also records playtime in heroic/store/timestamp.json.
+*/
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegendaryOrigin {
+    HeroicNative,
+    HeroicFlatpak,
+    Legendary,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone)]
+pub struct LegendarySource {
+    pub origin: LegendaryOrigin,
+    /// Legendary config dir (contains installed.json).
+    pub config_dir: PathBuf,
+    /// Heroic config root (contains store/timestamp.json), if any.
+    pub heroic_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct LegendaryInstalled {
+    pub app_name: String,
+    pub title: String,
+    pub install_path: String,
+    pub executable: String,
+    pub launch_parameters: String,
+    pub install_size: u64,
+    pub is_dlc: bool,
+    pub can_run_offline: bool,
+    pub platform: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct LegendaryMetadataFile {
+    app_name: String,
+    metadata: serde_json::Value,
+}
+
+#[cfg(target_os = "linux")]
+pub fn legendary_sources() -> Vec<LegendarySource> {
+    let mut out = Vec::new();
+    let config = crate::platform::xdg_config_home();
+    let home = crate::platform::home_dir();
+
+    if let Some(cfg) = config.as_ref() {
+        let heroic = cfg.join("heroic");
+        out.push(LegendarySource {
+            origin: LegendaryOrigin::HeroicNative,
+            config_dir: heroic.join("legendaryConfig").join("legendary"),
+            heroic_dir: Some(heroic),
+        });
+    }
+    if let Some(h) = home.as_ref() {
+        let heroic = h.join(".var/app/com.heroicgameslauncher.hgl/config/heroic");
+        out.push(LegendarySource {
+            origin: LegendaryOrigin::HeroicFlatpak,
+            config_dir: heroic.join("legendaryConfig").join("legendary"),
+            heroic_dir: Some(heroic),
+        });
+    }
+    let standalone = std::env::var_os("LEGENDARY_CONFIG_PATH")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| config.as_ref().map(|c| c.join("legendary")));
+    if let Some(dir) = standalone {
+        out.push(LegendarySource {
+            origin: LegendaryOrigin::Legendary,
+            config_dir: dir,
+            heroic_dir: None,
+        });
+    }
+    out.retain(|s| s.config_dir.join("installed.json").is_file());
+    out
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn legendary_sources() -> Vec<LegendarySource> {
+    Vec::new()
+}
+
+pub fn parse_legendary_installed(raw: &str) -> Vec<LegendaryInstalled> {
+    let Ok(map) = serde_json::from_str::<HashMap<String, LegendaryInstalled>>(raw) else {
+        return Vec::new();
+    };
+    let mut games: Vec<LegendaryInstalled> = map
+        .into_iter()
+        .map(|(key, mut g)| {
+            if g.app_name.trim().is_empty() {
+                g.app_name = key;
+            }
+            g
+        })
+        .filter(|g| !g.is_dlc && !g.app_name.trim().is_empty() && !g.install_path.trim().is_empty())
+        .collect();
+    games.sort_by(|a, b| a.app_name.cmp(&b.app_name));
+    games
+}
+
+/// Heroic playtime store: `{ "<appName>": { "lastPlayed": ISO, "totalPlayed": minutes } }`.
+pub fn parse_heroic_timestamps(raw: &str) -> HashMap<String, (u64, u64)> {
+    let mut out = HashMap::new();
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return out;
+    };
+    for (app, v) in map {
+        let last = v
+            .get("lastPlayed")
+            .and_then(|x| x.as_str())
+            .and_then(crate::platform::parse_iso8601_secs)
+            .unwrap_or(0);
+        let total = v
+            .get("totalPlayed")
+            .and_then(|x| x.as_f64())
+            .map(|m| m.max(0.0) as u64)
+            .unwrap_or(0);
+        out.insert(app, (last, total));
+    }
+    out
+}
+
+/// Reads Legendary's per-game catalog metadata into the same catalog map the
+/// Windows launcher cache produces (keyed by catalog item id and `app:<name>`).
+fn load_legendary_catalog(config_dir: &Path) -> (HashMap<String, EpicCatalogEntry>, HashMap<String, (String, String)>) {
+    let mut items = Vec::new();
+    // app_name -> (namespace, catalog item id)
+    let mut ids = HashMap::new();
+    if let Ok(entries) = fs::read_dir(config_dir.join("metadata")) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(raw) = fs::read(&p) else { continue };
+            let Ok(file) = serde_json::from_slice::<LegendaryMetadataFile>(&raw) else {
+                continue;
+            };
+            let meta = file.metadata;
+            let ns = meta.get("namespace").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let id = meta.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if !file.app_name.is_empty() && !id.is_empty() {
+                ids.insert(file.app_name.clone(), (ns, id));
+            }
+            items.push(meta);
+        }
+    }
+    let raw = serde_json::to_vec(&serde_json::Value::Array(items)).unwrap_or_default();
+    (parse_epic_catalog_json(&raw), ids)
+}
+
+pub fn build_legendary_games(
+    installed: &[LegendaryInstalled],
+    catalog: &HashMap<String, EpicCatalogEntry>,
+    ids: &HashMap<String, (String, String)>,
+    playtime: &HashMap<String, (u64, u64)>,
+    verify_disk: bool,
+) -> Vec<Game> {
+    let mut out = Vec::new();
+    for g in installed {
+        let app_name = g.app_name.trim().to_string();
+        let install_dir = g.install_path.trim().to_string();
+        if verify_disk && !Path::new(&install_dir).exists() {
+            continue;
+        }
+        let (ns, item_id) = ids.get(&app_name).cloned().unwrap_or_default();
+        if ns.eq_ignore_ascii_case("ue") {
+            continue;
+        }
+        let cat = catalog
+            .get(&item_id)
+            .or_else(|| catalog.get(&format!("app:{app_name}")))
+            .or_else(|| catalog.get(&format!("app:{}", app_name.to_ascii_lowercase())));
+        let exe = g.executable.trim().trim_start_matches(['/', '\\']).replace('\\', "/");
+        let exe_path = if exe.is_empty() {
+            None
+        } else {
+            Some(Path::new(&install_dir).join(exe).to_string_lossy().to_string())
+        };
+        let (last_played, minutes) = playtime.get(&app_name).copied().unwrap_or((0, 0));
+        let name = if g.title.trim().is_empty() {
+            app_name.clone()
+        } else {
+            g.title.trim().to_string()
+        };
+        out.push(Game {
+            id: format!("epic_{app_name}"),
+            appid: Some(if item_id.is_empty() {
+                format!("epic_{app_name}")
+            } else {
+                format!("{ns}:{item_id}:{app_name}")
+            }),
+            name,
+            source: "epic".to_string(),
+            size_on_disk: g.install_size,
+            last_played,
+            playtime_minutes: minutes,
+            playtime_2weeks_minutes: 0,
+            exe_path,
+            install_dir: Some(install_dir),
+            hero_url: cat.map(|c| c.hero_url.clone()).unwrap_or_default(),
+            logo_url: cat.map(|c| c.logo_url.clone()).unwrap_or_default(),
+            cover_url: cat.map(|c| c.cover_url.clone()).unwrap_or_default(),
+            icon_url: cat.map(|c| c.icon_url.clone()).unwrap_or_default(),
+            is_favorite: false,
+            tag: "Epic".to_string(),
+        });
+    }
+    out
+}
+
+fn read_heroic_playtime(src: &LegendarySource) -> HashMap<String, (u64, u64)> {
+    src.heroic_dir
+        .as_ref()
+        .and_then(|d| fs::read_to_string(d.join("store").join("timestamp.json")).ok())
+        .map(|raw| parse_heroic_timestamps(&raw))
+        .unwrap_or_default()
+}
+
+/// Epic games installed through Heroic / Legendary (Linux only).
+pub fn scan_legendary_games() -> Vec<Game> {
+    let mut out: Vec<Game> = Vec::new();
+    let mut seen = HashSet::new();
+    for src in legendary_sources() {
+        let Ok(raw) = fs::read_to_string(src.config_dir.join("installed.json")) else {
+            continue;
+        };
+        let installed = parse_legendary_installed(&raw);
+        let (catalog, ids) = load_legendary_catalog(&src.config_dir);
+        let playtime = read_heroic_playtime(&src);
+        for g in build_legendary_games(&installed, &catalog, &ids, &playtime, true) {
+            if seen.insert(g.id.clone()) {
+                out.push(g);
+            }
+        }
+    }
+    out
+}
+
+/// Which Legendary-based launcher installed this game, if any.
+pub fn find_legendary_install(game_id: &str) -> Option<(LegendarySource, LegendaryInstalled)> {
+    let app = game_id.strip_prefix("epic_").unwrap_or(game_id);
+    for src in legendary_sources() {
+        let Ok(raw) = fs::read_to_string(src.config_dir.join("installed.json")) else {
+            continue;
+        };
+        if let Some(g) = parse_legendary_installed(&raw)
+            .into_iter()
+            .find(|g| g.app_name == app)
+        {
+            return Some((src, g));
+        }
+    }
+    None
+}
+
+/// Launches an Epic game on Linux through the launcher that installed it.
+/// Returns None when the game is not managed by Heroic / Legendary.
+pub fn launch_legendary_game(game_id: &str, extra_args: Option<&str>) -> Option<Result<(), String>> {
+    let (src, game) = find_legendary_install(game_id)?;
+    let app = game.app_name.clone();
+    let result = match src.origin {
+        LegendaryOrigin::HeroicNative | LegendaryOrigin::HeroicFlatpak => {
+            // Heroic registers the heroic:// scheme for both native and Flatpak installs.
+            let uri = format!("heroic://launch?appName={app}&runner=legendary");
+            crate::platform::open_uri(&uri)
+                .map_err(|e| format!("Heroic launch failed ({uri}): {e}"))
+        }
+        LegendaryOrigin::Legendary => {
+            let mut cmd = std::process::Command::new("legendary");
+            cmd.args(["launch", &app]);
+            if let Some(extra) = extra_args {
+                cmd.args(extra.split_whitespace());
+            }
+            cmd.spawn()
+                .map(|_| ())
+                .map_err(|e| format!("legendary launch {app} failed: {e}"))
+        }
+    };
+    Some(result)
+}
+
+/// Store details for a Heroic / Legendary game.
+pub fn get_legendary_game_details(appid: &str) -> Option<GameDetails> {
+    for src in legendary_sources() {
+        let (catalog, _) = load_legendary_catalog(&src.config_dir);
+        if let Some(d) = build_epic_game_details(appid, &catalog) {
+            return Some(d);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_legendary_installed_and_build_games() {
+        let raw = r#"{
+            "Fortnite": {"app_name": "Fortnite", "title": "Fortnite", "install_path": "/games/Fortnite",
+                "executable": "FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe",
+                "install_size": 100, "is_dlc": false, "platform": "Windows"},
+            "SomeDlc": {"app_name": "SomeDlc", "title": "DLC", "install_path": "/games/Dlc", "is_dlc": true}
+        }"#;
+        let installed = parse_legendary_installed(raw);
+        assert_eq!(installed.len(), 1);
+        let mut ids = HashMap::new();
+        ids.insert("Fortnite".to_string(), ("fn".to_string(), "4fe75bbc".to_string()));
+        let mut playtime = HashMap::new();
+        playtime.insert("Fortnite".to_string(), (1_700_000_000u64, 90u64));
+        let games = build_legendary_games(&installed, &HashMap::new(), &ids, &playtime, false);
+        assert_eq!(games.len(), 1);
+        let g = &games[0];
+        assert_eq!(g.id, "epic_Fortnite");
+        assert_eq!(g.appid.as_deref(), Some("fn:4fe75bbc:Fortnite"));
+        assert_eq!(g.playtime_minutes, 90);
+        assert_eq!(g.last_played, 1_700_000_000);
+        // Compared as paths: PathBuf::join uses `\` on Windows.
+        assert_eq!(
+            g.exe_path.as_deref().map(Path::new),
+            Some(Path::new("/games/Fortnite/FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe"))
+        );
+    }
+
+    #[test]
+    fn test_parse_heroic_timestamps() {
+        let raw = r#"{"Fortnite": {"firstPlayed": "2024-01-01T00:00:00.000Z", "lastPlayed": "2024-03-01T12:00:00.000Z", "totalPlayed": 125}}"#;
+        let map = parse_heroic_timestamps(raw);
+        assert_eq!(map.get("Fortnite"), Some(&(1_709_294_400, 125)));
+    }
 
     #[test]
     fn test_decode_base64() {
@@ -1080,7 +1566,7 @@ mod tests {
             build_epic_game_details("fn:4fe75bbc:Fortnite", &catalog).expect("details");
         assert_eq!(details.short_description, "Battle Royale & Zero Build");
         assert_eq!(details.developers, vec!["Epic Games"]);
-        assert_eq!(details.release_date, "11 sept. 2014");
+        assert_eq!(details.release_date, "2014-09-11");
         assert_eq!(details.screenshots, vec!["https://cdn.epic.test/wide.jpg"]);
     }
 
