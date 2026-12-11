@@ -626,6 +626,24 @@ pub fn native_linux_dir() -> Option<PathBuf> {
     dir.join("installations.jsonl").is_file().then_some(dir)
 }
 
+#[cfg(target_os = "linux")]
+fn latest_native_install_records(raw: &str) -> Vec<(String, serde_json::Value)> {
+    let mut latest: Vec<(String, serde_json::Value)> = Vec::new();
+    for line in raw.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(id) = value.get("installationId").and_then(|item| item.as_str()) else {
+            continue;
+        };
+        match latest.iter_mut().find(|(existing, _)| existing == id) {
+            Some(slot) => slot.1 = value,
+            None => latest.push((id.to_string(), value)),
+        }
+    }
+    latest
+}
+
 /// Games installed by the native Linux launcher. `installations.jsonl` is an
 /// append-only log: the last record per installation wins.
 #[cfg(target_os = "linux")]
@@ -636,19 +654,7 @@ fn scan_native_linux_games() -> Vec<Game> {
     let Ok(raw) = fs::read_to_string(dir.join("installations.jsonl")) else {
         return Vec::new();
     };
-    let mut latest: Vec<(String, serde_json::Value)> = Vec::new();
-    for line in raw.lines() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        let Some(id) = v.get("installationId").and_then(|x| x.as_str()) else {
-            continue;
-        };
-        match latest.iter_mut().find(|(k, _)| k == id) {
-            Some(slot) => slot.1 = v,
-            None => latest.push((id.to_string(), v)),
-        }
-    }
+    let latest = latest_native_install_records(&raw);
 
     let cache = dir.join("cache/prod");
     let catalog = fs::read(cache.join("catalog-cache.json"))
@@ -1082,6 +1088,22 @@ mod tests {
         let entry = parsed.installation_list.first().expect("installation");
         assert_eq!(entry.install_location, "/Games/Example");
         assert_eq!(entry.app_name, "example_game");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_native_epic_install_log_uses_latest_record_per_installation() {
+        let raw = concat!(
+            "{\"installationId\":\"install-1\",\"version\":\"1\"}\n",
+            "not-json\n",
+            "{\"installationId\":\"install-2\",\"version\":\"1\"}\n",
+            "{\"installationId\":\"install-1\",\"version\":\"2\"}\n"
+        );
+        let records = latest_native_install_records(raw);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].0, "install-1");
+        assert_eq!(records[0].1["version"], "2");
+        assert_eq!(records[1].0, "install-2");
     }
 
     #[test]
