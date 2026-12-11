@@ -314,6 +314,9 @@ export function LibraryGrid({
                   <button
                     key={f.id}
                     type="button"
+                    data-pad-library-filter
+                    aria-pressed={active}
+                    data-pad-default={f.id === "all" ? "true" : undefined}
                     onClick={() => setFilter(f.id)}
                     className={`relative z-[1] h-7 px-3.5 rounded-full text-xs font-semibold transition-colors ${
                       active ? "text-zinc-950" : "text-white/60 hover:text-white"
