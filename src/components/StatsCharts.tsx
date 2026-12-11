@@ -256,6 +256,7 @@ export function ActivityKpiGrid({
       en: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
       es: ["Dom.", "Lun.", "Mar.", "Mié.", "Jue.", "Vie.", "Sáb."],
       de: ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."],
+      pl: ["Ndz.", "Pon.", "Wt.", "Śr.", "Czw.", "Pt.", "Sob."],
     };
     const weekdays = weekdaysByLang[lang];
     return series7.map((_, idx) => {
@@ -1483,12 +1484,14 @@ const WEEKDAY_LABELS_BY_LANG = {
   en: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
   es: ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"],
   de: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+  pl: ["Pon", "Wt", "Śr", "Czw", "Pt", "Sob", "Ndz"],
 };
 const DAYPART_LABELS_BY_LANG = {
   fr: ["00h – 08h", "08h – 12h", "12h – 18h", "18h – 00h"],
   en: ["00:00 – 08:00", "08:00 – 12:00", "12:00 – 18:00", "18:00 – 00:00"],
   es: ["00h – 08h", "08h – 12h", "12h – 18h", "18h – 00h"],
   de: ["00 – 08 Uhr", "08 – 12 Uhr", "12 – 18 Uhr", "18 – 00 Uhr"],
+  pl: ["00:00 – 08:00", "08:00 – 12:00", "12:00 – 18:00", "18:00 – 00:00"],
 };
 
 export function PlaytimeByHourHeatmap({
@@ -2001,12 +2004,14 @@ const WRAPPED_DAY_NAMES_BY_LANG = {
   en: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
   es: ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"],
   de: ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
+  pl: ["Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela"],
 };
 const WRAPPED_SLOT_NAMES_BY_LANG = {
   fr: ["Nuit (0h-8h)", "Matin (8h-12h)", "Après-midi", "Soirée"],
   en: ["Night (12am-8am)", "Morning (8am-12pm)", "Afternoon", "Evening"],
   es: ["Noche (0h-8h)", "Mañana (8h-12h)", "Tarde", "Noche"],
   de: ["Nacht (0-8 Uhr)", "Morgen (8-12 Uhr)", "Nachmittag", "Abend"],
+  pl: ["Noc (00:00-08:00)", "Rano (08:00-12:00)", "Popołudnie", "Wieczór"],
 };
 
 function monthKeyOffset(offsetMonths: number, locale: string): { ym: string; label: string } {
