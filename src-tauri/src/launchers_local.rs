@@ -2308,8 +2308,16 @@ pub fn scan_prism_games() -> Vec<Game> {
     games
 }
 
-
 pub fn scan_other_launcher_games() -> Vec<Game> {
+    scan_other_launcher_games_internal(true)
+}
+
+/// Scan non-plugin launchers while leaving Prism to the optional plugin list.
+pub fn scan_other_launcher_games_without_prism() -> Vec<Game> {
+    scan_other_launcher_games_internal(false)
+}
+
+fn scan_other_launcher_games_internal(include_prism: bool) -> Vec<Game> {
     let mut games = Vec::new();
     games.extend(scan_riot_games());
     games.extend(scan_battlenet_games());
@@ -2320,7 +2328,9 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
     games.extend(scan_recomp_games());
     games.extend(scan_xbox_games());
     games.extend(scan_roblox_games());
-    games.extend(scan_prism_games());
+    if include_prism {
+        games.extend(scan_prism_games());
+    }
     games.extend(scan_multimc_games());
     games.extend(scan_atlauncher_games());
 
@@ -2338,6 +2348,7 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
     });
     games
 }
+
 
 pub fn is_external_launcher_source(source: &str) -> bool {
     matches!(
