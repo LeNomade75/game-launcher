@@ -2032,7 +2032,7 @@ pub async fn get_hd_backdrop(appid: String) -> Option<String> {
     };
     if let Some(ref val) = resolved {
         if let Ok(mut guard) = cache.lock() {
-            guard.insert(cache_key, val.clone());
+            guard.insert(key, val.clone());
         }
     }
     resolved
