@@ -1,5 +1,5 @@
-//! Optional plugins. Each plugin is off by default and adds extra games to the
-//! library once the user enables it in Settings → Plugins.
+//! Optional plugins add extra games to the library when enabled in Settings → Plugins.
+//! Prism Launcher is enabled by default; CurseForge and Modrinth are opt-in.
 //!
 //! Minecraft plugins (one library entry per instance / modpack):
 //! - Prism Launcher  — Windows, macOS & Linux (incl. Flatpak). Launches the instance
@@ -416,10 +416,9 @@ fn find_icon(icons_dir: &Path, key: &str) -> Option<PathBuf> {
 }
 
 fn scan_prism() -> Vec<Game> {
-    prism_data_dirs()
-        .iter()
-        .flat_map(|d| scan_prism_dir(d))
-        .collect()
+    // Reuse the fork's established Prism scanner to preserve instance IDs,
+    // configured instance directories, artwork, and existing playtime history.
+    crate::launchers_local::scan_prism_games()
 }
 
 fn scan_prism_dir(data_dir: &Path) -> Vec<Game> {
