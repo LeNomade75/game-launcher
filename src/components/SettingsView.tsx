@@ -4405,6 +4405,8 @@ export function SettingsView({
 
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
+                  <LauncherDiagnosticsPanel />
+
                       <div className="text-sm font-semibold text-white">
                         {pick(
                           "Fonds d'écran personnalisés",
