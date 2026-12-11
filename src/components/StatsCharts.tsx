@@ -1601,47 +1601,58 @@ export function PlaytimeByHourHeatmap({
 }
 
 
-function getCoverAccentColor(url: string): Promise<string | null> {
+function getCoverAccentColor(urls: string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    if (!url || typeof document === "undefined") { resolve(null); return; }
-    const image = new Image();
-    if (/^https?:/i.test(url)) image.crossOrigin = "anonymous";
-    image.onload = () => {
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = 24;
-        canvas.height = 24;
-        const context = canvas.getContext("2d", { willReadFrequently: true });
-        if (!context) { resolve(null); return; }
-        context.drawImage(image, 0, 0, 24, 24);
-        const pixels = context.getImageData(0, 0, 24, 24).data;
-        const buckets = new Map<string, { count: number; r: number; g: number; b: number; score: number }>();
-        for (let i = 0; i < pixels.length; i += 16) {
-          const alpha = pixels[i + 3] / 255;
-          if (alpha < 0.65) continue;
-          const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
-          const max = Math.max(r, g, b), min = Math.min(r, g, b);
-          const saturation = max === 0 ? 0 : (max - min) / max;
-          if (max < 35 || saturation < 0.16) continue;
-          const key = `${Math.round(r / 32)}-${Math.round(g / 32)}-${Math.round(b / 32)}`;
-          const bucket = buckets.get(key) ?? { count: 0, r: 0, g: 0, b: 0, score: 0 };
-          bucket.count += 1; bucket.r += r; bucket.g += g; bucket.b += b;
-          bucket.score += saturation * (0.55 + max / 510);
-          buckets.set(key, bucket);
+    const candidates = [...new Set(urls.filter(Boolean))];
+    const sample = (index: number): void => {
+      if (index >= candidates.length || typeof document === "undefined") { resolve(null); return; }
+      const image = new Image();
+      if (/^https?:/i.test(candidates[index])) image.crossOrigin = "anonymous";
+      image.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = 48;
+          canvas.height = 48;
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          if (!context) { sample(index + 1); return; }
+          context.drawImage(image, 0, 0, 48, 48);
+          const pixels = context.getImageData(0, 0, 48, 48).data;
+          const buckets = new Map<string, { count: number; r: number; g: number; b: number; saturation: number }>();
+          for (let i = 0; i < pixels.length; i += 16) {
+            if (pixels[i + 3] < 170) continue;
+            const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            const saturation = max === 0 ? 0 : (max - min) / max;
+            if (max < 32 || saturation < 0.18) continue;
+            const key = [Math.round(r / 24), Math.round(g / 24), Math.round(b / 24)].join("-");
+            const bucket = buckets.get(key) ?? { count: 0, r: 0, g: 0, b: 0, saturation: 0 };
+            bucket.count += 1;
+            bucket.r += r; bucket.g += g; bucket.b += b; bucket.saturation += saturation;
+            buckets.set(key, bucket);
+          }
+          const dominant = [...buckets.values()].sort((a, b) =>
+            (b.count * (0.65 + b.saturation / b.count)) -
+            (a.count * (0.65 + a.saturation / a.count))
+          )[0];
+          if (!dominant) { sample(index + 1); return; }
+          let r = dominant.r / dominant.count;
+          let g = dominant.g / dominant.count;
+          let b = dominant.b / dominant.count;
+          const max = Math.max(r, g, b);
+          const lift = max < 150 ? 150 / Math.max(1, max) : 1;
+          r = Math.min(255, Math.round(r * lift));
+          g = Math.min(255, Math.round(g * lift));
+          b = Math.min(255, Math.round(b * lift));
+          resolve("rgb(" + r + ", " + g + ", " + b + ")");
+        } catch {
+          // A cover may be readable as an image but blocked from canvas sampling by CORS.
+          sample(index + 1);
         }
-        const dominant = [...buckets.values()].sort((a, b) => (b.count * b.score) - (a.count * a.score))[0];
-        if (!dominant) { resolve(null); return; }
-        const r = Math.round(dominant.r / dominant.count);
-        const g = Math.round(dominant.g / dominant.count);
-        const b = Math.round(dominant.b / dominant.count);
-        resolve(`rgb(${r}, ${g}, ${b})`);
-      } catch {
-        // Remote cover art may not allow canvas sampling; the chart uses its fallback palette.
-        resolve(null);
-      }
+      };
+      image.onerror = () => sample(index + 1);
+      image.src = candidates[index];
     };
-    image.onerror = () => resolve(null);
-    image.src = url;
+    sample(0);
   });
 }
 
@@ -1694,8 +1705,10 @@ export function StorageBreakdownDonut({
     let active = true;
     void Promise.all(parts.filter((part) => part.game).map(async (part) => {
       const game = part.game!;
-      const url = resolveImageSrc(game.cover_url || game.icon_url || game.hero_url);
-      const color = await getCoverAccentColor(url);
+      const urls = [game.cover_url, game.icon_url, game.hero_url]
+        .map((url) => resolveImageSrc(url))
+        .filter(Boolean);
+      const color = await getCoverAccentColor(urls);
       return color ? [game.id, color] as const : null;
     })).then((entries) => {
       if (!active) return;
