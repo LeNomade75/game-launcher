@@ -55,6 +55,7 @@ export interface CustomGame {
   id: string;
   name: string;
   exe_path: string;
+  install_dir?: string | null;
   logo_url?: string | null;
   hero_url: string | null;
   cover_url: string | null;
@@ -456,4 +457,21 @@ export interface PlatformInfo {
   ocr: boolean;
   screenshot: boolean;
   system_audio_capture: boolean;
+}
+
+
+export interface StorageDiskSummary {
+  name: string;
+  mount_point: string;
+  file_system: string;
+  total_bytes: number;
+  used_bytes: number;
+  available_bytes: number;
+  games_bytes: number;
+  other_bytes: number;
+}
+
+export interface StorageOverview {
+  disks: StorageDiskSummary[];
+  total_games_bytes: number;
 }

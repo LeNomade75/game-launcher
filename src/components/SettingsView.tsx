@@ -43,8 +43,9 @@ import type {
   PlaytimeAnalytics,
   SteamProfile,
   VideoCodec,
+  StorageOverview,
 } from "../types";
-import { api, resolveImageSrc, type PlayniteImportResult, type UpdateCheckResult } from "../lib/tauri";
+import { api, formatSize, resolveImageSrc, type PlayniteImportResult, type UpdateCheckResult } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
@@ -262,7 +263,8 @@ interface SettingsViewProps {
     heroUrl?: string,
     coverUrl?: string,
     igdbMetadata?: IgdbGameMetadata | null,
-    logoUrl?: string
+    logoUrl?: string,
+    installDir?: string
   ) => Promise<void>;
   onSetCustomGameLogo: (gameId: string, logoUrl: string | null) => Promise<void>;
   onSaveGameDiscordRpcProfile: (gameId: string, profile: GameDiscordRpcProfile) => Promise<void>;
@@ -307,6 +309,10 @@ export function SettingsView({
     return () => dlog("mount", "SettingsView unmounted");
   }, []);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [storageOverview, setStorageOverview] = useState<StorageOverview | null>(null);
+  const [selectedStorageDisks, setSelectedStorageDisks] = useState<string[] | null>(null);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [aboutUpdate, setAboutUpdate] = useState<UpdateCheckResult | null>(null);
   const [checkingAboutUpdate, setCheckingAboutUpdate] = useState(false);
@@ -473,6 +479,19 @@ export function SettingsView({
     return result;
   })();
 
+
+  useEffect(() => {
+    if (tab !== "activity") return;
+    let active = true;
+    setStorageLoading(true);
+    setStorageError(null);
+    void api.getStorageOverview()
+      .then((overview) => { if (active) setStorageOverview(overview); })
+      .catch((error) => { if (active) setStorageError(String(error)); })
+      .finally(() => { if (active) setStorageLoading(false); });
+    return () => { active = false; };
+  }, [tab]);
+
   useEffect(() => {
     if (tab !== "account") return;
     let active = true;
@@ -597,6 +616,7 @@ export function SettingsView({
   };
   const [gameName, setGameName] = useState("");
   const [exePath, setExePath] = useState("");
+  const [installDir, setInstallDir] = useState("");
   const [heroUrl, setHeroUrl] = useState("");
   const [coverUrl, setCoverUrl] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
@@ -757,6 +777,16 @@ export function SettingsView({
     }
   };
 
+
+  const handleBrowseInstallDir = async () => {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: pick("Sélectionner le dossier d'installation du jeu", "Select the game's installation folder"),
+    });
+    if (typeof selected === "string" && selected) setInstallDir(selected);
+  };
+
   const handleImportPlaynite = async () => {
     setPlayniteImportNotice(null);
     const selected = await open({
@@ -866,9 +896,10 @@ export function SettingsView({
     }
     setAddingGame(true);
     try {
-      await onAddCustomGame(gameName, exePath, heroUrl, coverUrl, selectedIgdbGame, logoUrl);
+      await onAddCustomGame(gameName, exePath, heroUrl, coverUrl, selectedIgdbGame, logoUrl, installDir);
       setGameName("");
       setExePath("");
+      setInstallDir("");
       setHeroUrl("");
       setCoverUrl("");
       setLogoUrl("");
@@ -1124,9 +1155,128 @@ export function SettingsView({
                     <StorageBreakdownDonut
                       games={games}
                       palette={settings.accent_palette ?? "mono"}
+                      freeSpaceBytes={storageOverview?.disks.reduce((total, disk) => total + disk.available_bytes, 0) ?? 0}
                     />
                   </div>
                 </div>
+
+
+                <section className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-gradient-to-br from-white/[0.075] via-white/[0.035] to-transparent p-6 sm:p-7">
+                  <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-white/[0.035] blur-3xl" />
+                  <div className="relative flex flex-wrap items-start justify-between gap-4 mb-6">
+                    <div>
+                      <h3 className="text-base font-semibold tracking-tight text-white">{pick("Espace disque de cet ordinateur", "Disk space on this computer")}</h3>
+                      <p className="mt-1 text-sm text-white/45">{pick("Jeux installés, autres fichiers et espace encore disponible.", "Installed games, other files and remaining free space.")}</p>
+                    </div>
+                    <button type="button" disabled={storageLoading} onClick={() => {
+                      setStorageLoading(true); setStorageError(null);
+                      void api.getStorageOverview().then(setStorageOverview).catch((error) => setStorageError(String(error))).finally(() => setStorageLoading(false));
+                    }} className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.07] px-4 py-2.5 text-xs font-semibold text-white/80 transition hover:bg-white/[0.12] disabled:opacity-50">
+                      <RefreshCw className={`h-3.5 w-3.5 ${storageLoading ? "animate-spin" : ""}`} /> {pick("Actualiser", "Refresh")}
+                    </button>
+                  </div>
+                  {storageError && <p role="alert" className="relative mb-4 text-xs text-red-300">{storageError}</p>}
+                  {!storageOverview && storageLoading && <p className="relative py-8 text-sm text-white/45">{pick("Analyse des disques…", "Scanning disks…")}</p>}
+                  {storageOverview && <div className="relative flex flex-col gap-5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="mr-1 text-xs text-white/45">{pick("Afficher les disques", "Show drives")} :</span>
+                      {storageOverview.disks.map((disk) => {
+                        const active = selectedStorageDisks === null || selectedStorageDisks.includes(disk.mount_point);
+                        return <button key={disk.mount_point} type="button" aria-pressed={active} onClick={() => setSelectedStorageDisks((current) => {
+                          const all = storageOverview.disks.map((item) => item.mount_point);
+                          const selected = current === null ? all : current;
+                          const next = selected.includes(disk.mount_point)
+                            ? selected.filter((mount) => mount !== disk.mount_point)
+                            : [...selected, disk.mount_point];
+                          return next.length === all.length ? null : next;
+                        })} className={"rounded-full border px-3 py-1.5 text-xs transition " + (active ? "border-white/30 bg-white/[0.12] text-white" : "border-white/[0.08] bg-black/10 text-white/40 hover:text-white/70")}>
+                          {active ? "✓ " : ""}{disk.name || disk.mount_point}
+                        </button>;
+                      })}
+                      {selectedStorageDisks !== null && <button type="button" onClick={() => setSelectedStorageDisks(null)} className="rounded-full px-2 py-1.5 text-xs text-white/45 hover:text-white">{pick("Tout afficher", "Show all")}</button>}
+                    </div>
+                    {selectedStorageDisks !== null && selectedStorageDisks.length === 0 && <p className="rounded-xl border border-white/[0.07] bg-black/[0.12] px-4 py-5 text-xs text-white/45">{pick("Aucun disque sélectionné.", "No drives selected.")}</p>}
+                    {storageOverview.disks.filter((disk) => selectedStorageDisks === null || selectedStorageDisks.includes(disk.mount_point)).map((disk) => {
+                      const usedPct = disk.total_bytes > 0 ? Math.min(100, disk.used_bytes / disk.total_bytes * 100) : 0;
+                      const gamePct = disk.total_bytes > 0 ? Math.min(usedPct, disk.games_bytes / disk.total_bytes * 100) : 0;
+                      const otherPct = disk.total_bytes > 0 ? Math.min(Math.max(0, usedPct - gamePct), 100 - gamePct) : 0;
+                      return <div key={disk.mount_point} className="rounded-2xl border border-white/[0.07] bg-black/[0.16] p-4 sm:p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-white truncate">{disk.name || disk.mount_point}</div>
+                            <div className="mt-1 text-[11px] text-white/40 truncate">{disk.mount_point} · {disk.file_system}</div>
+                          </div>
+                          <div className="text-xs text-white/55 tabular-nums">{formatSize(disk.total_bytes)} {pick("au total", "total")}</div>
+                        </div>
+                        <div className="mt-5 flex flex-col sm:flex-row items-center gap-5 sm:gap-8">
+                          <div className="relative h-36 w-36 shrink-0 rounded-full" style={{ background: `conic-gradient(#ffffff 0% ${gamePct}%, rgba(255,255,255,0.48) ${gamePct}% ${gamePct + otherPct}%, rgba(255,255,255,0.10) ${gamePct + otherPct}% 100%)` }}>
+                            <div className="absolute inset-[18px] flex flex-col items-center justify-center rounded-full bg-[#24231f] text-center">
+                              <span className="text-2xl font-semibold tracking-tight text-white tabular-nums">{Math.round(usedPct)}%</span>
+                              <span className="mt-0.5 text-[10px] text-white/45">{pick("utilisé", "used")}</span>
+                            </div>
+                          </div>
+                          <div className="grid flex-1 grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4 w-full">
+                            <div className="flex items-center gap-3">
+                              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-white" />
+                              <div className="min-w-0 flex-1"><div className="text-xs text-white/55">{pick("Jeux détectés", "Detected games")}</div><div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{formatSize(disk.games_bytes)}</div></div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-white/50" />
+                              <div className="min-w-0 flex-1"><div className="text-xs text-white/55">{pick("Autres fichiers", "Other files")}</div><div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{formatSize(disk.other_bytes)}</div></div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-white/15" />
+                              <div className="min-w-0 flex-1"><div className="text-xs text-white/55">{pick("Espace libre", "Free space")}</div><div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{formatSize(disk.available_bytes)}</div></div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-white/25" />
+                              <div className="min-w-0 flex-1"><div className="text-xs text-white/55">{pick("Espace utilisé", "Used space")}</div><div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{formatSize(disk.used_bytes)}</div></div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>;
+                    })}
+                    <div className="rounded-2xl border border-white/[0.07] bg-black/[0.12] p-4 sm:p-5">
+                      <div className="mb-4">
+                        <h4 className="text-sm font-semibold text-white">{pick("Jeux installés sur cet ordinateur", "Games installed on this computer")}</h4>
+                        <p className="mt-1 text-xs text-white/40">{pick("Chaque jeu détecté et sa taille sur le disque.", "Every detected game and its disk size.")}</p>
+                      </div>
+                      {games.filter((game) => game.size_on_disk > 0).length === 0 ? (
+                        <p className="py-4 text-xs text-white/40">{pick("Aucune taille de jeu détectée pour le moment.", "No game sizes detected yet.")}</p>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+                          {[...games].filter((game) => {
+                            if (game.size_on_disk <= 0) return false;
+                            if (selectedStorageDisks === null) return true;
+                            const rawPath = game.install_dir || game.exe_path?.replace(/[\\/][^\\/]+$/, "") || "";
+                            const normalized = rawPath.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+                            return storageOverview.disks.some((disk) => {
+                              if (!selectedStorageDisks.includes(disk.mount_point)) return false;
+                              const mount = disk.mount_point.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+                              return normalized === mount || normalized.startsWith(mount + "/");
+                            });
+                          }).sort((a, b) => b.size_on_disk - a.size_on_disk).map((game) => {
+                            const imageUrl = resolveImageSrc(game.icon_url || game.cover_url || game.hero_url);
+                            return <div key={game.id} className="flex min-w-0 items-center gap-3 rounded-xl px-2 py-2 transition hover:bg-white/[0.04]">
+                              {imageUrl ? (
+                                <img src={imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover bg-white/[0.06]" />
+                              ) : (
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/[0.07]"><Gamepad2 className="h-5 w-5 text-white/45" /></div>
+                              )}
+                              <span className="min-w-0 flex-1 truncate text-sm text-white/80">{game.name}</span>
+                              <span className="shrink-0 text-xs font-semibold tabular-nums text-white">{formatSize(game.size_on_disk)}</span>
+                            </div>;
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-white/45">
+                      <span>{pick("Total des jeux sur les disques affichés", "Games total on displayed drives")}</span>
+                      <span className="font-semibold text-white/80 tabular-nums">{formatSize(storageOverview.disks.filter((disk) => selectedStorageDisks === null || selectedStorageDisks.includes(disk.mount_point)).reduce((total, disk) => total + disk.games_bytes, 0))}</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-white/35">{pick("« Autres fichiers » est une estimation : espace utilisé moins les dossiers de jeux détectés.", "“Other files” is an estimate: used space minus detected game folders.")}</p>
+                  </div>}
+                </section>
 
                 {/* Real Timestamped Sessions Timeline */}
                 <RecentSessionsList
@@ -3188,6 +3338,28 @@ export function SettingsView({
                         </div>
                       </label>
                     </div>
+
+                      <label className="flex flex-col gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-white/45">{pick("Dossier d'installation (pour calculer la taille)", "Installation folder (for disk size calculation)")}</span>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={installDir}
+                            onChange={(event) => setInstallDir(event.target.value)}
+                            placeholder={pick("Facultatif — dossier contenant les fichiers du jeu", "Optional — folder containing the game files")}
+                            className="min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/20 px-3.5 py-3 text-xs text-white placeholder:text-white/25 outline-none transition focus:border-white/25"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleBrowseInstallDir()}
+                            title={pick("Choisir le dossier", "Choose folder")}
+                            className="flex h-[42px] w-[46px] flex-none items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.06] text-white/75 transition hover:bg-white/[0.12] hover:text-white"
+                          >
+                            <FolderOpen className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <span className="text-[10px] text-white/35">{pick("Si aucun dossier n'est choisi, le dossier parent de l'exécutable sera utilisé.", "If omitted, the executable's parent folder will be used.")}</span>
+                      </label>
 
                     {/* Search metadata */}
                     <div className="rounded-2xl border border-white/[0.07] bg-black/15 p-4 sm:p-5">

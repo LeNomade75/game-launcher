@@ -1601,45 +1601,135 @@ export function PlaytimeByHourHeatmap({
 }
 
 
+function getCoverAccentColor(urls: string[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    const candidates = [...new Set(urls.filter(Boolean))];
+    const sample = (index: number): void => {
+      if (index >= candidates.length || typeof document === "undefined") { resolve(null); return; }
+      const image = new Image();
+      if (/^https?:/i.test(candidates[index])) image.crossOrigin = "anonymous";
+      image.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = 48;
+          canvas.height = 48;
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          if (!context) { sample(index + 1); return; }
+          context.drawImage(image, 0, 0, 48, 48);
+          const pixels = context.getImageData(0, 0, 48, 48).data;
+          const buckets = new Map<string, { count: number; r: number; g: number; b: number; saturation: number }>();
+          for (let i = 0; i < pixels.length; i += 16) {
+            if (pixels[i + 3] < 170) continue;
+            const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            const saturation = max === 0 ? 0 : (max - min) / max;
+            if (max < 32 || saturation < 0.18) continue;
+            const key = [Math.round(r / 24), Math.round(g / 24), Math.round(b / 24)].join("-");
+            const bucket = buckets.get(key) ?? { count: 0, r: 0, g: 0, b: 0, saturation: 0 };
+            bucket.count += 1;
+            bucket.r += r; bucket.g += g; bucket.b += b; bucket.saturation += saturation;
+            buckets.set(key, bucket);
+          }
+          const dominant = [...buckets.values()].sort((a, b) =>
+            (b.count * (0.65 + b.saturation / b.count)) -
+            (a.count * (0.65 + a.saturation / a.count))
+          )[0];
+          if (!dominant) { sample(index + 1); return; }
+          let r = dominant.r / dominant.count;
+          let g = dominant.g / dominant.count;
+          let b = dominant.b / dominant.count;
+          const max = Math.max(r, g, b);
+          const lift = max < 150 ? 150 / Math.max(1, max) : 1;
+          r = Math.min(255, Math.round(r * lift));
+          g = Math.min(255, Math.round(g * lift));
+          b = Math.min(255, Math.round(b * lift));
+          resolve("rgb(" + r + ", " + g + ", " + b + ")");
+        } catch {
+          // A cover may be readable as an image but blocked from canvas sampling by CORS.
+          sample(index + 1);
+        }
+      };
+      image.onerror = () => sample(index + 1);
+      image.src = candidates[index];
+    };
+    sample(0);
+  });
+}
+
 /* -------------------------------------------------------------------------
    3. Storage Breakdown Donut with Real Game Icons
    ------------------------------------------------------------------------- */
 export function StorageBreakdownDonut({
   games,
   palette,
+  freeSpaceBytes = 0,
 }: {
   games: Game[];
   palette: AccentPalette;
+  freeSpaceBytes?: number;
 }) {
   const { pick } = useI18n();
   const colors = PALETTE_HEX[palette];
   const [focusIdx, setFocusIdx] = useState<number>(-1);
+  const [coverColors, setCoverColors] = useState<Record<string, string>>({});
+  const [zoomGames, setZoomGames] = useState(false);
 
-  const { parts, totalBytes } = useMemo(() => {
-    const total = games.reduce((s, g) => s + (g.size_on_disk || 0), 0);
+  const { parts, gamesBytes, totalBytes } = useMemo(() => {
+    const total = games.reduce((sum, game) => sum + (game.size_on_disk || 0), 0);
     const sorted = [...games]
-      .filter((g) => g.size_on_disk > 0)
+      .filter((game) => game.size_on_disk > 0)
       .sort((a, b) => b.size_on_disk - a.size_on_disk);
 
-    const top = sorted.slice(0, 4).map((g) => ({
-      label: g.name,
-      value: g.size_on_disk,
-      game: g as Game | undefined,
+    const allGames: { label: string; value: number; game?: Game; isFreeSpace: boolean }[] = sorted.map((game) => ({
+      label: game.name,
+      value: game.size_on_disk,
+      game,
+      isFreeSpace: false,
     }));
-    const rest = sorted.slice(4).reduce((s, g) => s + g.size_on_disk, 0);
-    if (rest > 0) {
-      top.push({
-        label: pick("Autres jeux", "Other games", "Otros juegos", "Andere Spiele"),
-        value: rest,
+    if (freeSpaceBytes > 0) {
+      allGames.push({
+        label: pick("Espace libre", "Free space", "Espacio libre", "Freier Speicher"),
+        value: freeSpaceBytes,
         game: undefined,
+        isFreeSpace: true,
       });
     }
-    return { parts: top, totalBytes: Math.max(1, total) };
-  }, [games, pick]);
+    return {
+      parts: allGames,
+      gamesBytes: total,
+      totalBytes: Math.max(1, total + freeSpaceBytes),
+    };
+  }, [games, freeSpaceBytes, pick]);
 
+  useEffect(() => {
+    let active = true;
+    void Promise.all(parts.filter((part) => part.game).map(async (part) => {
+      const game = part.game!;
+      const urls = [game.cover_url, game.icon_url, game.hero_url]
+        .map((url) => resolveImageSrc(url))
+        .filter(Boolean);
+      const color = await getCoverAccentColor(urls);
+      return color ? [game.id, color] as const : null;
+    })).then((entries) => {
+      if (!active) return;
+      setCoverColors((current) => {
+        const next = { ...current };
+        for (const entry of entries) if (entry) next[entry[0]] = entry[1];
+        return next;
+      });
+    });
+    return () => { active = false; };
+  }, [parts]);
+
+  const freeSegmentPct = zoomGames && freeSpaceBytes > 0 ? 0.5 : 0;
+  const gameChartPct = zoomGames && freeSpaceBytes > 0 ? 100 - freeSegmentPct : 100;
   let acc = 0;
-  const segs = parts.map((p) => {
-    const len = (p.value / totalBytes) * 100;
+  const segs = parts.map((part) => {
+    const len = part.isFreeSpace
+      ? (zoomGames ? freeSegmentPct : (part.value / totalBytes) * 100)
+      : zoomGames
+        ? (gamesBytes > 0 ? (part.value / gamesBytes) * gameChartPct : 0)
+        : (part.value / totalBytes) * 100;
     const item = { start: acc, len };
     acc += len;
     return item;
@@ -1648,12 +1738,15 @@ export function StorageBreakdownDonut({
   const activeIdx = focusIdx >= 0 ? focusIdx : 0;
   const activePart = parts[activeIdx];
   const activePct = activePart
-    ? Math.round((activePart.value / totalBytes) * 100)
+    ? activePart.isFreeSpace && zoomGames
+      ? 0.5
+      : Math.round((activePart.value / (zoomGames && !activePart.isFreeSpace ? gamesBytes : totalBytes)) * 100)
     : 0;
 
   return (
     <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col justify-between h-full">
-      <div className="mb-3">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
         <h3 className="text-sm font-semibold text-white">
           {pick(
             "Stockage installé sur cet ordinateur",
@@ -1664,12 +1757,46 @@ export function StorageBreakdownDonut({
         </h3>
         <p className="text-xs text-white/45 mt-0.5">
           {pick(
-            `${formatSize(totalBytes)} utilisés · données locales, indépendantes du filtre`,
-            `${formatSize(totalBytes)} used · local data, independent of the filter`,
-            `${formatSize(totalBytes)} usados · datos locales, independientes del filtro`,
-            `${formatSize(totalBytes)} belegt · lokale Daten, unabhängig vom Filter`
+            `${formatSize(gamesBytes)} de jeux · ${formatSize(freeSpaceBytes)} libres`,
+            `${formatSize(gamesBytes)} of games · ${formatSize(freeSpaceBytes)} free`,
+            `${formatSize(gamesBytes)} de juegos · ${formatSize(freeSpaceBytes)} libres`,
+            `${formatSize(gamesBytes)} Spiele · ${formatSize(freeSpaceBytes)} frei`
           )}
         </p>
+        </div>
+        {freeSpaceBytes > 0 && (
+          <div
+            role="group"
+            aria-label={pick("Mode d'affichage du graphique", "Chart display mode")}
+            className="relative inline-grid grid-cols-2 rounded-full bg-white/[0.06] p-[3px]"
+          >
+            <span aria-hidden="true" className="pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/2)]">
+              <motion.span
+                className="block h-full rounded-full bg-white shadow-sm"
+                initial={false}
+                animate={{ x: zoomGames ? "100%" : "0%" }}
+                transition={{ duration: 0.35, ease: BACK }}
+              />
+            </span>
+            <button
+              type="button"
+              aria-pressed={!zoomGames}
+              onClick={() => { setZoomGames(false); setFocusIdx(-1); }}
+              className={`relative z-[1] rounded-full px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${!zoomGames ? "text-zinc-950" : "text-white/60 hover:text-white"}`}
+            >
+              {pick("Normal", "Normal")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={zoomGames}
+              onClick={() => { setZoomGames(true); setFocusIdx(-1); }}
+              title={pick("Réduit visuellement l'espace libre à 0,5 % pour mieux voir les jeux.", "Visually reduces free space to 0.5% so game segments are easier to see.")}
+              className={`relative z-[1] rounded-full px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${zoomGames ? "text-zinc-950" : "text-white/60 hover:text-white"}`}
+            >
+              {pick("Zoom jeux", "Game zoom")}
+            </button>
+          </div>
+        )}
       </div>
 
       {parts.length === 0 ? (
@@ -1683,9 +1810,9 @@ export function StorageBreakdownDonut({
         </p>
       ) : (
         <div className="flex flex-col sm:flex-row items-center gap-4 my-auto">
-          <ul className="flex-1 w-full flex flex-col gap-1">
+          <ul className="flex-1 w-full min-w-0 max-h-64 overflow-y-auto overscroll-contain pr-1 flex flex-col gap-1">
             {parts.map((part, i) => (
-              <li key={part.label}>
+              <li key={part.game?.id ?? part.label}>
                 <button
                   type="button"
                   onMouseEnter={() => setFocusIdx(i)}
@@ -1704,7 +1831,7 @@ export function StorageBreakdownDonut({
                   ) : (
                     <span
                       className="w-5 h-5 rounded-md shrink-0"
-                      style={{ background: colors[i % colors.length] }}
+                      style={{ background: part.isFreeSpace ? "rgba(255,255,255,0.28)" : colors[i % colors.length] }}
                     />
                   )}
                   <span className="text-xs text-white/80 truncate flex-1">
@@ -1739,7 +1866,7 @@ export function StorageBreakdownDonut({
                     cy="80"
                     r="60"
                     fill="none"
-                    stroke={colors[i % colors.length]}
+                    stroke={parts[i]?.isFreeSpace ? "rgba(255,255,255,0.28)" : parts[i]?.game ? coverColors[parts[i].game!.id] ?? colors[i % colors.length] : colors[i % colors.length]}
                     strokeWidth={18}
                     pathLength={100}
                     strokeDasharray={`${segLen} 100`}
@@ -1761,7 +1888,7 @@ export function StorageBreakdownDonut({
             </svg>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-3">
               <span className="text-lg font-semibold text-white tabular-nums">
-                {activePct}%
+                {activePart?.isFreeSpace && zoomGames ? "<1%" : `${activePct}%`}
               </span>
               <span className="text-[10px] text-white/55 truncate max-w-[76px]">
                 {activePart?.label}
