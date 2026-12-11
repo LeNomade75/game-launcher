@@ -230,6 +230,7 @@ export interface AppSettings {
   game_launch_args?: Record<string, string>;
   game_discord_rpc_profiles?: Record<string, GameDiscordRpcProfile>;
   enabled_plugins?: string[];
+  plugins_initialized?: boolean;
 }
 
 export interface PluginInfo {
