@@ -81,7 +81,53 @@ function navigate(direction: Direction) {
       const score = along + across * 2.2;
       if (score < bestScore) { best = el; bestScore = score; }
     }
-    if (best) focusElement(best);
+    if (best) {
+      focusElement(best);
+      return;
+    }
+
+    // At the edge of the poster grid, allow navigation to surrounding controls
+    // (filters, search, left navigation dock) instead of trapping focus in cards.
+    const surrounding = focusable().filter(
+      (el) => !el.hasAttribute("data-pad-library-card") && !el.closest("[data-pad-library-card]")
+    );
+    const origin = current?.getBoundingClientRect();
+    if (origin) {
+      const ax = origin.left + origin.width / 2;
+      const ay = origin.top + origin.height / 2;
+      let outsideBest: HTMLElement | null = null;
+      let outsideScore = Infinity;
+      for (const el of surrounding) {
+        const rect = el.getBoundingClientRect();
+        const bx = rect.left + rect.width / 2;
+        const by = rect.top + rect.height / 2;
+        let along = 0;
+        let across = 0;
+        if (direction === "right") {
+          if (bx <= ax) continue;
+          along = Math.max(0, rect.left - origin.right);
+          across = Math.abs(by - ay);
+        } else if (direction === "left") {
+          if (bx >= ax) continue;
+          along = Math.max(0, origin.left - rect.right);
+          across = Math.abs(by - ay);
+        } else if (direction === "down") {
+          if (by <= ay) continue;
+          along = Math.max(0, rect.top - origin.bottom);
+          across = Math.abs(bx - ax);
+        } else {
+          if (by >= ay) continue;
+          along = Math.max(0, origin.top - rect.bottom);
+          across = Math.abs(bx - ax);
+        }
+        const score = along + across * 2.2;
+        if (score < outsideScore) {
+          outsideBest = el;
+          outsideScore = score;
+        }
+      }
+      if (outsideBest) focusElement(outsideBest);
+    }
     return;
   }
 
@@ -148,6 +194,18 @@ function scrollWithRightStick(axis: number) {
   else window.scrollBy(0, amount);
 }
 
+function switchLibraryFilter(delta: number): boolean {
+  const filters = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-pad-library-filter]:not([disabled])")
+  ).filter(visible);
+  if (!filters.length) return false;
+  const current = filters.findIndex((filter) => filter.getAttribute("aria-pressed") === "true");
+  const next = filters[(Math.max(0, current) + delta + filters.length) % filters.length];
+  next.click();
+  focusElement(next);
+  return true;
+}
+
 function switchTab(delta: number) {
   const tabs = Array.from(document.querySelectorAll<HTMLElement>("[role='tab']:not([disabled])")).filter(visible);
   if (!tabs.length) return;
@@ -169,9 +227,9 @@ function dispatch(
       new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })
     );
   } else if (action === "prev_tab") {
-    if (!onHeroNavigate?.(-1)) switchTab(-1);
+    if (!onHeroNavigate?.(-1) && !switchLibraryFilter(-1)) switchTab(-1);
   } else if (action === "next_tab") {
-    if (!onHeroNavigate?.(1)) switchTab(1);
+    if (!onHeroNavigate?.(1) && !switchLibraryFilter(1)) switchTab(1);
   } else if (action === "menu") onMenu();
   else if (action === "favorite" || action === "secondary") {
     const card = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-pad-card]");
