@@ -2255,7 +2255,7 @@ fn scan_multimc_games() -> Vec<Game> {
     games
 }
 
-fn scan_prism_games() -> Vec<Game> {
+pub fn scan_prism_games() -> Vec<Game> {
     let mut games = Vec::new();
     let mut seen = HashSet::new();
     let (hero_url, cover_url) =
