@@ -101,10 +101,6 @@ export default function App() {
   });
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("activity");
   const [gamepadNavigationEnabled, setGamepadNavigationEnabled] = useState(true);
-  useGamepadNavigation(gamepadNavigationEnabled, () => {
-    setSettingsTab("system");
-    setViewMode("settings");
-  });
   const prevViewRef = useRef<ViewMode>("hero");
   // Overlay -> overlay swaps are instant; only hero <-> overlay fades
   const [nav, setNav] = useState({ cur: "hero" as ViewMode, instant: false });
@@ -180,6 +176,7 @@ export default function App() {
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const heroScrollRef = useRef<HTMLDivElement>(null);
+  const heroTouchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const lang = normalizeLang(settings.language);
   const pick = (fr: string, en: string, es?: string, de?: string) =>
@@ -497,6 +494,28 @@ export default function App() {
     const limit = Math.min(16, Math.max(favs.length, configured));
     return merged.slice(0, limit);
   }, [sortedGames, quickListGames, settings.right_list_count]);
+
+  // Move through the same ordered games shown in the top quick dock.
+  const stepQuickDockGame = useCallback((delta: number) => {
+    if (quickDockGames.length < 2) return;
+    const currentIndex = quickDockGames.findIndex((game) => game.id === selectedGameId);
+    const baseIndex = currentIndex >= 0 ? currentIndex : 0;
+    const nextIndex = (baseIndex + delta + quickDockGames.length) % quickDockGames.length;
+    const nextGame = quickDockGames[nextIndex];
+    if (!nextGame || nextGame.id === selectedGameId) return;
+    setSelectedGameId(nextGame.id);
+    setHeroSelectionNonce((nonce) => nonce + 1);
+    heroScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [quickDockGames, selectedGameId]);
+
+  useGamepadNavigation(gamepadNavigationEnabled, () => {
+    setSettingsTab("system");
+    setViewMode("settings");
+  }, (delta) => {
+    if (viewMode !== "hero") return false;
+    stepQuickDockGame(delta);
+    return true;
+  });
 
   const hasFriendsDock = Boolean(
     (settings.show_friends ?? true) && (social?.friends?.length ?? 0) > 0
@@ -1136,6 +1155,20 @@ export default function App() {
               if (scrolled !== heroScrolled) setHeroScrolled(scrolled);
             }}
             className="relative z-10 h-full w-full overflow-y-auto no-scrollbar"
+            onTouchStart={(event) => {
+              const touch = event.changedTouches[0];
+              if (touch) heroTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+            }}
+            onTouchEnd={(event) => {
+              const start = heroTouchStartRef.current;
+              heroTouchStartRef.current = null;
+              const touch = event.changedTouches[0];
+              if (!start || !touch) return;
+              const dx = touch.clientX - start.x;
+              const dy = touch.clientY - start.y;
+              if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+              stepQuickDockGame(dx < 0 ? 1 : -1);
+            }}
           >
             <main
               className={`relative h-screen w-full flex items-center justify-between pl-28 pt-16 pb-20 ${
