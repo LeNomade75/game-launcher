@@ -47,7 +47,7 @@ Detection and launch behavior depend on the platform and installed launcher.
 | **Linux** | Steam, Epic Games and GOG through Heroic Games Launcher, and custom local games |
 | **macOS** | Steam, Epic Games, and custom local games |
 
-**Playnite migration:** a companion Playnite extension can export custom Playnite games to JSON for import into Game Launcher. It does not export entries managed by Playnite's storefront integrations. See [the Playnite exporter guide](tools/playnite-exporter/README.md).
+**Playnite compatibility:** an optional one-time importer remains available for legacy custom-game exports. The primary library is discovered natively from installed storefronts and custom local game entries. Existing Playnite IDs and playtime are preserved during compatibility import.
 
 ### Playtime and activity analytics
 
