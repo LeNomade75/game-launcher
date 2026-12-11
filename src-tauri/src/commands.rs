@@ -1852,16 +1852,9 @@ pub fn update_discord_settings(
     settings.discord_webhook_url = clean_webhook;
     save_settings_to_disk(&app, &settings)?;
 
-    let active_game = detect_active_game_name(&app);
-    if settings.discord_rpc_only_selected_games || (active_game.is_none() && !settings.discord_rpc_show_idle) {
-        discord_rpc::disconnect_discord_rpc();
-    } else {
-        discord_rpc::sync_discord_presence(
-            settings.discord_rpc_enabled,
-            &settings.discord_client_id,
-            active_game.as_deref(),
-        );
-    }
+    // Let the background watcher re-apply the correct per-game profile and Application ID.
+    // This avoids briefly replacing a custom game's RPC with the global launcher identity.
+    discord_rpc::disconnect_discord_rpc();
 
     Ok(settings)
 }
