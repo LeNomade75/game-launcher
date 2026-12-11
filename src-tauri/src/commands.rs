@@ -2027,8 +2027,8 @@ pub async fn get_prism_instance_details(game_id: String) -> Option<PrismInstance
         let mut ids: Vec<String> = version_by_hash.values().map(|v| v.0.clone()).collect();
         ids.sort();
         ids.dedup();
-        if !ids.is_empty() {
-            if let Ok(ids_json) = serde_json::to_string(&ids) {
+        for batch in ids.chunks(100) {
+            if let Ok(ids_json) = serde_json::to_string(batch) {
                 if let Ok(response) = client.get("https://api.modrinth.com/v2/projects")
                     .query(&[("ids", ids_json)])
                     .send().await {
