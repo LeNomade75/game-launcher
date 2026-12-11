@@ -10,6 +10,7 @@ interface HeroBackdropProps {
   hasCustomHero?: boolean;
   reducedMotion?: boolean;
   selectionNonce?: number;
+  shuffleOnReselect?: boolean;
 }
 
 const GAME_SCREENSHOTS_CACHE = new Map<string, string[]>();
@@ -34,6 +35,7 @@ export function HeroBackdrop({
   hasCustomHero = false,
   reducedMotion = false,
   selectionNonce = 0,
+  shuffleOnReselect = true,
 }: HeroBackdropProps) {
   const [stage, setStage] = useState<number>(0);
   const [hdStoreUrl, setHdStoreUrl] = useState<string | null>(null);
@@ -104,7 +106,7 @@ export function HeroBackdrop({
         )
       );
       if (initialPool.length > 1) {
-        setSlideIndex(pickRandomIndex(initialPool, LAST_BG_BY_GAME.get(game.id)));
+        setSlideIndex(shuffleOnReselect ? pickRandomIndex(initialPool, LAST_BG_BY_GAME.get(game.id)) : 0);
         pickedForKeyRef.current = selectionKey;
       } else {
         setSlideIndex(0);
@@ -127,7 +129,7 @@ export function HeroBackdrop({
     return () => {
       cancelled = true;
     };
-  }, [game?.id, appid, hasCustomHero, selectionNonce, primarySrc, selectionKey]);
+  }, [game?.id, appid, hasCustomHero, selectionNonce, primarySrc, selectionKey, shuffleOnReselect]);
 
   let primaryActiveSrc = "";
   if (game) {
@@ -171,8 +173,12 @@ export function HeroBackdrop({
     if (!game || hasCustomHero || slides.length <= 1) return;
     if (pickedForKeyRef.current === selectionKey) return;
     pickedForKeyRef.current = selectionKey;
-    setSlideIndex(pickRandomIndex(slides, LAST_BG_BY_GAME.get(game.id)));
-  }, [game?.id, hasCustomHero, slides, selectionKey]);
+    setSlideIndex(
+      shuffleOnReselect
+        ? pickRandomIndex(slides, LAST_BG_BY_GAME.get(game.id))
+        : 0
+    );
+  }, [game?.id, hasCustomHero, slides, selectionKey, shuffleOnReselect]);
 
   const safeIdx = slides.length > 0 ? slideIndex % slides.length : 0;
   const activeSrc = slides[safeIdx] ?? "";
