@@ -2611,7 +2611,7 @@ mod tests {
         let root = std::env::temp_dir().join("prism-config-test-root");
         let config = root.join("prismlauncher.cfg");
         let _ = fs::create_dir_all(&root);
-        fs::write(&config, "InstanceDir=../MinecraftInstances\\n").unwrap();
+        fs::write(&config, "InstanceDir=../MinecraftInstances\n").unwrap();
         assert_eq!(
             prism_instances_dir_for_root(root.clone()),
             root.join("../MinecraftInstances")
@@ -2622,9 +2622,9 @@ mod tests {
 
     #[test]
     fn test_parse_prism_instance_stats() {
-        let raw = "name=Survie\\ntotalTimePlayed=275193\\nlastLaunchTime=1735689600000\\nlastTimePlayed=3600\\n";
+        let raw = "name=Survie\ntotalTimePlayed=275193\nlastLaunchTime=1735689600000\nlastTimePlayed=3600\n";
         assert_eq!(parse_prism_instance_stats(raw), (275193, 1735689600, 3600));
-        assert_eq!(parse_prism_instance_stats("totalTimePlayed=-1\\nlastLaunchTime=0"), (0, 0, 0));
+        assert_eq!(parse_prism_instance_stats("totalTimePlayed=-1\nlastLaunchTime=0"), (0, 0, 0));
     }
 
     #[test]
