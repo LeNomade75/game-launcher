@@ -20,7 +20,7 @@ use crate::epic_local::{
 use crate::launchers_local::{
     curated_external_artwork, get_external_game_details, is_external_launcher_source,
     is_ignored_launcher_helper, known_external_process_names, launch_external_launcher_game,
-    scan_other_launcher_games,
+    scan_other_launcher_games, scan_other_launcher_games_without_prism,
 };
 use crate::models::{
     AppSettings, BoostSettings, BoostStatus, CacheCleanResult, CaptureItem, CaptureSettings,
@@ -439,11 +439,7 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
     }
 
     let plugin_games = crate::plugins::scan_plugin_games(&settings.enabled_plugins);
-    let other_games = scan_other_launcher_games()
-        .into_iter()
-        // Prism is now provided through the optional plugin, so omit the legacy
-        // unconditional scan here. Its IDs and details are preserved by that adapter.
-        .filter(|game| game.source != "prism");
+    let other_games = scan_other_launcher_games_without_prism();
     for g in scan_epic_games().into_iter()
         .chain(other_games)
         .chain(plugin_games)
