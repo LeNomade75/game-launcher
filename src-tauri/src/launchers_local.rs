@@ -1864,6 +1864,27 @@ fn parse_prism_instance_name(raw: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
+fn parse_prism_instance_stats(raw: &str) -> (u64, u64, u64) {
+    let mut total_seconds = 0u64;
+    let mut last_launch_ms = 0u64;
+    let mut last_session_seconds = 0u64;
+
+    for line in raw.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let parsed = value.trim().parse::<i64>().ok().filter(|value| *value > 0).unwrap_or(0) as u64;
+        match key.trim() {
+            "totalTimePlayed" => total_seconds = parsed,
+            "lastLaunchTime" => last_launch_ms = parsed,
+            "lastTimePlayed" => last_session_seconds = parsed,
+            _ => {}
+        }
+    }
+
+    (total_seconds, last_launch_ms / 1000, last_session_seconds)
+}
+
 fn prism_instances_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     #[cfg(target_os = "windows")]
@@ -2090,6 +2111,7 @@ fn scan_prism_games() -> Vec<Game> {
             }
             let cfg = fs::read_to_string(instance_dir.join("instance.cfg")).unwrap_or_default();
             let name = parse_prism_instance_name(&cfg, &folder_name);
+            let (total_seconds, last_launch, _last_session_seconds) = parse_prism_instance_stats(&cfg);
             let id = format!("prism_{folder_name}");
             let path = instance_dir.to_string_lossy().to_string();
             games.push(Game {
@@ -2098,8 +2120,8 @@ fn scan_prism_games() -> Vec<Game> {
                 name,
                 source: "prism".to_string(),
                 size_on_disk: dir_size_quick(&instance_dir),
-                last_played: 0,
-                playtime_minutes: 0,
+                last_played: last_launch,
+                playtime_minutes: total_seconds / 60,
                 playtime_2weeks_minutes: 0,
                 exe_path: None,
                 install_dir: Some(path),
@@ -2556,6 +2578,13 @@ mod tests {
         );
         assert!(get_external_game_details("roblox").is_some());
         assert!(curated_external_artwork("roblox", "Roblox").is_some());
+    }
+
+    #[test]
+    fn test_parse_prism_instance_stats() {
+        let raw = "name=Survie\\ntotalTimePlayed=275193\\nlastLaunchTime=1735689600000\\nlastTimePlayed=3600\\n";
+        assert_eq!(parse_prism_instance_stats(raw), (275193, 1735689600, 3600));
+        assert_eq!(parse_prism_instance_stats("totalTimePlayed=-1\\nlastLaunchTime=0"), (0, 0, 0));
     }
 
     #[test]
