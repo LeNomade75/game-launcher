@@ -45,7 +45,7 @@ import type {
   VideoCodec,
   StorageOverview,
 } from "../types";
-import { api, formatSize, resolveImageSrc, type PlayniteImportResult, type UpdateCheckResult } from "../lib/tauri";
+import { api, formatSize, resolveImageSrc, type UpdateCheckResult } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
@@ -273,7 +273,6 @@ interface SettingsViewProps {
   onSetCustomGameLogo: (gameId: string, logoUrl: string | null) => Promise<void>;
   onSaveGameDiscordRpcProfile: (gameId: string, profile: GameDiscordRpcProfile) => Promise<void>;
   onRemoveCustomGame: (gameId: string) => Promise<void>;
-  onImportPlaynite: (filePath: string) => Promise<PlayniteImportResult>;
   availableUpdate: UpdateCheckResult | null;
   onCheckForUpdate: () => Promise<UpdateCheckResult>;
   onInstallUpdate: (update: UpdateCheckResult) => Promise<void>;
@@ -303,7 +302,6 @@ export function SettingsView({
   onSetCustomGameLogo,
   onSaveGameDiscordRpcProfile,
   onRemoveCustomGame,
-  onImportPlaynite,
   availableUpdate,
   onCheckForUpdate,
   onInstallUpdate,
