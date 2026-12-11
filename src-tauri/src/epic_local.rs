@@ -467,12 +467,14 @@ pub fn parse_epic_manifests(
     games
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "PascalCase", default)]
 struct LauncherInstalledFile {
     installation_list: Vec<LauncherInstalledEntry>,
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "PascalCase", default)]
 struct LauncherInstalledEntry {
@@ -483,19 +485,31 @@ struct LauncherInstalledEntry {
     app_name: String,
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn load_launcher_installed_fallback(
     games: &mut Vec<Game>,
     catalog: &HashMap<String, EpicCatalogEntry>,
 ) {
     let mut seen: HashSet<String> = games.iter().map(|g| g.id.to_ascii_lowercase()).collect();
-    let program_data = std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
-    let dat_paths = [
-        PathBuf::from(&program_data)
-            .join("Epic")
-            .join("UnrealEngineLauncher")
-            .join("LauncherInstalled.dat"),
-        PathBuf::from(r"C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat"),
-    ];
+    #[cfg(target_os = "windows")]
+    let dat_paths = {
+        let program_data =
+            std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
+        vec![
+            PathBuf::from(&program_data)
+                .join("Epic")
+                .join("UnrealEngineLauncher")
+                .join("LauncherInstalled.dat"),
+            PathBuf::from(r"C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat"),
+        ]
+    };
+    #[cfg(target_os = "macos")]
+    let dat_paths: Vec<PathBuf> = std::env::var_os("HOME")
+        .map(|home| {
+            vec![PathBuf::from(home)
+                .join("Library/Application Support/Epic/UnrealEngineLauncher/LauncherInstalled.dat")]
+        })
+        .unwrap_or_default();
 
     for dat_path in dat_paths {
         let Ok(raw) = fs::read(&dat_path) else {
@@ -507,7 +521,10 @@ fn load_launcher_installed_fallback(
         for entry in parsed.installation_list {
             let app_name = entry.app_name.trim().to_string();
             let ns = entry.namespace_id.trim();
+            #[cfg(target_os = "windows")]
             let install_loc = entry.install_location.trim().replace('/', "\\");
+            #[cfg(target_os = "macos")]
+            let install_loc = entry.install_location.trim().to_string();
             if app_name.is_empty()
                 || ns.eq_ignore_ascii_case("ue")
                 || install_loc.is_empty()
@@ -589,7 +606,7 @@ pub fn scan_epic_games() -> Vec<Game> {
         }
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     load_launcher_installed_fallback(&mut games, &catalog);
 
     games
