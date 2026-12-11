@@ -23,6 +23,7 @@ import type {
   ReplayStatus,
   ShareLinkResult,
   SteamSocialData,
+  StorageOverview,
 } from "../types";
 import { getActiveLanguage, LOCALE_BY_LANG, pickText } from "./i18n";
 
@@ -71,6 +72,7 @@ export const api = {
   getSteamPath: () => invoke<string | null>("get_steam_path"),
   getEpicPath: () => invoke<string | null>("get_epic_path"),
   getGames: () => invoke<Game[]>("get_games"),
+  getStorageOverview: () => invoke<StorageOverview>("get_storage_overview"),
   getPlaytimeAnalytics: () =>
     invoke<PlaytimeAnalytics>("get_playtime_analytics"),
   exportPlaytimeCsv: (outputPath: string) =>
@@ -152,7 +154,8 @@ export const api = {
     heroUrl?: string,
     coverUrl?: string,
     igdbMetadata?: IgdbGameMetadata | null,
-    logoUrl?: string
+    logoUrl?: string,
+    installDir?: string
   ) =>
     invoke<CustomGame>("add_custom_game", {
       name,
@@ -161,6 +164,7 @@ export const api = {
       coverUrl: coverUrl || null,
       igdbMetadata: igdbMetadata ?? null,
       logoUrl: logoUrl || null,
+      installDir: installDir || null,
     }),
   setCustomGameLogo: (gameId: string, logoUrl: string | null) =>
     invoke<void>("set_custom_game_logo", { gameId, logoUrl }),
