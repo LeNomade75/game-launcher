@@ -788,6 +788,27 @@ export function SettingsView({
     setRpcDraft(saved ? { ...saved } : { enabled:false, details:"", state:"", large_image_url:"", large_text:"", small_image_url:"", small_text:"", show_elapsed_time:true });
     setRpcNotice(null); setEditingRpcGameId((current) => current === gameId ? null : gameId);
   };
+  const suggestRpcFromIgdb = (game: CustomGame) => {
+    const summary = game.igdb_summary?.trim();
+    const details = summary ? (summary.split(/(?<=[.!?])\\s+/)[0] || summary).slice(0, 128) : game.name;
+    const tags = [...(game.igdb_genres ?? []).slice(0, 2), ...(game.igdb_platforms ?? []).slice(0, 1)];
+    const state = tags.join(" · ").slice(0, 128) || (game.igdb_developers?.[0] ?? "").slice(0, 128);
+    const publicImage = (value?: string | null) => value?.startsWith("https://") ? value : "";
+    const largeImage = publicImage(game.cover_url) || publicImage(game.hero_url);
+    const smallImage = publicImage(game.logo_url);
+    setRpcDraft((current) => ({
+      ...current,
+      enabled: true,
+      details,
+      state,
+      large_image_url: largeImage || current.large_image_url,
+      large_text: game.name.slice(0, 128),
+      small_image_url: smallImage || current.small_image_url,
+      small_text: (game.igdb_genres?.[0] || game.igdb_developers?.[0] || "").slice(0, 128),
+    }));
+    setRpcNotice(pick("Suggestions IGDB appliquées — vous pouvez tout modifier avant d’enregistrer.", "IGDB suggestions applied — edit anything before saving."));
+  };
+
   const saveGameRpcProfile = async (gameId: string) => {
     setRpcSaving(true); setRpcNotice(null);
     try { await onSaveGameDiscordRpcProfile(gameId, rpcDraft); setRpcNotice(pick("Profil RPC enregistré.", "RPC profile saved.")); }
@@ -3334,6 +3355,10 @@ export function SettingsView({
                           <button type="button" onClick={() => openGameRpcEditor(cg.id)} className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-300/20 px-2.5 py-1 text-[10px] font-semibold text-indigo-100/80 hover:bg-indigo-300/10"><Sparkles className="h-3 w-3" /> {editingRpcGameId === cg.id ? pick("Fermer RPC", "Close RPC") : pick("Personnaliser Discord RPC", "Customize Discord RPC")}</button>
                           {editingRpcGameId === cg.id && <div className="mt-3 space-y-2 rounded-xl border border-indigo-300/15 bg-indigo-300/[0.04] p-3">
                             <label className="flex items-center gap-2 text-[11px] font-medium text-white/80"><input type="checkbox" checked={rpcDraft.enabled} onChange={(e) => setRpcDraft((p) => ({ ...p, enabled: e.target.checked }))} /> {pick("Activer ce profil lorsque le jeu est lancé", "Use this profile while the game is running")}</label>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button type="button" disabled={!cg.igdb_id} onClick={() => suggestRpcFromIgdb(cg)} className="rounded-full border border-emerald-300/20 px-3 py-1.5 text-[10px] font-semibold text-emerald-100/80 hover:bg-emerald-300/10 disabled:cursor-not-allowed disabled:opacity-30">{pick("Générer des suggestions avec IGDB", "Generate suggestions with IGDB")}</button>
+                              {!cg.igdb_id && <span className="text-[10px] text-white/35">{pick("Associez d’abord ce jeu à IGDB.", "Link this game to IGDB first.")}</span>}
+                            </div>
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                               {([["details", "Activity details"], ["state", "State"], ["large_image_url", "Large image HTTPS URL"], ["large_text", "Large image hover text"], ["small_image_url", "Small image HTTPS URL"], ["small_text", "Small image hover text"]] as const).map(([field, label]) => <label key={field} className="space-y-1 text-[10px] text-white/50">{label}<input value={rpcDraft[field]} maxLength={field.includes("url") ? 2048 : 128} onChange={(e) => setRpcDraft((p) => ({ ...p, [field]: e.target.value }))} placeholder={field.includes("url") ? "https://example.com/image.png" : ""} className="w-full rounded-lg border border-white/10 bg-black/25 px-2.5 py-2 text-xs text-white outline-none focus:border-indigo-300/40" /></label>)}
                             </div>
