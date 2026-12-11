@@ -54,6 +54,7 @@ import { usePlatformInfo } from "../lib/platformInfo";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import { LauncherDiagnosticsPanel } from "./LauncherDiagnosticsPanel";
 import SaveManagerPanel from "./SaveManagerPanel";
+import { PluginsPanel } from "./PluginsPanel";
 import {
   ActivityKpiGrid,
   ActivityPerformanceGauge,
@@ -3196,6 +3197,7 @@ export function SettingsView({
 
             {tab === "local" && (
               <div className="flex flex-col gap-5 pb-6">
+                <PluginsPanel onPluginsChanged={onRescanSteam} />
                 {/* IGDB credentials */}
                 <section className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.075] via-white/[0.04] to-transparent p-5 sm:p-6 flex flex-col gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
