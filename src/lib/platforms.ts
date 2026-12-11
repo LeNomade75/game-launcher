@@ -15,6 +15,8 @@ export const PLATFORM_LABELS: Record<GameSource, string> = {
   prism: "Prism Launcher",
   multimc: "MultiMC",
   atlauncher: "ATLauncher",
+  curseforge: "CurseForge",
+  modrinth: "Modrinth App",
   playnite: "Playnite",
   local: "Local",
 };
