@@ -1885,25 +1885,51 @@ fn parse_prism_instance_stats(raw: &str) -> (u64, u64, u64) {
     (total_seconds, last_launch_ms / 1000, last_session_seconds)
 }
 
+fn prism_instances_dir_for_root(root: PathBuf) -> PathBuf {
+    let config = root.join("prismlauncher.cfg");
+    let configured = fs::read_to_string(config).ok().and_then(|raw| {
+        raw.lines().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            if !key.trim().eq_ignore_ascii_case("InstanceDir") {
+                return None;
+            }
+            let value = value.trim().trim_matches('"').trim();
+            if value.is_empty() {
+                return None;
+            }
+            let path = PathBuf::from(value);
+            Some(if path.is_absolute() { path } else { root.join(path) })
+        })
+    });
+    configured.unwrap_or_else(|| root.join("instances"))
+}
+
 fn prism_instances_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     #[cfg(target_os = "windows")]
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        dirs.push(PathBuf::from(appdata).join("PrismLauncher/instances"));
+        dirs.push(prism_instances_dir_for_root(PathBuf::from(appdata).join("PrismLauncher")));
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = crate::platform::home_dir() {
-        dirs.push(home.join("Library/Application Support/PrismLauncher/instances"));
+        dirs.push(prism_instances_dir_for_root(
+            home.join("Library/Application Support/PrismLauncher"),
+        ));
     }
     #[cfg(target_os = "linux")]
     {
         if let Some(data_home) = crate::platform::xdg_data_home() {
-            dirs.push(data_home.join("PrismLauncher/instances"));
+            dirs.push(prism_instances_dir_for_root(data_home.join("PrismLauncher")));
         }
         if let Some(home) = crate::platform::home_dir() {
-            dirs.push(home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances"));
+            dirs.push(prism_instances_dir_for_root(
+                home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"),
+            ));
         }
     }
+
+    let mut seen = HashSet::new();
+    dirs.retain(|dir| seen.insert(canonical_instance_key(dir)));
     dirs
 }
 
@@ -2578,6 +2604,20 @@ mod tests {
         );
         assert!(get_external_game_details("roblox").is_some());
         assert!(curated_external_artwork("roblox", "Roblox").is_some());
+    }
+
+    #[test]
+    fn test_prism_custom_instance_dir_from_config() {
+        let root = std::env::temp_dir().join("prism-config-test-root");
+        let config = root.join("prismlauncher.cfg");
+        let _ = fs::create_dir_all(&root);
+        fs::write(&config, "InstanceDir=../MinecraftInstances\\n").unwrap();
+        assert_eq!(
+            prism_instances_dir_for_root(root.clone()),
+            root.join("../MinecraftInstances")
+        );
+        let _ = fs::remove_file(config);
+        let _ = fs::remove_dir(root);
     }
 
     #[test]
