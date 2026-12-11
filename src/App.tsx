@@ -1131,6 +1131,7 @@ export default function App() {
           profileCustom={settings.profile_custom}
           socialLoading={socialLoading}
           showGameAndProfile={viewMode === "hero"}
+          showFavorites={settings.show_favorites_bar ?? true}
           showProfile={settings.show_profile_pill ?? true}
           heroScrolled={heroScrolled}
           onSelectGame={handleSelectGame}
