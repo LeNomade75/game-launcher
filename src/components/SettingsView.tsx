@@ -249,7 +249,10 @@ interface SettingsViewProps {
   onUpdateDiscordSettings: (
     enabled: boolean,
     clientId: string,
-    webhookUrl: string
+    webhookUrl: string,
+    showIdle: boolean,
+    onlySelectedGames: boolean,
+    selectedGameIds: string[]
   ) => Promise<void>;
   onResetCustomHeroes: () => Promise<void>;
   onRefreshBoostStatus?: () => void;
@@ -356,9 +359,11 @@ export function SettingsView({
   const [webhookUrl, setWebhookUrl] = useState<string>(
     settings.discord_webhook_url ?? ""
   );
-  const [discordEnabled, setDiscordEnabled] = useState<boolean>(
-    settings.discord_rpc_enabled ?? false
-  );
+  const [discordEnabled, setDiscordEnabled] = useState<boolean>(settings.discord_rpc_enabled ?? false);
+  const [discordClientId, setDiscordClientId] = useState(settings.discord_client_id ?? "");
+  const [discordShowIdle, setDiscordShowIdle] = useState(settings.discord_rpc_show_idle ?? true);
+  const [discordOnlySelected, setDiscordOnlySelected] = useState(settings.discord_rpc_only_selected_games ?? false);
+  const [discordSelectedGames, setDiscordSelectedGames] = useState<string[]>(settings.discord_rpc_selected_games ?? []);
   const [rpcStatus, setRpcStatus] = useState<DiscordRpcStatus | null>(null);
   const [savingDiscord, setSavingDiscord] = useState(false);
   const [boostStatus, setBoostStatus] = useState<BoostStatus | null>(null);
@@ -502,7 +507,11 @@ export function SettingsView({
   useEffect(() => {
     setWebhookUrl(settings.discord_webhook_url ?? "");
     setDiscordEnabled(settings.discord_rpc_enabled ?? false);
-  }, [settings.discord_webhook_url, settings.discord_rpc_enabled]);
+    setDiscordClientId(settings.discord_client_id ?? "");
+    setDiscordShowIdle(settings.discord_rpc_show_idle ?? true);
+    setDiscordOnlySelected(settings.discord_rpc_only_selected_games ?? false);
+    setDiscordSelectedGames(settings.discord_rpc_selected_games ?? []);
+  }, [settings.discord_webhook_url, settings.discord_rpc_enabled, settings.discord_client_id, settings.discord_rpc_show_idle, settings.discord_rpc_only_selected_games, settings.discord_rpc_selected_games]);
 
   useEffect(() => {
     if (tab !== "system") return;
@@ -593,7 +602,7 @@ export function SettingsView({
   const [logoUrl, setLogoUrl] = useState("");
   const [customLogoNotice, setCustomLogoNotice] = useState<string | null>(null);
   const [editingRpcGameId, setEditingRpcGameId] = useState<string | null>(null);
-  const [rpcDraft, setRpcDraft] = useState<GameDiscordRpcProfile>({ enabled:false, details:"", state:"", large_image_url:"", large_text:"", small_image_url:"", small_text:"", show_elapsed_time:true });
+  const [rpcDraft, setRpcDraft] = useState<GameDiscordRpcProfile>({ enabled:false, application_id:"", details:"", state:"", large_image_url:"", large_text:"", small_image_url:"", small_text:"", show_elapsed_time:true });
   const [rpcNotice, setRpcNotice] = useState<string | null>(null);
   const [rpcSaving, setRpcSaving] = useState(false);
   const [selectedIgdbGame, setSelectedIgdbGame] = useState<IgdbGameMetadata | null>(null);
@@ -786,7 +795,7 @@ export function SettingsView({
 
   const openGameRpcEditor = (gameId: string) => {
     const saved = settings.game_discord_rpc_profiles?.[gameId];
-    setRpcDraft(saved ? { ...saved } : { enabled:false, details:"", state:"", large_image_url:"", large_text:"", small_image_url:"", small_text:"", show_elapsed_time:true });
+    setRpcDraft(saved ? { ...saved, application_id: saved.application_id ?? "" } : { enabled:false, application_id:"", details:"", state:"", large_image_url:"", large_text:"", small_image_url:"", small_text:"", show_elapsed_time:true });
     setRpcNotice(null); setEditingRpcGameId((current) => current === gameId ? null : gameId);
   };
   const suggestRpcFromIgdb = (game: CustomGame) => {
@@ -3356,6 +3365,9 @@ export function SettingsView({
                           <button type="button" onClick={() => openGameRpcEditor(cg.id)} className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-300/20 px-2.5 py-1 text-[10px] font-semibold text-indigo-100/80 hover:bg-indigo-300/10"><Sparkles className="h-3 w-3" /> {editingRpcGameId === cg.id ? pick("Fermer RPC", "Close RPC") : pick("Personnaliser Discord RPC", "Customize Discord RPC")}</button>
                           {editingRpcGameId === cg.id && <div className="mt-3 space-y-2 rounded-xl border border-indigo-300/15 bg-indigo-300/[0.04] p-3">
                             <label className="flex items-center gap-2 text-[11px] font-medium text-white/80"><input type="checkbox" checked={rpcDraft.enabled} onChange={(e) => setRpcDraft((p) => ({ ...p, enabled: e.target.checked }))} /> {pick("Activer ce profil lorsque le jeu est lancé", "Use this profile while the game is running")}</label>
+                            <label className="block space-y-1 text-[10px] text-white/55">{pick("Application ID Discord (laisser vide pour utiliser celle de Game Launcher)", "Discord Application ID (leave blank to use Game Launcher)")}
+                              <input value={rpcDraft.application_id ?? ""} onChange={(e) => setRpcDraft((p) => ({ ...p, application_id: e.target.value.replace(/[^0-9]/g, "") }))} inputMode="numeric" maxLength={24} placeholder={pick("Application ID personnelle", "Your Discord Application ID")} className="w-full rounded-lg border border-white/10 bg-black/25 px-2.5 py-2 text-xs text-white outline-none focus:border-indigo-300/40" />
+                            </label>
                             <div className="flex flex-wrap items-center gap-2">
                               <button type="button" disabled={!cg.igdb_id} onClick={() => suggestRpcFromIgdb(cg)} className="rounded-full border border-emerald-300/20 px-3 py-1.5 text-[10px] font-semibold text-emerald-100/80 hover:bg-emerald-300/10 disabled:cursor-not-allowed disabled:opacity-30">{pick("Générer des suggestions avec IGDB", "Generate suggestions with IGDB")}</button>
                               {!cg.igdb_id && <span className="text-[10px] text-white/35">{pick("Associez d’abord ce jeu à IGDB.", "Link this game to IGDB first.")}</span>}
@@ -4035,6 +4047,23 @@ export function SettingsView({
                   </div>
 
                   <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-medium text-white/75">{pick("Application ID Discord par défaut", "Default Discord Application ID")}</label>
+                    <input type="text" inputMode="numeric" value={discordClientId} onChange={(e) => setDiscordClientId(e.target.value.replace(/[^0-9]/g, ""))} maxLength={24} placeholder={pick("Vide = application Game Launcher", "Empty = Game Launcher application")} className="h-9 px-3.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/30 transition" />
+                    <p className="text-[10px] text-white/35">{pick("Un Application ID personnalisé peut aussi être défini individuellement dans chaque jeu local.", "A custom Application ID can also be set separately for each local game.")}</p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-4">
+                    <div><div className="text-sm font-semibold text-white">{pick("Afficher le RPC quand aucun jeu ne tourne", "Show Rich Presence when no game is running")}</div><div className="text-xs text-white/45">{pick("Affiche Game Launcher dans Discord lorsque vous êtes dans la bibliothèque.", "Show Game Launcher on Discord while browsing your library.")}</div></div>
+                    <CorbelSwitch on={discordShowIdle} label={pick("RPC au repos", "Idle Rich Presence")} onChange={setDiscordShowIdle} />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-4">
+                    <div><div className="text-sm font-semibold text-white">{pick("Limiter le RPC à certains jeux", "Only show Rich Presence for selected games")}</div><div className="text-xs text-white/45">{pick("Les autres jeux ne publieront aucune présence Discord.", "Other games will not publish a Discord presence.")}</div></div>
+                    <CorbelSwitch on={discordOnlySelected} label={pick("Jeux sélectionnés uniquement", "Selected games only")} onChange={setDiscordOnlySelected} />
+                  </div>
+                  {discordOnlySelected && <div className="grid grid-cols-1 gap-2 rounded-xl border border-white/10 bg-black/15 p-3 sm:grid-cols-2">{games.map((game) => <label key={game.id} className="flex min-w-0 items-center gap-2 text-xs text-white/70"><input type="checkbox" checked={discordSelectedGames.includes(game.id)} onChange={(e) => setDiscordSelectedGames((current) => e.target.checked ? [...current, game.id] : current.filter((id) => id !== game.id))} className="accent-white" /><span className="truncate">{game.name}</span></label>)}{games.length === 0 && <p className="text-xs text-white/40">{pick("Aucun jeu détecté dans la bibliothèque.", "No games found in the library.")}</p>}</div>}
+
+                  <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-medium text-white/75">
                       {pick(
                         "URL Webhook Discord (envoi clips 1 clic)",
@@ -4059,7 +4088,7 @@ export function SettingsView({
                       onClick={async () => {
                         setSavingDiscord(true);
                         try {
-                          await onUpdateDiscordSettings(discordEnabled, settings.discord_client_id ?? "", webhookUrl);
+                          await onUpdateDiscordSettings(discordEnabled, discordClientId, webhookUrl, discordShowIdle, discordOnlySelected, discordSelectedGames);
                           const st = await api.getDiscordRpcStatus();
                           setRpcStatus(st);
                         } finally {
