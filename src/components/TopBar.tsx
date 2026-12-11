@@ -552,7 +552,7 @@ export function TopBar({
                 onSelectGame(quickGames[(current + 1) % quickGames.length]);
               }}
               disabled={quickGames.length < 2}
-              aria-label={pick("Jeu suivant", "Next game", "Siguiente juego", "Vorheriges Spiel")}
+              aria-label={pick("Jeu suivant", "Next game", "Siguiente juego", "Nächstes Spiel")}
               className="w-7 h-7 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 disabled:opacity-30 transition"
             >
               <ChevronRight className="w-3.5 h-3.5" />
