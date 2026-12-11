@@ -1866,8 +1866,6 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         let title_key = normalize_game_title(&game.name);
         let matching_discovered = discovered_library.iter().find(|candidate| {
             candidate.source != "playnite"
-                && candidate.exe_path.as_deref().map(normalized_import_path)
-                    .map(|candidate_path| known_paths.contains(&candidate_path)).unwrap_or(false) == false
                 && normalize_game_title(&candidate.name) == title_key
                 && candidate.exe_path.as_deref().map(|path| Path::new(path).exists()).unwrap_or(false)
         });
