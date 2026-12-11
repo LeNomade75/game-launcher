@@ -803,9 +803,15 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
 
         for (id, expected_name, expected_path) in &local_app_executables {
             let by_path = process_path.as_ref() == Some(expected_path);
-            // Only fall back to the process name when sysinfo cannot provide a path.
-            // This avoids matching an unrelated process with the same basename.
-            let by_name = process_path.is_none() && process_name == *expected_name;
+            // Only fall back to the process name when sysinfo cannot provide a path
+            // and this executable name is unique among the configured .app bundles.
+            let name_is_unique = local_app_executables
+                .iter()
+                .filter(|(_, name, _)| name == expected_name)
+                .count() == 1;
+            let by_name = process_path.is_none()
+                && name_is_unique
+                && process_name == *expected_name;
             if by_path || by_name {
                 running_ids.insert(id.clone());
                 matched_pids.insert(pid.as_u32());
