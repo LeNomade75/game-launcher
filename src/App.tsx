@@ -216,6 +216,17 @@ export default function App() {
     }
   }, [pick, showToast]);
 
+  useEffect(() => {
+    if (
+      viewMode === "library" &&
+      showUninstalledSteam &&
+      uninstalledSteamGames.length === 0 &&
+      !loadingUninstalled
+    ) {
+      void loadUninstalledSteam(false);
+    }
+  }, [viewMode, showUninstalledSteam, uninstalledSteamGames.length, loadingUninstalled, loadUninstalledSteam]);
+
   const handleToggleShowUninstalled = useCallback(() => {
     const next = !showUninstalledSteam;
     setShowUninstalledSteam(next);
