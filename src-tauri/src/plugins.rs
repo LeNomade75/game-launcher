@@ -903,6 +903,18 @@ mod tests {
     }
 
     #[test]
+    fn prism_is_optional_and_enabled_by_default() {
+        let settings = crate::models::AppSettings::default();
+        assert!(settings.enabled_plugins.iter().any(|id| id == PLUGIN_PRISM));
+
+        let enabled = list_plugins(&settings.enabled_plugins);
+        assert!(enabled.iter().find(|p| p.id == PLUGIN_PRISM).unwrap().enabled);
+
+        let disabled = list_plugins(&[]);
+        assert!(!disabled.iter().find(|p| p.id == PLUGIN_PRISM).unwrap().enabled);
+    }
+
+    #[test]
     fn plugin_support_matrix() {
         let list = list_plugins(&[]);
         let prism = list.iter().find(|p| p.id == PLUGIN_PRISM).unwrap();
