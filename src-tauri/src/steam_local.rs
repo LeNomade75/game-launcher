@@ -1019,10 +1019,28 @@ pub fn scan_uninstalled_steam_games_local(installed_ids: &HashSet<String>) -> Ve
         }
     }
 
+    // appinfo.vdf is a catalog cache, not proof of ownership. Restrict results
+    // to AppIDs present in a local account's playtime data or Steam's library artwork
+    // cache, which also covers owned games that have never been downloaded.
+    let mut owned_ids: HashSet<String> = playtime_map.keys().cloned().collect();
+    let librarycache_dir = steam_path.join("appcache").join("librarycache");
+    if let Ok(entries) = fs::read_dir(librarycache_dir) {
+        for entry in entries.flatten() {
+            let folder = entry.file_name().to_string_lossy().to_string();
+            let digits: String = folder.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.len() >= 3 {
+                owned_ids.insert(digits);
+            }
+        }
+    }
+
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for (appid, name) in all_games {
-        if installed_ids.contains(&appid) || !seen.insert(appid.clone()) {
+        if installed_ids.contains(&appid)
+            || !owned_ids.contains(&appid)
+            || !seen.insert(appid.clone())
+        {
             continue;
         }
         let pt = playtime_map.get(&appid);
