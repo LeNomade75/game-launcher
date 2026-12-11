@@ -3,7 +3,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -21,7 +22,7 @@ use crate::capture::{
     buffer_dir, get_replay_status, record_engine_event, save_replay_clip_with_meta,
     set_active_game_telemetry, start_replay_buffer, stop_replay_buffer_process,
 };
-use crate::commands::{collect_running_games_and_pids, get_games, today_ymd};
+use crate::commands::{collect_running_games_and_pids, get_games_cached, today_ymd};
 use crate::launchers_local::is_external_launcher_id;
 use crate::models::{Game, PlaySession};
 use crate::ocr;
@@ -118,6 +119,8 @@ struct OcrJob {
     ocr_tmp_dir: PathBuf,
     game_name: String,
     cooldown_secs: u64,
+    /// When the segment was last written (≈ when its events happened).
+    segment_time: SystemTime,
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -445,6 +448,105 @@ fn emit_auto_clip(
     });
 }
 
+/// An auto-clip waiting for the action to settle.
+struct PendingAutoClip {
+    game: String,
+    label: String,
+    priority: u32,
+    /// Saved only if `priority` reaches this (e.g. a lone kill waits for a second one).
+    min_priority: u32,
+    first_at: Instant,
+    due_at: Instant,
+}
+
+static PENDING_AUTO_CLIP: Mutex<Option<PendingAutoClip>> = Mutex::new(None);
+
+/// Longest a chain of events may push the save back, so the first event of
+/// the chain is still inside the replay window.
+const AUTO_CLIP_MAX_CHAIN: Duration = Duration::from_secs(10);
+
+/// Medal-style auto-clip: an event opens a short window, events landing in it
+/// extend it and upgrade the label (Double → Triple → Quad Kill), and a single
+/// clip named after the best moment is saved once the action has settled.
+/// `post_roll` is how long to keep recording after this event.
+#[allow(clippy::too_many_arguments)]
+fn request_auto_clip(
+    app: &AppHandle,
+    cooldown_guard: &CooldownGuard,
+    cooldown_secs: u64,
+    game: String,
+    label: String,
+    priority: u32,
+    min_priority: u32,
+    post_roll: Duration,
+) {
+    let now = Instant::now();
+    let mut slot = PENDING_AUTO_CLIP.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = slot.as_mut() {
+        if p.game == game {
+            extend_pending_clip(p, now, label, priority, min_priority, post_roll);
+        }
+        return;
+    }
+    *slot = Some(PendingAutoClip {
+        game,
+        label,
+        priority,
+        min_priority,
+        first_at: now,
+        due_at: now + post_roll,
+    });
+    drop(slot);
+
+    let app = app.clone();
+    let cooldown_guard = Arc::clone(cooldown_guard);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let mut slot = PENDING_AUTO_CLIP.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|p| Instant::now() < p.due_at) {
+            continue;
+        }
+        let Some(p) = slot.take() else { return };
+        drop(slot);
+        if p.priority >= p.min_priority
+            && get_replay_status(&app).active
+            && try_claim_cooldown(&cooldown_guard, cooldown_secs)
+        {
+            emit_auto_clip(&app, p.game, p.label, 0);
+        }
+        return;
+    });
+}
+
+/// Folds a new event into the pending clip: later save (capped by
+/// AUTO_CLIP_MAX_CHAIN after the first event) and the best label wins.
+fn extend_pending_clip(
+    p: &mut PendingAutoClip,
+    now: Instant,
+    label: String,
+    priority: u32,
+    min_priority: u32,
+    post_roll: Duration,
+) {
+    p.due_at = p.due_at.max((now + post_roll).min(p.first_at + AUTO_CLIP_MAX_CHAIN));
+    if priority >= p.priority {
+        p.priority = priority;
+        p.label = label;
+    }
+    p.min_priority = p.min_priority.min(min_priority);
+}
+
+fn kill_chain_label(kills: u64) -> String {
+    match kills {
+        0 | 1 => "Kill".to_string(),
+        2 => "Double Kill".to_string(),
+        3 => "Triple Kill".to_string(),
+        4 => "Quad Kill".to_string(),
+        5 => "ACE".to_string(),
+        k => format!("{k} Kills"),
+    }
+}
+
 fn start_cs2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
     std::thread::spawn(move || {
         let Ok(listener) = TcpListener::bind("127.0.0.1:47892") else {
@@ -507,18 +609,20 @@ fn start_cs2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
                 .and_then(|k| k.as_u64())
                 .unwrap_or(0);
 
-            if round_kills >= 2 && round_kills > last_round_kills {
+            // Every kill feeds the window; a lone kill is dropped unless a second follows.
+            if round_kills > last_round_kills {
                 last_round_kills = round_kills;
-                let cooldown = settings.capture.auto_clip_cooldown_secs.max(10) as u64;
-                if get_replay_status(&app).active && try_claim_cooldown(&cooldown_guard, cooldown) {
-                    let label = match round_kills {
-                        2 => "Double Kill".to_string(),
-                        3 => "Triple Kill".to_string(),
-                        4 => "Quad Kill".to_string(),
-                        5 => "ACE".to_string(),
-                        k => format!("{k} Kills"),
-                    };
-                    emit_auto_clip(&app, "Counter-Strike 2".to_string(), label, 3500);
+                if get_replay_status(&app).active {
+                    request_auto_clip(
+                        &app,
+                        &cooldown_guard,
+                        settings.capture.auto_clip_cooldown_secs.max(10) as u64,
+                        "Counter-Strike 2".to_string(),
+                        kill_chain_label(round_kills),
+                        round_kills as u32,
+                        2,
+                        Duration::from_millis(4000),
+                    );
                 }
             }
         }
@@ -592,31 +696,38 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
                     recent_kill_times
                         .retain(|t| t.elapsed() <= Duration::from_secs(14));
 
-                    let mut trigger_label: Option<String> = match recent_kill_times.len() {
-                        5.. => Some("Rampage".to_string()),
-                        4 => Some("Ultra Kill".to_string()),
-                        3 => Some("Triple Kill".to_string()),
-                        2 => Some("Double Kill".to_string()),
-                        _ => None,
+                    let chain = recent_kill_times.len() as u32;
+                    let mut trigger: (String, u32) = match chain {
+                        5.. => ("Rampage".to_string(), chain),
+                        4 => ("Ultra Kill".to_string(), 4),
+                        3 => ("Triple Kill".to_string(), 3),
+                        2 => ("Double Kill".to_string(), 2),
+                        _ => ("Kill".to_string(), 1),
                     };
-
-                    if trigger_label.is_none() && streak > last_streak {
-                        trigger_label = match streak {
-                            6 => Some("Monster Kill".to_string()),
-                            8 => Some("Godlike".to_string()),
-                            10.. => Some("Beyond Godlike".to_string()),
+                    if chain < 2 && streak > last_streak {
+                        let streak_label = match streak {
+                            6 => Some("Monster Kill"),
+                            8 => Some("Godlike"),
+                            10.. => Some("Beyond Godlike"),
                             _ => None,
                         };
+                        if let Some(l) = streak_label {
+                            trigger = (l.to_string(), 2);
+                        }
                     }
                     last_streak = streak;
 
-                    if let Some(label) = trigger_label {
-                        let cooldown = settings.capture.auto_clip_cooldown_secs.max(10) as u64;
-                        if get_replay_status(&app).active
-                            && try_claim_cooldown(&cooldown_guard, cooldown)
-                        {
-                            emit_auto_clip(&app, "Dota 2".to_string(), label, 3500);
-                        }
+                    if get_replay_status(&app).active {
+                        request_auto_clip(
+                            &app,
+                            &cooldown_guard,
+                            settings.capture.auto_clip_cooldown_secs.max(10) as u64,
+                            "Dota 2".to_string(),
+                            trigger.0,
+                            trigger.1,
+                            2,
+                            Duration::from_millis(4000),
+                        );
                     }
                 }
             }
@@ -709,10 +820,12 @@ fn name_matches_local_player(candidate: &str, active_player: Option<&str>) -> bo
     cand.eq_ignore_ascii_case(local) || cand.eq_ignore_ascii_case(local_base)
 }
 
+/// Newest highlight involving the local player since the last poll, with its
+/// priority (a Pentakill beats the Double Kill that preceded it).
 fn poll_lol_live_events(
     seen_events: &mut HashSet<u64>,
     active_player_cache: &mut Option<String>,
-) -> Option<String> {
+) -> Option<(String, u32)> {
     let client = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .timeout(Duration::from_millis(900))
@@ -750,7 +863,12 @@ fn poll_lol_live_events(
 
     let events = json.get("Events")?.as_array()?;
     let initial_seed = seen_events.is_empty();
-    let mut trigger: Option<String> = None;
+    let mut trigger: Option<(String, u32)> = None;
+    let mut keep = |label: String, priority: u32| {
+        if trigger.as_ref().is_none_or(|(_, p)| priority >= *p) {
+            trigger = Some((label, priority));
+        }
+    };
     let local_name = active_player_cache.as_deref();
 
     for ev in events {
@@ -780,34 +898,35 @@ fn poll_lol_live_events(
             "Multikill" => {
                 if name_matches_local_player(killer, local_name) {
                     let streak = ev.get("KillStreak").and_then(|v| v.as_u64()).unwrap_or(2);
-                    trigger = Some(match streak {
+                    let label = match streak {
                         2 => "Double Kill".to_string(),
                         3 => "Triple Kill".to_string(),
                         4 => "Quadra Kill".to_string(),
                         5 => "Pentakill".to_string(),
                         k => format!("{k} Kills"),
-                    });
+                    };
+                    keep(label, streak as u32);
                 }
             }
             "FirstBlood" => {
                 if name_matches_local_player(recipient, local_name)
                     || name_matches_local_player(killer, local_name)
                 {
-                    trigger = Some("First Blood".to_string());
+                    keep("First Blood".to_string(), 2);
                 }
             }
             "BaronKill" => {
                 if name_matches_local_player(killer, local_name) || assisted {
-                    trigger = Some("Baron Nashor".to_string());
+                    keep("Baron Nashor".to_string(), 2);
                 }
             }
             "DragonKill" => {
                 if name_matches_local_player(killer, local_name) || assisted {
-                    trigger = Some("Dragon".to_string());
+                    keep("Dragon".to_string(), 1);
                 }
             }
             "Ace" => {
-                trigger = Some("ACE".to_string());
+                keep("ACE".to_string(), 3);
             }
             _ => {}
         }
@@ -815,20 +934,46 @@ fn poll_lol_live_events(
     trigger
 }
 
+/// Kills detected in the current match (VALORANT kill feed), for the recap.
+static MATCH_KILLS: AtomicU32 = AtomicU32::new(0);
+
+/// Appends one line to `.ocr/ocr.log` (what each scanned segment read), so a
+/// missed auto-clip can be explained. Trimmed past 512 KB.
+fn ocr_debug_log(dir: &Path, line: &str) {
+    let path = dir.join("ocr.log");
+    if fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+        let _ = fs::remove_file(&path);
+    }
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{} {line}", today_ymd_hms());
+    }
+}
+
+fn today_ymd_hms() -> String {
+    let (date, hhmm) = current_local_date_time();
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() % 60).unwrap_or(0);
+    format!("{date} {hhmm}:{secs:02}")
+}
+
 fn spawn_ocr_worker(app: AppHandle, cooldown_guard: CooldownGuard) -> SyncSender<OcrJob> {
-    let (tx, rx) = mpsc::sync_channel::<OcrJob>(4);
+    let (tx, rx) = mpsc::sync_channel::<OcrJob>(16);
     std::thread::spawn(move || {
+        let mut feed = crate::valorant::KillFeedTracker::default();
+        let mut kill_times: Vec<Instant> = Vec::new();
         while let Ok(job) = rx.recv() {
             if !job.ts_path.exists() {
                 continue;
             }
-            let frames = ocr::extract_hud_frames_from_segment(
-                &job.ts_path,
-                &job.ocr_tmp_dir,
-                &job.game_name,
-            );
+            let is_valorant = job.game_name.to_ascii_lowercase().contains("valorant");
+            let player = if is_valorant {
+                crate::valorant::local_player().map(|(name, _)| name)
+            } else {
+                None
+            };
+            let frames = ocr::extract_scan_frames(&job.ts_path, &job.ocr_tmp_dir, &job.game_name, player.is_some());
+
             let mut detected_trigger: Option<String> = None;
-            for frame_path in &frames {
+            for frame_path in &frames.hud {
                 if let Some(txt) = ocr::ocr_image_file(frame_path) {
                     if let Some(lbl) = ocr::match_highlight_keyword(&job.game_name, &txt) {
                         detected_trigger = Some(lbl);
@@ -836,20 +981,100 @@ fn spawn_ocr_worker(app: AppHandle, cooldown_guard: CooldownGuard) -> SyncSender
                     }
                 }
             }
-            for frame_path in frames {
-                let _ = fs::remove_file(frame_path);
-            }
 
-            if let Some(trigger) = detected_trigger {
-                if get_replay_status(&app).active
-                    && try_claim_cooldown(&cooldown_guard, job.cooldown_secs)
-                {
-                    emit_auto_clip(&app, job.game_name, trigger, 0);
+            // VALORANT: each of the player's kills in the kill feed.
+            let mut new_kills = 0;
+            let mut feed_text = String::new();
+            if let Some(player) = player.as_deref() {
+                // Event time: when this segment was being recorded.
+                let age = job.segment_time.elapsed().unwrap_or_default();
+                let at = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+                for frame in &frames.feed {
+                    let words: Vec<ocr::OcrWord> = frame.iter().flat_map(|p| ocr::ocr_image_words(p)).collect();
+                    if feed_text.is_empty() {
+                        feed_text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+                    }
+                    new_kills += feed.new_kills(&crate::valorant::kill_feed_victims(&words, player), at);
                 }
+                if new_kills > 0 {
+                    MATCH_KILLS.fetch_add(new_kills, Ordering::Relaxed);
+                    kill_times.extend(std::iter::repeat_n(at, new_kills as usize));
+                }
+            }
+            for p in frames.hud.iter().chain(frames.feed.iter().flatten()) {
+                let _ = fs::remove_file(p);
+            }
+            ocr_debug_log(
+                &job.ocr_tmp_dir,
+                &format!(
+                    "{} | {} | feed: {feed_text} | kills +{new_kills} | banner: {}",
+                    job.game_name,
+                    job.ts_path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
+                    detected_trigger.as_deref().unwrap_or("-")
+                ),
+            );
+
+            if !get_replay_status(&app).active {
+                continue;
+            }
+            if new_kills > 0 {
+                // Kills less than 20 s apart chain: Double, Triple, Quadra, ACE.
+                let now = Instant::now();
+                kill_times.retain(|t| now.duration_since(*t) < Duration::from_secs(20));
+                let chain = kill_times.len() as u64;
+                request_auto_clip(
+                    &app,
+                    &cooldown_guard,
+                    job.cooldown_secs,
+                    job.game_name.clone(),
+                    kill_chain_label(chain),
+                    chain as u32,
+                    2,
+                    Duration::from_millis(1500),
+                );
+            }
+            // The scanned segment is already finished: little post-roll needed.
+            if let Some(trigger) = detected_trigger {
+                request_auto_clip(
+                    &app,
+                    &cooldown_guard,
+                    job.cooldown_secs,
+                    job.game_name,
+                    trigger,
+                    6,
+                    1,
+                    Duration::from_millis(1500),
+                );
             }
         }
     });
     tx
+}
+
+/// End-of-match recap: clips saved during the match (and kills read from the
+/// VALORANT kill feed), shown in game and in Kuro.
+fn emit_match_summary(app: &AppHandle, game: &str, with_kills: bool) {
+    let (clips, autos) = crate::capture::take_match_clip_counts();
+    let kills = MATCH_KILLS.swap(0, Ordering::Relaxed);
+    let mut detail = format!("{clips} clip(s) dont {autos} auto");
+    if with_kills {
+        detail.push_str(&format!(" · {kills} kill(s) détecté(s)"));
+    }
+    overlay::show_overlay_notification(app, "clip", format!("Fin de partie · {game}"), detail.clone());
+    let _ = app.emit(
+        "capture-notice",
+        NoticePayload {
+            message: format!("Fin de partie · {game} : {detail}"),
+            kind: "summary".to_string(),
+            play_sound: false,
+        },
+    );
+    record_engine_event(format!("Fin de partie {game} · {detail}"));
+}
+
+fn reset_match_counters() {
+    let _ = crate::capture::take_match_clip_counts();
+    MATCH_KILLS.store(0, Ordering::Relaxed);
 }
 
 pub fn start_background_watcher(app: AppHandle) {
@@ -872,6 +1097,12 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut cached_games: Vec<Game> = Vec::new();
         let mut cached_games_at: Option<Instant> = None;
         let mut last_cloud_sync = Instant::now() - Duration::from_secs(60);
+        // Match bracketing for the end-of-match recap.
+        let mut session_game: Option<String> = None;
+        let mut session_started: Option<Instant> = None;
+        let mut valorant_state: Option<String> = None;
+        let mut audio_retries = 0u32;
+        let mut last_audio_retry: Option<Instant> = None;
 
         loop {
             std::thread::sleep(Duration::from_secs(5));
@@ -886,6 +1117,24 @@ pub fn start_background_watcher(app: AppHandle) {
             // 1. Auto-Record GPU Replay Buffer whenever a Steam or external game runs
             if settings.capture.auto_record_on_game {
                 let status = get_replay_status(&app);
+                // Started on a silent desktop, the replay falls back to video only
+                // (loopback audio sends nothing until something plays). A game
+                // always has an audio stream: restart once it runs to get its sound.
+                if any_game_running
+                    && status.active
+                    && !status.audio_active
+                    && !settings.capture.audio_device.eq_ignore_ascii_case("none")
+                    && audio_retries < 3
+                    && last_audio_retry.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+                {
+                    audio_retries += 1;
+                    last_audio_retry = Some(Instant::now());
+                    stop_replay_buffer_process();
+                    if start_replay_buffer(&app).is_ok() {
+                        auto_started_replay = true;
+                    }
+                    let _ = app.emit("replay-status-changed", get_replay_status(&app));
+                }
                 if any_game_running && !status.active {
                     if start_replay_buffer(&app).is_ok() {
                         auto_started_replay = true;
@@ -997,10 +1246,17 @@ pub fn start_background_watcher(app: AppHandle) {
 
             if !any_game_running {
                 if was_game_running {
-                    if !settings.boost.realtime_boost {
-                        let _ = optimizer::restore_after_game();
-                    }
+                    // The real-time loop re-boosts on its own if another fullscreen game is up.
+                    let _ = optimizer::restore_after_game();
                     was_game_running = false;
+                    // Games without a match API: the session ends when the game closes.
+                    if let (Some(game), Some(started)) = (session_game.take(), session_started.take()) {
+                        if valorant_state.is_none() && started.elapsed() >= Duration::from_secs(120) {
+                            emit_match_summary(&app, &game, false);
+                        }
+                    }
+                    valorant_state = None;
+                    audio_retries = 0;
                 }
                 set_active_game_telemetry(None);
                 if settings.discord_rpc_show_idle && !settings.discord_rpc_only_selected_games {
@@ -1028,7 +1284,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 .map(|t| t.elapsed() >= Duration::from_secs(60))
                 .unwrap_or(true);
             if cache_stale || cached_games.is_empty() {
-                cached_games = get_games(app.clone());
+                cached_games = get_games_cached(&app);
                 cached_games_at = Some(Instant::now());
             }
 
@@ -1042,6 +1298,33 @@ pub fn start_background_watcher(app: AppHandle) {
             let active_override = active_game_obj
                 .and_then(|g| settings.game_boost_profiles.get(&g.id))
                 .map(|s| s.as_str());
+
+            if session_game.is_none() {
+                session_game = active_game_name.clone();
+                session_started = Some(Instant::now());
+                reset_match_counters();
+            }
+
+            // VALORANT: the Riot Client says when a match starts and ends.
+            let is_valorant = active_game_name
+                .as_deref()
+                .is_some_and(|n| n.to_ascii_lowercase().contains("valorant"));
+            let mut in_match = true;
+            if is_valorant {
+                let state = crate::valorant::session_loop_state();
+                let was_in_game = valorant_state.as_deref() == Some("INGAME");
+                let now_in_game = state.as_deref() == Some("INGAME");
+                if now_in_game && !was_in_game {
+                    reset_match_counters();
+                } else if was_in_game && state.is_some() && !now_in_game {
+                    emit_match_summary(&app, "VALORANT", true);
+                }
+                // Unknown state (API unreachable): keep scanning rather than miss kills.
+                in_match = now_in_game || state.is_none();
+                if state.is_some() {
+                    valorant_state = state;
+                }
+            }
 
             set_active_game_telemetry(active_game_name.clone());
             let rpc_profile = active_game_obj.and_then(|game| settings.game_discord_rpc_profiles.get(&game.id));
@@ -1220,14 +1503,21 @@ pub fn start_background_watcher(app: AppHandle) {
                             }
                             Some(prev_mtime) if modified > *prev_mtime => {
                                 stat_mtimes.insert(id.clone(), modified);
-                                if try_claim_cooldown(&cooldown_guard, cooldown_secs) {
-                                    let gname = cached_games
-                                        .iter()
-                                        .find(|g| &g.id == id)
-                                        .map(|g| g.name.clone())
-                                        .unwrap_or_else(|| format!("Jeu {id}"));
-                                    emit_auto_clip(&app, gname, "Succès Steam".to_string(), 3500);
-                                }
+                                let gname = cached_games
+                                    .iter()
+                                    .find(|g| &g.id == id)
+                                    .map(|g| g.name.clone())
+                                    .unwrap_or_else(|| format!("Jeu {id}"));
+                                request_auto_clip(
+                                    &app,
+                                    &cooldown_guard,
+                                    cooldown_secs,
+                                    gname,
+                                    "Succès Steam".to_string(),
+                                    2,
+                                    1,
+                                    Duration::from_millis(2500),
+                                );
                             }
                             _ => {}
                         }
@@ -1239,22 +1529,24 @@ pub fn start_background_watcher(app: AppHandle) {
             if settings.capture.auto_clip_lol_api
                 && active_game_name.as_deref() == Some("League of Legends")
             {
-                if let Some(lol_trigger) =
+                if let Some((label, priority)) =
                     poll_lol_live_events(&mut lol_seen_events, &mut lol_active_player)
                 {
-                    if try_claim_cooldown(&cooldown_guard, cooldown_secs) {
-                        emit_auto_clip(
-                            &app,
-                            "League of Legends".to_string(),
-                            lol_trigger,
-                            3500,
-                        );
-                    }
+                    request_auto_clip(
+                        &app,
+                        &cooldown_guard,
+                        cooldown_secs,
+                        "League of Legends".to_string(),
+                        label,
+                        priority,
+                        1,
+                        Duration::from_millis(3500),
+                    );
                 }
             }
 
             // 5. Out-of-Band WinRT OCR Highlight Scanner queued to dedicated worker thread
-            if settings.capture.auto_clip_ocr && game_focused {
+            if settings.capture.auto_clip_ocr && game_focused && in_match {
                 if let (Some(gname), Ok(buf_dir)) = (active_game_name.clone(), buffer_dir(&app)) {
                     let ocr_tmp_dir = buf_dir.join(".ocr");
                     if let Ok(entries) = fs::read_dir(&buf_dir) {
@@ -1281,21 +1573,25 @@ pub fn start_background_watcher(app: AppHandle) {
 
                         finished.sort_by_key(|(t, _, _)| *t);
 
-                        if let Some((modified, fname, ts_path)) = finished.pop() {
+                        // Every finished segment, oldest first: the loop runs every 5 s
+                        // and segments last 3 s, so taking only the newest skipped
+                        // ~40% of the footage (and the kills in it).
+                        for (modified, fname, ts_path) in finished.into_iter().rev().take(3).rev() {
                             let already_scanned = scanned_segments
                                 .get(&fname)
                                 .map(|prev| *prev == modified)
                                 .unwrap_or(false);
-
-                            if !already_scanned {
-                                scanned_segments.insert(fname, modified);
-                                let _ = ocr_tx.try_send(OcrJob {
-                                    ts_path,
-                                    ocr_tmp_dir,
-                                    game_name: gname,
-                                    cooldown_secs,
-                                });
+                            if already_scanned {
+                                continue;
                             }
+                            scanned_segments.insert(fname, modified);
+                            let _ = ocr_tx.try_send(OcrJob {
+                                ts_path,
+                                ocr_tmp_dir: ocr_tmp_dir.clone(),
+                                game_name: gname.clone(),
+                                cooldown_secs,
+                                segment_time: modified,
+                            });
                         }
                     }
                 }
@@ -1308,6 +1604,35 @@ pub fn start_background_watcher(app: AppHandle) {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn auto_clip_chain_upgrades_label_and_caps_delay() {
+        let t0 = Instant::now();
+        let mut p = PendingAutoClip {
+            game: "Counter-Strike 2".to_string(),
+            label: kill_chain_label(1),
+            priority: 1,
+            min_priority: 2,
+            first_at: t0,
+            due_at: t0 + Duration::from_secs(4),
+        };
+        // A lone kill is not worth a clip yet.
+        assert!(p.priority < p.min_priority);
+
+        extend_pending_clip(&mut p, t0 + Duration::from_secs(3), kill_chain_label(2), 2, 2, Duration::from_secs(4));
+        assert_eq!(p.label, "Double Kill");
+        assert_eq!(p.due_at, t0 + Duration::from_secs(7));
+
+        // A late triple still upgrades, but the save never slips past the cap.
+        extend_pending_clip(&mut p, t0 + Duration::from_secs(9), kill_chain_label(3), 3, 2, Duration::from_secs(4));
+        assert_eq!(p.label, "Triple Kill");
+        assert_eq!(p.due_at, t0 + AUTO_CLIP_MAX_CHAIN);
+
+        // A weaker event never downgrades the label.
+        extend_pending_clip(&mut p, t0 + Duration::from_secs(9), "Dragon".to_string(), 1, 1, Duration::from_secs(1));
+        assert_eq!(p.label, "Triple Kill");
+        assert!(p.priority >= p.min_priority);
+    }
 
     struct ChunkReader {
         inner: Cursor<Vec<u8>>,
