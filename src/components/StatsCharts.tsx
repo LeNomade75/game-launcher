@@ -1661,6 +1661,7 @@ export function StorageBreakdownDonut({
   const colors = PALETTE_HEX[palette];
   const [focusIdx, setFocusIdx] = useState<number>(-1);
   const [coverColors, setCoverColors] = useState<Record<string, string>>({});
+  const [zoomGames, setZoomGames] = useState(false);
 
   const { parts, gamesBytes, totalBytes } = useMemo(() => {
     const total = games.reduce((sum, game) => sum + (game.size_on_disk || 0), 0);
@@ -1707,9 +1708,15 @@ export function StorageBreakdownDonut({
     return () => { active = false; };
   }, [parts]);
 
+  const freeSegmentPct = zoomGames && freeSpaceBytes > 0 ? 0.5 : 0;
+  const gameChartPct = zoomGames && freeSpaceBytes > 0 ? 100 - freeSegmentPct : 100;
   let acc = 0;
-  const segs = parts.map((p) => {
-    const len = (p.value / totalBytes) * 100;
+  const segs = parts.map((part) => {
+    const len = part.isFreeSpace
+      ? (zoomGames ? freeSegmentPct : (part.value / totalBytes) * 100)
+      : zoomGames
+        ? (gamesBytes > 0 ? (part.value / gamesBytes) * gameChartPct : 0)
+        : (part.value / totalBytes) * 100;
     const item = { start: acc, len };
     acc += len;
     return item;
@@ -1718,12 +1725,15 @@ export function StorageBreakdownDonut({
   const activeIdx = focusIdx >= 0 ? focusIdx : 0;
   const activePart = parts[activeIdx];
   const activePct = activePart
-    ? Math.round((activePart.value / totalBytes) * 100)
+    ? activePart.isFreeSpace && zoomGames
+      ? 0.5
+      : Math.round((activePart.value / (zoomGames && !activePart.isFreeSpace ? gamesBytes : totalBytes)) * 100)
     : 0;
 
   return (
     <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col justify-between h-full">
-      <div className="mb-3">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
         <h3 className="text-sm font-semibold text-white">
           {pick(
             "Stockage installé sur cet ordinateur",
@@ -1740,6 +1750,18 @@ export function StorageBreakdownDonut({
             `${formatSize(gamesBytes)} Spiele · ${formatSize(freeSpaceBytes)} frei`
           )}
         </p>
+        </div>
+        {freeSpaceBytes > 0 && (
+          <button
+            type="button"
+            aria-pressed={zoomGames}
+            onClick={() => { setZoomGames((value) => !value); setFocusIdx(-1); }}
+            className={`shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition ${zoomGames ? "border-white/30 bg-white/[0.14] text-white" : "border-white/10 bg-white/[0.05] text-white/55 hover:bg-white/[0.1] hover:text-white"}`}
+            title={pick("Réduit visuellement l'espace libre à 0,5 % pour mieux voir les jeux.", "Visually reduces free space to 0.5% so game segments are easier to see.")}
+          >
+            {zoomGames ? pick("Vue normale", "Normal view") : pick("Zoomer sur les jeux", "Zoom on games")}
+          </button>
+        )}
       </div>
 
       {parts.length === 0 ? (
@@ -1831,7 +1853,7 @@ export function StorageBreakdownDonut({
             </svg>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-3">
               <span className="text-lg font-semibold text-white tabular-nums">
-                {activePct}%
+                {activePart?.isFreeSpace && zoomGames ? "<1%" : `${activePct}%`}
               </span>
               <span className="text-[10px] text-white/55 truncate max-w-[76px]">
                 {activePart?.label}
