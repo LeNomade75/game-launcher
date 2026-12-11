@@ -36,7 +36,6 @@ interface TopBarProps {
   profileCustom?: ProfileCustomization;
   socialLoading: boolean;
   showGameAndProfile?: boolean;
-  showFavorites?: boolean;
   showProfile?: boolean;
   heroScrolled?: boolean;
   onSelectGame: (game: Game) => void;
@@ -225,7 +224,6 @@ export function TopBar({
   profileCustom,
   socialLoading,
   showGameAndProfile = true,
-  showFavorites = true,
   showProfile = true,
   heroScrolled = false,
   onSelectGame,
