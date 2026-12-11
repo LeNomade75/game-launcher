@@ -672,6 +672,7 @@ fn scan_native_linux_games() -> Vec<Game> {
     };
     let latest = latest_native_install_records(&raw);
 
+    let cache = dir.join("cache/prod");
     let catalog = load_native_linux_catalog(&dir);
     let mut titles: HashMap<String, String> = HashMap::new();
     if let Ok(accounts) = fs::read_dir(cache.join("account")) {
