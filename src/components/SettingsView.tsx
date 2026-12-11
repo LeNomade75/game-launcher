@@ -717,6 +717,7 @@ export function SettingsView({
     setSelectedIgdbGame(game);
     setGameName(game.name);
     if (game.coverUrl) setCoverUrl(game.coverUrl);
+    if (game.logoUrl) setLogoUrl(game.logoUrl);
     if (game.artworkUrls[0]) setHeroUrl(game.artworkUrls[0]);
     setIgdbSearchNotice(null);
   };
@@ -3219,9 +3220,14 @@ export function SettingsView({
                             </a>
                           )}
                         </div>
-                        <div className="mt-3 flex gap-3">
+                        <div className="mt-3 flex flex-wrap items-start gap-3">
                           {selectedIgdbGame.coverUrl && <img src={selectedIgdbGame.coverUrl} alt="" className="h-24 w-[68px] flex-none rounded-lg object-cover" />}
-                          <div className="min-w-0">
+                          {selectedIgdbGame.logoUrl && (
+                            <div className="flex h-24 min-w-[150px] max-w-[220px] items-center justify-center rounded-xl bg-black/20 p-3">
+                              <img src={selectedIgdbGame.logoUrl} alt={pick("Logo du jeu", "Game logo")} className="max-h-full max-w-full object-contain" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
                             <div className="text-sm font-semibold text-white">{selectedIgdbGame.name}</div>
                             <div className="mt-1 text-[10px] leading-relaxed text-white/50">
                               {[selectedIgdbGame.firstReleaseDate ? new Date(selectedIgdbGame.firstReleaseDate * 1000).getFullYear() : null, selectedIgdbGame.genres.join(" · ")].filter(Boolean).join("  •  ")}
