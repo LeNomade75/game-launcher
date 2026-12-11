@@ -10,6 +10,8 @@ export type GameSource =
   | "battlenet"
   | "ubisoft"
   | "ea"
+  | "rockstar"
+  | "recomp"
   | "gog"
   | "xbox"
   | "roblox"
@@ -452,6 +454,7 @@ export interface BoostStatus {
   cpu_usage_pct: number;
   power_plan_name: string;
   boosted_pids_count: number;
+  protected_pids_count: number;
   throttled_apps_count: number;
   game_mode_enabled: boolean;
   hags_enabled: boolean;
