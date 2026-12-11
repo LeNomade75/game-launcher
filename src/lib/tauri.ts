@@ -27,7 +27,24 @@ import type {
 } from "../types";
 import { getActiveLanguage, LOCALE_BY_LANG, pickText } from "./i18n";
 
-export interface LauncherDiagnostics { report: unknown; text: string; }
+export interface LauncherDiagnostics {
+  report: {
+    app_version: string;
+    os: string;
+    arch: string;
+    generated_at_unix: number;
+    launchers: Array<{
+      id: string;
+      name: string;
+      supported: boolean;
+      detected: boolean;
+      games: number;
+      hint: string;
+      probes: Array<{ kind: string; target: string; found: boolean }>;
+    }>;
+  };
+  text: string;
+}
 
 export interface UpdateCheckResult {
   current_version: string;
