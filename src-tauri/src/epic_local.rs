@@ -1098,15 +1098,20 @@ pub fn build_epic_game_details(
 pub fn get_epic_game_details(appid: &str) -> Option<GameDetails> {
     if let Some(data_path) = detect_epic_data_path() {
         let catalog = load_epic_catalog(&data_path);
-        return build_epic_game_details(appid, &catalog);
+        if let Some(details) = build_epic_game_details(appid, &catalog) {
+            return Some(details);
+        }
     }
 
     #[cfg(target_os = "linux")]
     if let Some(dir) = native_linux_dir() {
-        return build_epic_game_details(appid, &load_native_linux_catalog(&dir));
+        if let Some(details) = build_epic_game_details(appid, &load_native_linux_catalog(&dir)) {
+            return Some(details);
+        }
     }
 
-    None
+    // Heroic and standalone Legendary share the Legendary metadata format.
+    get_legendary_game_details(appid)
 }
 
 /* -------------------------------------------------------------------------
