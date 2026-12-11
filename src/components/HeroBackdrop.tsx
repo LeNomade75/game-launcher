@@ -151,6 +151,11 @@ export function HeroBackdrop({
   }, [slides, safeIdx]);
 
   const handleImageError = () => {
+    if (shuffleImages.length > 0 && activeSrc) {
+      setFailedUrls((prev) => new Set(prev).add(activeSrc));
+      setSlideIndex(0);
+      return;
+    }
     if (activeSrc && safeIdx > 0) {
       setFailedUrls((prev) => {
         const next = new Set(prev);
