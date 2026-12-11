@@ -475,8 +475,12 @@ export default function App() {
   }, [sortedGames, settings.hide_unplayed_quick]);
 
   const selectedGame = useMemo(
-    () => sortedGames.find((g) => g.id === selectedGameId) ?? sortedGames[0] ?? null,
-    [sortedGames, selectedGameId]
+    () =>
+      sortedGames.find((g) => g.id === selectedGameId) ??
+      uninstalledSteamGames.find((g) => g.id === selectedGameId) ??
+      sortedGames[0] ??
+      null,
+    [sortedGames, uninstalledSteamGames, selectedGameId]
   );
 
   const quickDockGames = useMemo(() => {
