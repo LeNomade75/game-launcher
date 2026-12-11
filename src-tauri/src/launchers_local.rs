@@ -2823,7 +2823,7 @@ mod tests {
             known_external_process_names("roblox_player", "Roblox"),
             &["robloxplayerbeta.exe", "windows10universal.exe", "robloxplayer", "sober"]
         );
-        assert!(get_external_game_details("roblox").is_some());
+        assert!(get_external_game_details("roblox", "en").is_some());
         assert!(curated_external_artwork("roblox", "Roblox").is_some());
     }
 
