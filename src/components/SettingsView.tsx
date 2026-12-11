@@ -1180,7 +1180,6 @@ export function SettingsView({
                       const usedPct = disk.total_bytes > 0 ? Math.min(100, disk.used_bytes / disk.total_bytes * 100) : 0;
                       const gamePct = disk.total_bytes > 0 ? Math.min(usedPct, disk.games_bytes / disk.total_bytes * 100) : 0;
                       const otherPct = disk.total_bytes > 0 ? Math.min(Math.max(0, usedPct - gamePct), 100 - gamePct) : 0;
-                      const freePct = Math.max(0, 100 - gamePct - otherPct);
                       return <div key={disk.mount_point} className="rounded-2xl border border-white/[0.07] bg-black/[0.16] p-4 sm:p-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0">
