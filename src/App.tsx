@@ -848,9 +848,10 @@ export default function App() {
     heroUrl?: string,
     coverUrl?: string,
     igdbMetadata?: IgdbGameMetadata | null,
-    logoUrl?: string
+    logoUrl?: string,
+    installDir?: string
   ) => {
-    const created = await api.addCustomGame(name, exePath, heroUrl, coverUrl, igdbMetadata, logoUrl);
+    const created = await api.addCustomGame(name, exePath, heroUrl, coverUrl, igdbMetadata, logoUrl, installDir);
     await loadLibrary();
     setSelectedGameId(created.id);
     showToast(
