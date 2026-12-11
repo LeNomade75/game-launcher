@@ -5,6 +5,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Gamepad2,
   Image as ImageIcon,
   LayoutGrid,
@@ -517,33 +519,7 @@ export function TopBar({
           </div>
         )}
 
-        {showGameAndProfile && showFavorites && quickGames.length > 0 && (
-          <div className="pointer-events-auto h-11 flex items-center gap-2 px-2.5 rounded-full bg-black border-0 shadow-[0_10px_30px_rgba(0,0,0,0.65)]">
-            <div className="flex items-center gap-1.5">
-              {quickGames.map((game) => (
-                <GameDockIcon
-                  key={game.id}
-                  game={game}
-                  isSelected={game.id === selectedGameId}
-                  onClick={() => onSelectGame(game)}
-                />
-              ))}
-            </div>
-
-            <div className="h-5 border-l border-white/10 mx-0.5" />
-
-            <button
-              type="button"
-              onClick={onOpenLibrary}
-              title={pick("Voir toute la bibliothèque", "View full library", "Ver toda la biblioteca", "Gesamte Bibliothek anzeigen")}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 transition"
-            >
-              <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
-            </button>
-          </div>
-        )}
-
-        {showGameAndProfile && showProfile && (
+{showGameAndProfile && showProfile && (
           <div ref={profileContainerRef} className="pointer-events-auto relative">
             <div
               role="button"
@@ -874,6 +850,67 @@ export function TopBar({
           </button>
         </div>
       </header>
+
+      {/* Hero-only quick game dock, positioned at the bottom-center as requested. */}
+      {showGameAndProfile && showFavorites && quickGames.length > 0 && (
+        <nav
+          aria-label={pick("Jeux rapides", "Quick games", "Juegos rápidos", "Schnellzugriff auf Spiele")}
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 pointer-events-auto h-12 max-w-[calc(100vw-2rem)] flex items-center gap-2 px-2.5 rounded-full bg-black/95 border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const index = quickGames.findIndex((game) => game.id === selectedGameId);
+              const current = index >= 0 ? index : 0;
+              onSelectGame(quickGames[(current - 1 + quickGames.length) % quickGames.length]);
+            }}
+            disabled={quickGames.length < 2}
+            aria-label={pick("Jeu précédent", "Previous game", "Juego anterior", "Vorheriges Spiel")}
+            title={pick("Jeu précédent", "Previous game", "Juego anterior", "Vorheriges Spiel")}
+            className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 disabled:opacity-30 transition"
+          >
+            <ChevronLeft className="w-4 h-4" strokeWidth={2} />
+          </button>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {quickGames.map((game) => (
+              <GameDockIcon
+                key={game.id}
+                game={game}
+                isSelected={game.id === selectedGameId}
+                onClick={() => onSelectGame(game)}
+              />
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const index = quickGames.findIndex((game) => game.id === selectedGameId);
+              const current = index >= 0 ? index : 0;
+              onSelectGame(quickGames[(current + 1) % quickGames.length]);
+            }}
+            disabled={quickGames.length < 2}
+            aria-label={pick("Jeu suivant", "Next game", "Siguiente juego", "Nächstes Spiel")}
+            title={pick("Jeu suivant", "Next game", "Siguiente juego", "Nächstes Spiel")}
+            className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 disabled:opacity-30 transition"
+          >
+            <ChevronRight className="w-4 h-4" strokeWidth={2} />
+          </button>
+
+          <div className="h-5 border-l border-white/10 mx-0.5 shrink-0" />
+
+          <button
+            type="button"
+            onClick={onOpenLibrary}
+            title={pick("Voir toute la bibliothèque", "View full library", "Ver toda la biblioteca", "Gesamte Bibliothek anzeigen")}
+            aria-label={pick("Bibliothèque complète", "Full library", "Biblioteca completa", "Gesamte Bibliothek")}
+            className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 transition"
+          >
+            <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
+          </button>
+        </nav>
+      )}
     </>
   );
 }
