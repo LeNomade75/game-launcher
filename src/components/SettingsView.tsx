@@ -310,7 +310,18 @@ export function SettingsView({
   }, []);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [storageOverview, setStorageOverview] = useState<StorageOverview | null>(null);
-  const [selectedStorageDisks, setSelectedStorageDisks] = useState<string[] | null>(null);
+  const [selectedStorageDisks, setSelectedStorageDisks] = useState<string[] | null>(() => {
+    try {
+      const saved = window.localStorage.getItem("game-launcher.storage-visible-drives");
+      if (saved === null) return null;
+      const parsed: unknown = JSON.parse(saved);
+      return Array.isArray(parsed) && parsed.every((item) => typeof item === "string")
+        ? parsed
+        : null;
+    } catch {
+      return null;
+    }
+  });
   const [storageLoading, setStorageLoading] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
@@ -481,12 +492,29 @@ export function SettingsView({
 
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        "game-launcher.storage-visible-drives",
+        JSON.stringify(selectedStorageDisks)
+      );
+    } catch {
+      // Storage preferences are best-effort; the view remains usable if storage is unavailable.
+    }
+  }, [selectedStorageDisks]);
+
+  useEffect(() => {
     if (tab !== "activity") return;
     let active = true;
     setStorageLoading(true);
     setStorageError(null);
     void api.getStorageOverview()
-      .then((overview) => { if (active) setStorageOverview(overview); })
+      .then((overview) => {
+        if (!active) return;
+        setStorageOverview(overview);
+        setSelectedStorageDisks((current) => current === null
+          ? null
+          : current.filter((mount) => overview.disks.some((disk) => disk.mount_point === mount)));
+      })
       .catch((error) => { if (active) setStorageError(String(error)); })
       .finally(() => { if (active) setStorageLoading(false); });
     return () => { active = false; };
