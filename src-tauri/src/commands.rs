@@ -1853,7 +1853,7 @@ pub fn update_discord_settings(
     save_settings_to_disk(&app, &settings)?;
 
     let active_game = detect_active_game_name(&app);
-    if active_game.is_none() && !settings.discord_rpc_show_idle {
+    if settings.discord_rpc_only_selected_games || (active_game.is_none() && !settings.discord_rpc_show_idle) {
         discord_rpc::disconnect_discord_rpc();
     } else {
         discord_rpc::sync_discord_presence(
