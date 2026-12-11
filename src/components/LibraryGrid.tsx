@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Gamepad2, LayoutGrid, List, Play, Plus, Search, Square, Star, X } from "lucide-react";
+import { Download, Gamepad2, LayoutGrid, List, Play, Plus, Search, Square, Star, X } from "lucide-react";
 import type { Game, GameSource, LibrarySortMode } from "../types";
 import { formatPlaytime, formatSize, resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
@@ -13,6 +13,10 @@ type FilterKind = "all" | "favorites" | GameSource;
 
 interface LibraryGridProps {
   games: Game[];
+  uninstalledGames?: Game[];
+  showUninstalled?: boolean;
+  loadingUninstalled?: boolean;
+  onToggleShowUninstalled?: () => void;
   runningGameIds: Set<string>;
   initialFilter?: FilterKind;
   defaultSort?: LibrarySortMode;
@@ -66,6 +70,7 @@ function LibraryCard({
   }, [game.id, candidates]);
 
   const src = imgIdx < candidates.length ? candidates[imgIdx] : "";
+  const isUninstalledSteam = game.source === "steam" && !game.install_dir;
 
   return (
     <div
@@ -80,7 +85,7 @@ function LibraryCard({
           onSelect();
         }
       }}
-      className="group cursor-pointer flex flex-col"
+      className={`group cursor-pointer flex flex-col ${isUninstalledSteam ? "opacity-75 hover:opacity-100" : ""}`}
       // Offscreen cards skip layout and paint until scrolled near
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 300px" }}
     >
@@ -105,6 +110,11 @@ function LibraryCard({
 
         {/* Subtle hover vignette */}
         <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
+        {isUninstalledSteam && (
+          <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-[10px] font-semibold text-amber-300">
+            {pick("Non installé", "Not installed", "No instalado", "Nicht installiert")}
+          </span>
+        )}
 
         {/* Favorite toggle */}
         <button
@@ -142,10 +152,10 @@ function LibraryCard({
               e.stopPropagation();
               onPlay();
             }}
-            title={`Lancer ${game.name}`}
+            title={isUninstalledSteam ? `Installer ${game.name} via Steam` : `Lancer ${game.name}`}
             className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 hover:scale-105"
           >
-            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+            {isUninstalledSteam ? <Download className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
           </button>
         )}
       </div>
@@ -159,6 +169,10 @@ function LibraryCard({
 
 export function LibraryGrid({
   games,
+  uninstalledGames = [],
+  showUninstalled = false,
+  loadingUninstalled = false,
+  onToggleShowUninstalled,
   runningGameIds,
   initialFilter = "all",
   defaultSort = "recent",
@@ -203,9 +217,15 @@ export function LibraryGrid({
     setSort(defaultSort);
   }, [defaultSort]);
 
+  const combinedGames = useMemo(() => {
+    if (!showUninstalled || uninstalledGames.length === 0) return games;
+    const seen = new Set(games.map((game) => game.id));
+    return [...games, ...uninstalledGames.filter((game) => !seen.has(game.id))];
+  }, [games, uninstalledGames, showUninstalled]);
+
   const filteredGames = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = games.filter((g) => {
+    const list = combinedGames.filter((g) => {
       if (filter === "favorites" && !g.is_favorite) return false;
       if (filter !== "all" && filter !== "favorites" && g.source !== filter) {
         return false;
@@ -225,7 +245,7 @@ export function LibraryGrid({
       return b.last_played - a.last_played || a.name.localeCompare(b.name);
     });
     return list;
-  }, [games, search, filter, sort]);
+  }, [combinedGames, search, filter, sort]);
 
   const filters = useMemo<{ id: FilterKind; label: string }[]>(() => {
     const present = new Set<GameSource>(games.map((g) => g.source));
@@ -316,6 +336,22 @@ export function LibraryGrid({
                 className="pl-9 pr-3.5 h-8 w-44 rounded-full bg-white/[0.06] text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-white/[0.11] transition-colors"
               />
             </div>
+
+            {onToggleShowUninstalled && (
+              <button
+                type="button"
+                onClick={onToggleShowUninstalled}
+                title={pick("Afficher les jeux Steam non installés", "Show uninstalled Steam games")}
+                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-xs font-medium transition ${
+                  showUninstalled
+                    ? "bg-white text-zinc-950 font-semibold"
+                    : "bg-white/[0.06] text-white/70 hover:text-white hover:bg-white/[0.12]"
+                }`}
+              >
+                <Download className={`w-3.5 h-3.5 ${loadingUninstalled ? "animate-bounce" : ""}`} />
+                <span>{loadingUninstalled ? pick("Chargement...", "Loading...") : pick("Non installés", "Uninstalled")}</span>
+              </button>
+            )}
 
             <div className="inline-flex rounded-full bg-white/[0.06] p-0.5 gap-0.5">
               {sorts.map((s) => {
