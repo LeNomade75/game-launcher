@@ -1226,10 +1226,6 @@ export default function App() {
               )}
               customHeroUrl={selectedGame ? settings.custom_heroes?.[selectedGame.id] ?? null : null}
               shuffleImages={selectedGame ? settings.hero_shuffle_images?.[selectedGame.id] ?? [] : []}
-              shuffleConfigured={Boolean(
-                selectedGame &&
-                Object.prototype.hasOwnProperty.call(settings.hero_shuffle_images ?? {}, selectedGame.id)
-              )}
               onUpdateShuffleImages={(gameId, images) =>
                 handleUpdatePreferences({
                   hero_shuffle_images: {
