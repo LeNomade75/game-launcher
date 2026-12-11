@@ -240,6 +240,14 @@ fn is_shared_lifetime_total(game_id: &str, source: Option<&str>) -> bool {
 }
 
 
+fn infer_custom_game_install_dir(exe_path: &str) -> Option<String> {
+    let path = Path::new(exe_path);
+    if path.extension().and_then(|ext| ext.to_str()).map(|ext| ext.eq_ignore_ascii_case("app")).unwrap_or(false) {
+        return Some(path.to_string_lossy().to_string());
+    }
+    path.parent().map(|parent| parent.to_string_lossy().to_string())
+}
+
 fn directory_size_bytes(path: &Path) -> u64 {
     let Ok(metadata) = fs::symlink_metadata(path) else { return 0; };
     if metadata.file_type().is_symlink() { return 0; }
@@ -359,7 +367,7 @@ pub fn get_games(app: AppHandle) -> Vec<Game> {
         .to_string();
 
     for custom in settings.custom_games {
-        let install_dir = custom.install_dir.clone().or_else(|| Path::new(&custom.exe_path).parent().map(|p| p.to_string_lossy().to_string()));
+        let install_dir = custom.install_dir.clone().or_else(|| infer_custom_game_install_dir(&custom.exe_path));
         let size_on_disk = install_dir.as_deref().map(|p| directory_size_bytes(Path::new(p))).unwrap_or(0);
         let hero_url = custom.hero_url.unwrap_or_default();
         let logo_url = custom.logo_url.unwrap_or_default();
@@ -1710,8 +1718,9 @@ pub fn import_playnite_custom_games(app: AppHandle, file_path: String) -> Result
         let last_played = game.last_activity.as_deref().and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok()).map(|v| v.timestamp().max(0) as u64).unwrap_or(0);
         let launch_args = game.arguments.clone().filter(|v| !v.trim().is_empty());
         if let Some(args) = launch_args.clone() { settings.game_launch_args.insert(id.clone(), args); }
+        let install_dir = infer_custom_game_install_dir(&exe_path);
         settings.custom_games.push(CustomGame {
-            id: id.clone(), name: game.name.trim().to_string(), exe_path, process_path, install_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()), logo_url: None, hero_url, cover_url,
+            id: id.clone(), name: game.name.trim().to_string(), exe_path, process_path, install_dir, logo_url: None, hero_url, cover_url,
             last_played, playtime_minutes: game.playtime_seconds / 60, launch_args,
             working_dir: game.working_directory.clone().filter(|v| !v.trim().is_empty()),
             igdb_id: None,
