@@ -33,8 +33,59 @@ function focusElement(el: HTMLElement) {
 }
 
 function navigate(direction: Direction) {
-  const items = focusable();
   const current = document.activeElement as HTMLElement | null;
+  const libraryCards = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-pad-library-card]")
+  ).filter(visible);
+
+  // In the library, move between game covers/rows as a single navigation grid.
+  // Ignore the nested favorite/play buttons until the user tabs into them.
+  if (libraryCards.length > 0 && (
+    current?.hasAttribute("data-pad-library-card") ||
+    current?.closest("[data-pad-library-card]") ||
+    !current || !focusable().includes(current)
+  )) {
+    if (!current || !libraryCards.includes(current)) {
+      focusElement(libraryCards[0]);
+      return;
+    }
+    const a = current.getBoundingClientRect();
+    const ax = a.left + a.width / 2;
+    const ay = a.top + a.height / 2;
+    let best: HTMLElement | null = null;
+    let bestScore = Infinity;
+    for (const el of libraryCards) {
+      if (el === current) continue;
+      const b = el.getBoundingClientRect();
+      const bx = b.left + b.width / 2;
+      const by = b.top + b.height / 2;
+      let along = 0;
+      let across = 0;
+      if (direction === "right") {
+        if (bx <= ax) continue;
+        along = Math.max(0, b.left - a.right);
+        across = Math.abs(by - ay);
+      } else if (direction === "left") {
+        if (bx >= ax) continue;
+        along = Math.max(0, a.left - b.right);
+        across = Math.abs(by - ay);
+      } else if (direction === "down") {
+        if (by <= ay) continue;
+        along = Math.max(0, b.top - a.bottom);
+        across = Math.abs(bx - ax);
+      } else {
+        if (by >= ay) continue;
+        along = Math.max(0, a.top - b.bottom);
+        across = Math.abs(bx - ax);
+      }
+      const score = along + across * 2.2;
+      if (score < bestScore) { best = el; bestScore = score; }
+    }
+    if (best) focusElement(best);
+    return;
+  }
+
+  const items = focusable();
   if (!current || !items.includes(current)) {
     const preferred = items.find((el) => el.hasAttribute("data-pad-default"));
     if (preferred ?? items[0]) focusElement((preferred ?? items[0])!);

@@ -69,7 +69,17 @@ function LibraryCard({
 
   return (
     <div
+      data-pad-library-card
+      tabIndex={0}
+      aria-label={game.name}
       onClick={onSelect}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
       className="group cursor-pointer flex flex-col"
       // Offscreen cards skip layout and paint until scrolled near
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 300px" }}
@@ -406,6 +416,17 @@ export function LibraryGrid({
                 return (
                   <div
                     key={game.id}
+                    data-pad-library-card
+                    tabIndex={0}
+                    aria-label={game.name}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return;
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onSelectGame(game);
+                        onClose();
+                      }
+                    }}
                     style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
                     onClick={() => {
                       onSelectGame(game);
