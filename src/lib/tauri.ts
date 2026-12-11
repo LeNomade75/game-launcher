@@ -149,7 +149,8 @@ export const api = {
     exePath: string,
     heroUrl?: string,
     coverUrl?: string,
-    igdbMetadata?: IgdbGameMetadata | null
+    igdbMetadata?: IgdbGameMetadata | null,
+    logoUrl?: string
   ) =>
     invoke<CustomGame>("add_custom_game", {
       name,
@@ -157,7 +158,10 @@ export const api = {
       heroUrl: heroUrl || null,
       coverUrl: coverUrl || null,
       igdbMetadata: igdbMetadata ?? null,
+      logoUrl: logoUrl || null,
     }),
+  setCustomGameLogo: (gameId: string, logoUrl: string | null) =>
+    invoke<void>("set_custom_game_logo", { gameId, logoUrl }),
   removeCustomGame: (gameId: string) =>
     invoke<void>("remove_custom_game", { gameId }),
   importPlayniteCustomGames: (filePath: string) =>
