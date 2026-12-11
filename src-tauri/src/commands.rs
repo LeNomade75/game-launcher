@@ -1675,7 +1675,7 @@ pub fn set_game_discord_rpc_profile(app: AppHandle, game_id: String, profile: Ga
 #[tauri::command]
 pub fn remove_custom_game(app: AppHandle, game_id: String) -> Result<(), String> {
     let mut settings = load_settings(&app);
-    settings.custom_games.retain(|g| g.id != &game_id);
+    settings.custom_games.retain(|g| g.id != game_id);
     settings.game_discord_rpc_profiles.remove(&game_id);
     settings.favorites.retain(|id| id != &game_id);
     save_settings_to_disk(&app, &settings)
