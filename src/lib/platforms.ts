@@ -9,6 +9,10 @@ export const PLATFORM_LABELS: Record<GameSource, string> = {
   ea: "EA",
   gog: "GOG",
   xbox: "Xbox",
+  roblox: "Roblox",
+  prism: "Prism Launcher",
+  multimc: "MultiMC",
+  atlauncher: "ATLauncher",
   playnite: "Playnite",
   local: "Local",
 };
@@ -22,6 +26,10 @@ export const PLATFORM_ORDER: GameSource[] = [
   "ea",
   "gog",
   "xbox",
+  "roblox",
+  "prism",
+  "multimc",
+  "atlauncher",
   "playnite",
   "local",
 ];
