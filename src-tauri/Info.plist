@@ -4,5 +4,7 @@
 <dict>
   <key>NSScreenCaptureUsageDescription</key>
   <string>Game Launcher capture votre écran et le son du système pour créer des clips Replay à la demande.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Game Launcher utilise le microphone sélectionné pour mélanger votre voix au son des clips Replay, uniquement lorsque cette option est activée.</string>
 </dict>
 </plist>
