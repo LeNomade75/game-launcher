@@ -1409,8 +1409,29 @@ export function SettingsView({
                   </div>
                 )}
 
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Activer les captures", "Enable captures", "Activar capturas", "Aufnahmen aktivieren")}
+                    </div>
+                    <div className="text-xs text-white/50 mt-0.5">
+                      {pick(
+                        "Désactive entièrement le Replay, les clips, les screenshots, les captures automatiques et leurs raccourcis.",
+                        "Completely disables Replay, clips, screenshots, automatic captures and their hotkeys.",
+                        "Desactiva Replay, clips, capturas de pantalla, capturas automáticas y sus atajos.",
+                        "Deaktiviert Replay, Clips, Screenshots, automatische Aufnahmen und Tastenkürzel."
+                      )}
+                    </div>
+                  </div>
+                  <CorbelSwitch
+                    on={settings.capture.enabled ?? true}
+                    label={pick("Captures activées", "Captures enabled", "Capturas activadas", "Aufnahmen aktiviert")}
+                    onChange={(v) => void applyCapturePatch({ enabled: v })}
+                  />
+                </div>
+
                 {/* Global Hotkeys */}
-                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
+                <div className={`rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5 ${settings.capture.enabled === false ? "opacity-45 pointer-events-none" : ""}`}>
                   <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
                     {pick(
                       "Raccourcis globaux (actifs en jeu)",
