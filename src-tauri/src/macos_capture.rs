@@ -253,7 +253,10 @@ fn audio_sample_to_f32_stereo(sample: &CMSampleBuffer) -> Option<Vec<u8>> {
     let is_float = format.audio_is_float();
     let big_endian = format.audio_is_big_endian();
     let list = sample.audio_buffer_list().ok()?;
-    let buffers: Vec<_> = list.iter().collect();
+    // Use borrowed AudioBuffer entries so channel-count metadata remains available.
+    let buffers: Vec<_> = (0..list.num_buffers())
+        .filter_map(|index| list.get(index))
+        .collect();
     if buffers.is_empty() {
         return None;
     }
