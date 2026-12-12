@@ -295,7 +295,9 @@ pub struct PlatformInfo {
 }
 
 pub fn platform_info() -> PlatformInfo {
-    let ffmpeg = has_tool("ffmpeg");
+    // Execute FFmpeg to verify it really works. On Windows this also restores
+    // the installed app-local FFmpeg directory from the persisted user PATH.
+    let ffmpeg = crate::ffmpeg::is_available();
 
     #[cfg(target_os = "windows")]
     {
