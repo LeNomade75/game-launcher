@@ -2087,12 +2087,19 @@ export function SettingsView({
                         )}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
-                        {pick(
-                          "Ajoute votre voix dans les clips en plus du son du jeu",
-                          "Adds your voice to clips alongside game audio",
-                          "Añade tu voz a los clips junto al sonido del juego",
-                          "Fügt deine Stimme zusätzlich zum Spielton hinzu"
-                        )}
+                        {platform?.os === "macos"
+                          ? pick(
+                              "La capture du microphone n'est pas encore disponible sur macOS ; le son système est déjà capturé.",
+                              "Microphone capture is not available on macOS yet; system audio is captured.",
+                              "La captura del micrófono aún no está disponible en macOS; el audio del sistema sí se captura.",
+                              "Mikrofonaufnahme ist unter macOS noch nicht verfügbar; Systemaudio wird aufgenommen."
+                            )
+                          : pick(
+                              "Ajoute votre voix dans les clips en plus du son du jeu",
+                              "Adds your voice to clips alongside game audio",
+                              "Añade tu voz a los clips junto al sonido del juego",
+                              "Fügt deine Stimme zusätzlich zum Spielton hinzu"
+                            )}
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
