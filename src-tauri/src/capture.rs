@@ -843,6 +843,10 @@ fn build_video_pipelines(
 }
 
 pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
+    if !load_settings(app).capture.enabled {
+        stop_replay_buffer_process();
+        return Err("La capture est désactivée dans les paramètres".to_string());
+    }
     if !is_ffmpeg_available() {
         let mut g = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
         g.last_error = Some("FFmpeg introuvable dans le PATH système".to_string());
@@ -1196,22 +1200,13 @@ pub fn save_replay_clip_with_meta(
     let filename = format!("{prefix}_{ts}_{seq}.mp4");
     let out_path = out_dir.join(&filename);
 
-    let result = Command::new("ffmpeg")
+    let mut result = Command::new("ffmpeg")
         .args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-fflags",
-            "+genpts",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
+            "-y", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt",
+            "-f", "concat", "-safe", "0", "-i",
         ])
         .arg(&concat_path)
-        .args(["-c", "copy", "-movflags", "+faststart"])
+        .args(["-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
         .arg(&out_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1219,10 +1214,35 @@ pub fn save_replay_clip_with_meta(
         .no_window()
         .status();
 
+    // Some Windows FFmpeg builds/muxer combinations reject timestamped MPEG-TS
+    // stream-copy into MP4. Retry with a broadly supported H.264/AAC transcode.
+    let copied_ok = matches!(result, Ok(s) if s.success())
+        && fs::metadata(&out_path).map(|m| m.len() > 4096).unwrap_or(false);
+    if !copied_ok {
+        let _ = fs::remove_file(&out_path);
+        result = Command::new("ffmpeg")
+            .args([
+                "-y", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt",
+                "-f", "concat", "-safe", "0", "-i",
+            ])
+            .arg(&concat_path)
+            .args([
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                "-movflags", "+faststart",
+            ])
+            .arg(&out_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .no_window()
+            .status();
+    }
+
     let _ = fs::remove_file(&concat_path);
 
     match result {
-        Ok(s) if s.success() && out_path.exists() => {
+        Ok(s) if s.success() && fs::metadata(&out_path).map(|m| m.len() > 4096).unwrap_or(false) => {
             let resolved_game = game_name.or_else(|| detect_active_game_name(app));
 
             // Collect timeline bookmarks within this clip window
@@ -2189,6 +2209,9 @@ pub fn rename_capture(
 }
 
 pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
+    if !load_settings(app).capture.enabled {
+        return Err("La capture est désactivée dans les paramètres".to_string());
+    }
     // macOS and Linux use native screenshot tools; Linux falls back to ffmpeg on its own
     if cfg!(target_os = "windows") && !is_ffmpeg_available() {
         return Err("FFmpeg introuvable dans le PATH système".to_string());
@@ -2438,6 +2461,13 @@ pub fn open_captures_folder(app: &AppHandle) -> Result<(), String> {
 pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Result<(), String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
+    if !settings.enabled {
+        let mut reg = hotkey_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        reg.clip_shortcut = None;
+        reg.screenshot_shortcut = None;
+        reg.bookmark_shortcut = None;
+        return Ok(());
+    }
 
     let clip_str = settings.clip_hotkey.trim();
     let screen_str = settings.screenshot_hotkey.trim();
@@ -2487,6 +2517,9 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
 }
 
 pub fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
+    if !load_settings(app).capture.enabled {
+        return;
+    }
     let (is_clip, is_screen, is_bookmark) = {
         let reg = hotkey_mutex().lock().unwrap_or_else(|e| e.into_inner());
         (
