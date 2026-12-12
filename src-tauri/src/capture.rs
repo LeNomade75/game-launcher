@@ -224,9 +224,15 @@ fn remove_meta_entry(dir: &Path, filename: &str) {
 
 /// Probing spawns a process, and replay status is polled during games: a hit
 /// is remembered for good, a miss is retried every 30s (ffmpeg may get installed).
+static FFMPEG_PROBE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
+
+/// Clears the cached FFmpeg probe after installing or updating FFmpeg.
+pub fn reset_ffmpeg_probe() {
+    *FFMPEG_PROBE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 pub fn is_ffmpeg_available() -> bool {
-    static PROBE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
-    let mut probe = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut probe = FFMPEG_PROBE.lock().unwrap_or_else(|e| e.into_inner());
     match *probe {
         Some((true, _)) => return true,
         Some((false, at)) if at.elapsed() < Duration::from_secs(30) => return false,
