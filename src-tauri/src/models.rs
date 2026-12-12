@@ -522,6 +522,9 @@ pub struct CaptureItem {
     pub custom_title: Option<String>,
     #[serde(default)]
     pub markers: Vec<ClipMarker>,
+    /// Source order of independent audio streams: "system", then "microphone".
+    #[serde(default)]
+    pub audio_tracks: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
