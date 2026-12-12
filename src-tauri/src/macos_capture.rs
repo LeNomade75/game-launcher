@@ -463,7 +463,7 @@ fn run_capture(
     ready_tx: mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
     let stopping = Arc::new(AtomicBool::new(false));
-    // Keep callback back-pressure bounded: at 4K one BGRA frame is ~33 MB.
+    // Keep callback back-pressure bounded: at 4K one NV12 frame is ~12 MB.
     let (packet_tx, packet_rx) = mpsc::sync_channel::<CapturePacket>(4);
     let (writer_ready_tx, writer_ready_rx) = mpsc::channel();
 
