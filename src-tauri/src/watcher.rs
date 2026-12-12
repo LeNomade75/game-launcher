@@ -1477,7 +1477,7 @@ pub fn start_background_watcher(app: AppHandle) {
             let game_focused = is_game_in_foreground(&cached_games, &custom_exes);
 
             // 3. Universal Steam Achievement Auto-Clipper (foreground + mid-session >= 20s only)
-            if settings.capture.auto_clip_achievements && game_focused && !running_ids.is_empty() {
+            if settings.capture.enabled && settings.capture.auto_clip_achievements && game_focused && !running_ids.is_empty() {
                 if let (Some(steam_path), Some(acc)) =
                     (detect_steam_path(), detect_active_steam_account())
                 {
@@ -1536,7 +1536,7 @@ pub fn start_background_watcher(app: AppHandle) {
             }
 
             // 4. Riot Official Live Client Data API (filtered strictly to local player)
-            if settings.capture.auto_clip_lol_api
+            if settings.capture.enabled && settings.capture.auto_clip_lol_api
                 && active_game_name.as_deref() == Some("League of Legends")
             {
                 if let Some((label, priority)) =
@@ -1556,7 +1556,7 @@ pub fn start_background_watcher(app: AppHandle) {
             }
 
             // 5. Out-of-Band WinRT OCR Highlight Scanner queued to dedicated worker thread
-            if settings.capture.auto_clip_ocr && game_focused && in_match {
+            if settings.capture.enabled && settings.capture.auto_clip_ocr && game_focused && in_match {
                 if let (Some(gname), Ok(buf_dir)) = (active_game_name.clone(), buffer_dir(&app)) {
                     let ocr_tmp_dir = buf_dir.join(".ocr");
                     if let Ok(entries) = fs::read_dir(&buf_dir) {
