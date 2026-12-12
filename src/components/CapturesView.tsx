@@ -46,6 +46,11 @@ interface CapturesViewProps {
   onSendToDiscord: (path: string) => Promise<void>;
   onTakeScreenshot: () => Promise<void>;
   onDeleteCapture: (path: string) => Promise<void>;
+  onApplyAudioVolumes: (
+    path: string,
+    systemVolume: number,
+    microphoneVolume: number
+  ) => Promise<CaptureItem>;
   onOpenFolder: () => Promise<void>;
   onOpenCaptureSettings: () => void;
   onClose: () => void;
@@ -112,6 +117,7 @@ export function CapturesView({
   onSendToDiscord,
   onTakeScreenshot,
   onDeleteCapture,
+  onApplyAudioVolumes,
   onOpenFolder,
   onOpenCaptureSettings,
   onClose,
@@ -125,6 +131,10 @@ export function CapturesView({
   const [filter, setFilter] = useState<CaptureFilter>("all");
   const [gameFilter, setGameFilter] = useState<string>("ALL");
   const [previewItem, setPreviewItem] = useState<CaptureItem | null>(null);
+  const [audioVolumes, setAudioVolumes] = useState({ system: 100, microphone: 100 });
+  const [applyingAudioVolumes, setApplyingAudioVolumes] = useState(false);
+  const [audioVolumeError, setAudioVolumeError] = useState<string | null>(null);
+  const [audioVolumeNotice, setAudioVolumeNotice] = useState<string | null>(null);
   const [sendingPath, setSendingPath] = useState<string | null>(null);
   const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
   const [ffmpegInstalled, setFfmpegInstalled] = useState(false);
@@ -152,6 +162,38 @@ export function CapturesView({
       setSendingPath((cur) => (cur === path ? null : cur));
     }
   };
+
+  const handleApplyAudioVolumes = async () => {
+    if (!previewItem || previewItem.kind !== "clip") return;
+    setApplyingAudioVolumes(true);
+    setAudioVolumeError(null);
+    setAudioVolumeNotice(null);
+    try {
+      await onApplyAudioVolumes(
+        previewItem.path,
+        audioVolumes.system / 100,
+        audioVolumes.microphone / 100
+      );
+      setAudioVolumeNotice(
+        pick(
+          "Nouvelle copie exportée. Le clip original est conservé.",
+          "A new copy was exported. The original clip is unchanged.",
+          "Se exportó una nueva copia. El clip original no se modificó.",
+          "Eine neue Kopie wurde exportiert. Der Originalclip bleibt unverändert."
+        )
+      );
+    } catch (error) {
+      setAudioVolumeError(String(error));
+    } finally {
+      setApplyingAudioVolumes(false);
+    }
+  };
+
+  useEffect(() => {
+    setAudioVolumes({ system: 100, microphone: 100 });
+    setAudioVolumeError(null);
+    setAudioVolumeNotice(null);
+  }, [previewItem?.path]);
 
   useEffect(() => {
     if (!previewItem) return;
