@@ -42,6 +42,7 @@ use commands::{
     test_overlay_notification, toggle_favorite, toggle_pin_capture, trim_clip, uninstall_app,
     update_boost_settings, update_capture_settings, update_discord_settings, update_preferences,
     update_profile_customization, update_cloud_sync_settings, test_supabase_connection,
+    apply_clip_audio_volumes,
 };
 use tauri_plugin_global_shortcut::ShortcutState;
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -265,6 +266,7 @@ pub fn run() {
             stop_replay_buffer,
             save_replay_clip,
             trim_clip,
+            apply_clip_audio_volumes,
             compress_for_discord,
             share_clip_link,
             get_clip_waveform,
