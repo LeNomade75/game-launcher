@@ -237,21 +237,41 @@ impl SCStreamOutputTrait for ScreenCaptureHandler {
                 let Ok(guard) = pixel_buffer.lock(CVPixelBufferLockFlags::READ_ONLY) else {
                     return;
                 };
-                let Some(data) = (unsafe { guard.as_slice() }) else {
+                // ScreenCaptureKit emits bi-planar 4:2:0 (NV12) so we avoid
+                // expanding every frame to 32-bit BGRA before hardware encoding.
+                if pixel_buffer.plane_count() < 2 {
+                    return;
+                }
+                let y_stride = guard.bytes_per_row_of_plane(0);
+                let uv_stride = guard.bytes_per_row_of_plane(1);
+                let Some(y_data) = (unsafe { guard.plane_data(0) }) else {
                     return;
                 };
-                let row_bytes = self.expected_width.saturating_mul(4);
-                let stride = guard.bytes_per_row();
-                if stride < row_bytes
-                    || data.len() < stride.saturating_mul(self.expected_height)
+                let Some(uv_data) = (unsafe { guard.plane_data(1) }) else {
+                    return;
+                };
+                let uv_height = self.expected_height / 2;
+                if y_stride < self.expected_width
+                    || uv_stride < self.expected_width
+                    || y_data.len() < y_stride.saturating_mul(self.expected_height)
+                    || uv_data.len() < uv_stride.saturating_mul(uv_height)
                 {
                     return;
                 }
 
-                let mut packed = Vec::with_capacity(row_bytes.saturating_mul(self.expected_height));
+                let mut packed = Vec::with_capacity(
+                    self.expected_width
+                        .saturating_mul(self.expected_height)
+                        .saturating_mul(3)
+                        / 2,
+                );
                 for row in 0..self.expected_height {
-                    let start = row.saturating_mul(stride);
-                    packed.extend_from_slice(&data[start..start + row_bytes]);
+                    let start = row.saturating_mul(y_stride);
+                    packed.extend_from_slice(&y_data[start..start + self.expected_width]);
+                }
+                for row in 0..uv_height {
+                    let start = row.saturating_mul(uv_stride);
+                    packed.extend_from_slice(&uv_data[start..start + self.expected_width]);
                 }
                 let _ = self.sender.try_send(CapturePacket::Video(packed));
             }
@@ -500,7 +520,7 @@ fn run_capture(
         let config = SCStreamConfiguration::new()
             .with_width(width)
             .with_height(height)
-            .with_pixel_format(PixelFormat::BGRA)
+            .with_pixel_format(PixelFormat::YCbCr_420v)
             .with_minimum_frame_interval(&interval)
             .with_shows_cursor(include_cursor)
             .with_captures_audio(pipes.audio.is_some())
