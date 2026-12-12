@@ -73,6 +73,7 @@ export default function App() {
     language: detectSystemLanguage(),
     custom_heroes: {},
     hero_shuffle_images: {},    capture: {
+      enabled: true,
       clip_hotkey: "F9",
       screenshot_hotkey: "F8",
       bookmark_hotkey: "F10",
