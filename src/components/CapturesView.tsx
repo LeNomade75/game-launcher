@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
+  Check,
   Bookmark,
   Camera,
   Download as DownloadIcon,
