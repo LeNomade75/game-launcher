@@ -363,7 +363,7 @@ fn video_input_args(fps: &str, draw_mouse: &str) -> Vec<String> {
     }
 }
 
-/// ffmpeg input args for one audio capture device (DirectShow on Windows, PulseAudio/PipeWire on Linux).
+/// FFmpeg input args for one capture source (native WASAPI pipe, DirectShow, or PulseAudio/PipeWire).
 fn audio_input_args(device: &str) -> Vec<String> {
     #[cfg(target_os = "windows")]
     {
@@ -998,6 +998,13 @@ fn spawn_wasapi_loopback_capture(
         unsafe { wasapi::deinitialize(); }
         result
     })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn spawn_wasapi_loopback_capture(
+    _writer: std::process::ChildStdin,
+) -> std::thread::JoinHandle<Result<(), String>> {
+    std::thread::spawn(|| Err("WASAPI Loopback est disponible uniquement sous Windows.".into()))
 }
 
 pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
