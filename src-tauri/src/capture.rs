@@ -239,18 +239,12 @@ pub fn reset_ffmpeg_probe() {
 pub fn is_ffmpeg_available() -> bool {
     let mut probe = FFMPEG_PROBE.lock().unwrap_or_else(|e| e.into_inner());
     match *probe {
-        Some((true, _)) => return true,
-        Some((false, at)) if at.elapsed() < Duration::from_secs(30) => return false,
+        Some((ok, at)) if at.elapsed() < Duration::from_secs(10) => return ok,
         _ => {}
     }
-    let ok = Command::new("ffmpeg")
-        .arg("-version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .no_window()
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    // This verifies the actual executable and, on Windows, recovers the user
+    // install directory from HKCU\\Environment when the parent process has a stale PATH.
+    let ok = crate::ffmpeg::is_available();
     *probe = Some((ok, Instant::now()));
     ok
 }
