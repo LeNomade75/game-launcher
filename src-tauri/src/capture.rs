@@ -2072,6 +2072,171 @@ pub fn trim_clip(
     })
 }
 
+/// Exports a non-destructive copy of a Replay clip with independent per-track gain.
+pub fn apply_clip_audio_volumes(
+    app: &AppHandle,
+    path: String,
+    system_volume: f64,
+    microphone_volume: f64,
+) -> Result<CaptureItem, String> {
+    if !is_ffmpeg_available() {
+        return Err("FFmpeg introuvable dans le PATH système".to_string());
+    }
+    if !system_volume.is_finite()
+        || !microphone_volume.is_finite()
+        || !(0.0..=2.0).contains(&system_volume)
+        || !(0.0..=2.0).contains(&microphone_volume)
+    {
+        return Err("Les volumes audio doivent être compris entre 0 et 200 %.".to_string());
+    }
+
+    let base = captures_dir(app)?;
+    let src = PathBuf::from(&path);
+    let canon_base = fs::canonicalize(&base).map_err(|e| format!("Erreur dossier: {e}"))?;
+    let canon_src = fs::canonicalize(&src).map_err(|e| format!("Fichier introuvable: {e}"))?;
+    if !canon_src.starts_with(&canon_base) {
+        return Err("Chemin de clip invalide".to_string());
+    }
+
+    let src_name = src
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let prev_meta = load_meta_map(&base).get(&src_name).cloned();
+    let audio_tracks = prev_meta
+        .as_ref()
+        .map(|meta| meta.audio_tracks.clone())
+        .unwrap_or_default();
+    if audio_tracks.is_empty() {
+        return Err(
+            "Ce clip ne contient pas encore de pistes audio séparées. Cette fonction s'applique aux nouveaux Replays avec les pistes ordinateur et microphone indépendantes."
+                .to_string(),
+        );
+    }
+    if audio_tracks.len() > 2
+        || audio_tracks
+            .iter()
+            .any(|track| track != "system" && track != "microphone")
+    {
+        return Err("La disposition des pistes audio de ce clip n'est pas prise en charge.".into());
+    }
+
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v", "error", "-select_streams", "a",
+            "-show_entries", "stream=index", "-of", "csv=p=0",
+        ])
+        .arg(&canon_src)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .no_window()
+        .output()
+        .map_err(|error| format!("Vérification des pistes audio impossible : {error}"))?;
+    if !probe.status.success() {
+        return Err("Impossible de lire les pistes audio de ce clip.".into());
+    }
+    let stream_count = String::from_utf8_lossy(&probe.stdout)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    if stream_count < audio_tracks.len() {
+        return Err(format!(
+            "Le clip contient {stream_count} piste(s) audio, mais ses métadonnées en attendent {}. Le fichier ne sera pas modifié.",
+            audio_tracks.len()
+        ));
+    }
+
+    let ts = now_unix();
+    let seq = FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let filename = format!("clip_audio_{ts}_{seq}.mp4");
+    let out_path = base.join(&filename);
+    let mut command = Command::new("ffmpeg");
+    command
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(&canon_src)
+        .args([
+            "-map", "0:v:0",
+            "-c:v", "copy",
+            "-map_metadata", "0",
+            "-map_chapters", "0",
+        ]);
+
+    for (track_index, source) in audio_tracks.iter().enumerate() {
+        let gain = match source.as_str() {
+            "system" => system_volume,
+            "microphone" => microphone_volume,
+            _ => unreachable!("audio_tracks was validated above"),
+        };
+        let title = if source == "system" {
+            "Son de l'ordinateur"
+        } else {
+            "Microphone"
+        };
+        command
+            .arg("-map")
+            .arg(format!("0:a:{track_index}"))
+            .arg(format!("-filter:a:{track_index}"))
+            .arg(format!("volume={gain:.3}"))
+            .arg(format!("-metadata:s:a:{track_index}"))
+            .arg(format!("title={title}"));
+    }
+
+    let status = command
+        .args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"])
+        .arg(&out_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .no_window()
+        .status()
+        .map_err(|error| format!("Erreur FFmpeg pendant l'ajustement des volumes : {error}"))?;
+
+    if !status.success() || !out_path.exists()
+        || fs::metadata(&out_path).map(|meta| meta.len() <= 4096).unwrap_or(true)
+    {
+        let _ = fs::remove_file(&out_path);
+        return Err("Échec de l'export avec les nouveaux volumes audio.".into());
+    }
+
+    let game_name = prev_meta.as_ref().and_then(|meta| meta.game_name.clone());
+    let custom_title = prev_meta.as_ref().and_then(|meta| meta.custom_title.clone());
+    let markers = prev_meta
+        .as_ref()
+        .map(|meta| meta.markers.clone())
+        .unwrap_or_default();
+    let auto_captured = prev_meta.as_ref().map(|meta| meta.auto_captured).unwrap_or(false);
+
+    save_meta_entry(
+        &base,
+        &filename,
+        CaptureMetaEntry {
+            game_name: game_name.clone(),
+            auto_captured,
+            trigger_label: Some("Volumes audio ajustés".to_string()),
+            pinned: false,
+            custom_title: custom_title.clone(),
+            markers: markers.clone(),
+            audio_tracks: audio_tracks.clone(),
+        },
+    );
+
+    Ok(CaptureItem {
+        id: filename.clone(),
+        filename,
+        path: out_path.to_string_lossy().to_string(),
+        kind: "clip".to_string(),
+        created_at: ts,
+        size_bytes: fs::metadata(&out_path).map(|meta| meta.len()).unwrap_or(0),
+        game_name,
+        auto_captured,
+        trigger_label: Some("Volumes audio ajustés".to_string()),
+        pinned: false,
+        custom_title,
+        markers,
+        audio_tracks,
+    })
+}
+
 /// Timestamp of a file's first packet (MPEG-TS segments start around 1.4s, not 0).
 fn probe_start_secs(path: &Path) -> f64 {
     Command::new("ffprobe")
