@@ -221,6 +221,12 @@ export const api = {
   saveReplayClip: () => invoke<CaptureItem>("save_replay_clip"),
   trimClip: (path: string, startSec: number, endSec: number) =>
     invoke<CaptureItem>("trim_clip", { path, startSec, endSec }),
+  applyClipAudioVolumes: (path: string, systemVolume: number, microphoneVolume: number) =>
+    invoke<CaptureItem>("apply_clip_audio_volumes", {
+      path,
+      systemVolume,
+      microphoneVolume,
+    }),
   compressForDiscord: (path: string) =>
     invoke<CaptureItem>("compress_for_discord", { path }),
   shareClipLink: (path: string, expireMinutes: number) =>
