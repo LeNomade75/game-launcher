@@ -1127,7 +1127,7 @@ pub fn start_background_watcher(app: AppHandle) {
             // 1. Replay buffer lifecycle: start when a game is detected, stop when the
             // game closes, and retry once for system audio if the silent desktop start
             // did not acquire a loopback source. The master switch remains authoritative.
-            if settings.capture.enabled && settings.capture.auto_record_on_game {
+            if settings.capture.enabled && (settings.capture.auto_record_on_game || auto_started_replay) {
                 let status = get_replay_status(&app);
                 if any_game_running
                     && status.active
