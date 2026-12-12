@@ -92,6 +92,8 @@ struct CaptureMetaEntry {
     custom_title: Option<String>,
     #[serde(default)]
     markers: Vec<ClipMarker>,
+    #[serde(default)]
+    audio_tracks: Vec<String>,
 }
 
 static REPLAY_STATE: OnceLock<Mutex<ReplayState>> = OnceLock::new();
@@ -1707,6 +1709,19 @@ pub fn save_replay_clip_with_meta(
 
     let _lock = export_lock().lock().unwrap_or_else(|e| e.into_inner());
     let cap_cfg = load_settings(app).capture;
+    #[cfg(target_os = "macos")]
+    let audio_tracks = {
+        let mut tracks = Vec::new();
+        if status.audio_active {
+            tracks.push("system".to_string());
+        }
+        if status.mic_active {
+            tracks.push("microphone".to_string());
+        }
+        tracks
+    };
+    #[cfg(not(target_os = "macos"))]
+    let audio_tracks: Vec<String> = Vec::new();
     let keep_segments = ((cap_cfg.replay_duration / SEGMENT_SECS).max(4)) as usize;
     let buf_dir = buffer_dir(app)?;
     let out_dir = captures_dir(app)?;
@@ -1878,6 +1893,7 @@ pub fn save_replay_clip_with_meta(
                     pinned: false,
                     custom_title: None,
                     markers: markers.clone(),
+                    audio_tracks: audio_tracks.clone(),
                 },
             );
             enforce_storage_limit(app);
@@ -1907,6 +1923,7 @@ pub fn save_replay_clip_with_meta(
                 pinned: false,
                 custom_title: None,
                 markers,
+                audio_tracks,
             })
         }
         _ => {
