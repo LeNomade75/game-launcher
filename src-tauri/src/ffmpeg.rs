@@ -7,7 +7,18 @@ mod windows_install {
     use tauri::{AppHandle, Manager};
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
-    const FFMPEG_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+    // Prefer the versioned Windows x64 build on GitHub; keep Gyan.dev as a fallback.
+    // The GitHub release page publishes this stable 9.1 GPL archive and its checksums.
+    const FFMPEG_DOWNLOADS: [(&str, &str); 2] = [
+        (
+            "GitHub FFmpeg Builds",
+            "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-9.1.zip",
+        ),
+        (
+            "Gyan.dev",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+        ),
+    ];
     const MAX_ARCHIVE_BYTES: usize = 200 * 1024 * 1024;
     const MAX_EXTRACTED_BYTES: u64 = 500 * 1024 * 1024;
 
@@ -18,15 +29,52 @@ mod windows_install {
             .redirect(reqwest::redirect::Policy::limited(5))
             .build()
             .map_err(|e| format!("Initialisation du téléchargement FFmpeg impossible : {e}"))?;
-        let response = client.get(FFMPEG_URL).send().await
-            .map_err(|e| format!("Téléchargement de FFmpeg impossible : {e}"))?
-            .error_for_status()
-            .map_err(|e| format!("Le serveur FFmpeg a refusé le téléchargement : {e}"))?;
-        let bytes = response.bytes().await
-            .map_err(|e| format!("Réception de l’archive FFmpeg impossible : {e}"))?;
-        if bytes.is_empty() || bytes.len() > MAX_ARCHIVE_BYTES {
-            return Err("Archive FFmpeg vide ou trop volumineuse ; installation annulée.".into());
+        let mut archive_bytes = None;
+        let mut download_errors = Vec::new();
+        for (source, url) in FFMPEG_DOWNLOADS {
+            let response = match client.get(url).send().await {
+                Ok(response) => match response.error_for_status() {
+                    Ok(response) => response,
+                    Err(error) => {
+                        download_errors.push(format!("{source} : {error}"));
+                        continue;
+                    }
+                },
+                Err(error) => {
+                    download_errors.push(format!("{source} : {error}"));
+                    continue;
+                }
+            };
+
+            if response
+                .content_length()
+                .is_some_and(|size| size > MAX_ARCHIVE_BYTES as u64)
+            {
+                download_errors.push(format!("{source} : archive supérieure à la limite autorisée"));
+                continue;
+            }
+
+            match response.bytes().await {
+                Ok(bytes)
+                    if !bytes.is_empty()
+                        && bytes.len() <= MAX_ARCHIVE_BYTES
+                        && bytes.starts_with(b"PK") =>
+                {
+                    archive_bytes = Some(bytes);
+                    break;
+                }
+                Ok(_) => download_errors.push(format!(
+                    "{source} : archive vide, invalide ou trop volumineuse"
+                )),
+                Err(error) => download_errors.push(format!("{source} : réception impossible : {error}")),
+            }
         }
+        let bytes = archive_bytes.ok_or_else(|| {
+            format!(
+                "Téléchargement de FFmpeg impossible depuis les deux sources (GitHub et Gyan.dev). {}",
+                download_errors.join(" ; ")
+            )
+        })?;
 
         let install_dir = app.path().app_local_data_dir()
             .map_err(|e| format!("Dossier de données Game Launcher inaccessible : {e}"))?
