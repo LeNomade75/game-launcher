@@ -45,8 +45,8 @@ fn find_input_device(device_name: &str) -> Result<cpal::Device, String> {
         .map_err(|error| format!("Énumération des entrées microphone impossible : {error}"))?;
     for device in devices {
         if device
-            .name()
-            .map(|name| name.eq_ignore_ascii_case(device_name))
+            .description()
+            .map(|description| description.name().eq_ignore_ascii_case(device_name))
             .unwrap_or(false)
         {
             return Ok(device);
@@ -65,8 +65,9 @@ pub fn list_microphone_devices() -> Vec<String> {
     };
     let mut names = Vec::new();
     for device in devices {
-        if let Ok(name) = device.name() {
-            if !name.trim().is_empty() && !names.iter().any(|existing| existing == &name) {
+        if let Ok(description) = device.description() {
+            let name = description.name().trim().to_string();
+            if !name.is_empty() && !names.iter().any(|existing| existing == &name) {
                 names.push(name);
             }
         }
@@ -92,7 +93,7 @@ pub fn microphone_spec(device_name: &str) -> Result<MicrophoneSpec, String> {
         ));
     }
     Ok(MicrophoneSpec {
-        sample_rate: config.sample_rate().0,
+        sample_rate: config.sample_rate(),
         channels: config.channels(),
         sample_format: config.sample_format(),
     })
@@ -397,7 +398,7 @@ fn start_microphone_capture(
             "Impossible d'ouvrir l'entrée microphone « {device_name} ». Vérifiez l'autorisation Microphone dans Réglages Système > Confidentialité et sécurité. Détail : {error}"
         )
     })?;
-    if supported.sample_rate().0 != expected.sample_rate
+    if supported.sample_rate() != expected.sample_rate
         || supported.channels() != expected.channels
         || supported.sample_format() != expected.sample_format
     {
@@ -864,7 +865,7 @@ fn run_capture(
         Ok(stream)
     })();
 
-    let mut stream = match stream_result {
+    let stream = match stream_result {
         Ok(stream) => stream,
         Err(error) => {
             stopping.store(true, Ordering::Release);
