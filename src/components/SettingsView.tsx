@@ -382,6 +382,8 @@ export function SettingsView({
   const [ffmpegInstalled, setFfmpegInstalled] = useState(false);
   const [ffmpegInstallNotice, setFfmpegInstallNotice] = useState<{ kind: "success" | "error"; message: string } | null>(null);
   const [audioDevices, setAudioDevices] = useState<string[]>([]);
+  const [microphoneLevel, setMicrophoneLevel] = useState<number | null>(null);
+  const [microphoneMeterError, setMicrophoneMeterError] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState<string>(
     settings.discord_webhook_url ?? ""
   );
@@ -602,6 +604,41 @@ export function SettingsView({
       .then((devs) => setAudioDevices(devs))
       .catch(() => setAudioDevices([]));
   }, [tab]);
+
+  useEffect(() => {
+    const device = settings.capture.mic_device ?? "none";
+    if (tab !== "captures" || platform?.os !== "macos" || device === "none") {
+      setMicrophoneLevel(null);
+      setMicrophoneMeterError(null);
+      return;
+    }
+    let active = true;
+    let busy = false;
+    const poll = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const level = await api.getMicrophoneInputLevel(device);
+        if (active) {
+          setMicrophoneLevel(Math.max(0, Math.min(1, level)));
+          setMicrophoneMeterError(null);
+        }
+      } catch (error) {
+        if (active) {
+          setMicrophoneLevel(null);
+          setMicrophoneMeterError(String(error));
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 700);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [tab, platform?.os, settings.capture.mic_device]);
 
   useEffect(() => {
     if (tab !== "boost") return;
@@ -2144,6 +2181,34 @@ export function SettingsView({
                         })}
                     </div>
                   </div>
+
+                  {platform?.os === "macos" && (settings.capture.mic_device ?? "none") !== "none" && (
+                    <div className="border-t border-white/10 pt-4 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Test du microphone", "Microphone test", "Prueba del micrófono", "Mikrofontest")}
+                        </div>
+                        <div className={`text-xs font-medium ${microphoneMeterError ? "text-red-300" : microphoneLevel !== null && microphoneLevel > 0.008 ? "text-emerald-300" : "text-white/50"}`}>
+                          {microphoneMeterError
+                            ? pick("Aucun signal détecté", "No input detected", "No se detecta entrada", "Kein Eingang erkannt")
+                            : microphoneLevel !== null && microphoneLevel > 0.008
+                              ? pick("Signal reçu", "Input detected", "Señal recibida", "Signal erkannt")
+                              : pick("En attente de signal…", "Waiting for input…", "Esperando señal…", "Warte auf Signal…")}
+                        </div>
+                      </div>
+                      <div className="h-2.5 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-400 transition-[width] duration-150"
+                          style={{ width: `${Math.max(0, Math.min(100, (microphoneLevel ?? 0) * 500))}%` }}
+                        />
+                      </div>
+                      <div className="text-xs text-white/45">
+                        {microphoneMeterError
+                          ? microphoneMeterError
+                          : pick("Parlez ou tapotez le micro : le niveau doit réagir. Ce test vérifie l'entrée CoreAudio, indépendamment de l'enregistrement des clips.", "Speak or tap the mic: the meter should react. This checks CoreAudio input independently from clip recording.", "Habla o toca el micrófono: el medidor debe reaccionar. Comprueba CoreAudio independientemente de la grabación.", "Sprich oder tippe ans Mikrofon: der Pegel sollte reagieren. Prüft CoreAudio unabhängig von der Aufnahme.")}
+                      </div>
+                    </div>
+                  )}
 
                   {(settings.capture.mic_device ?? "none") !== "none" && (
                     <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
