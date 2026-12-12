@@ -243,13 +243,75 @@ mod windows_install {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn macos_ensure_available() -> bool {
+    use std::{collections::HashSet, env, path::PathBuf, process::Command};
+
+    let mut candidates: Vec<PathBuf> = env::var_os("PATH")
+        .map(|value| env::split_paths(&value).collect())
+        .unwrap_or_default();
+    candidates.extend([
+        "/opt/homebrew/bin",
+        "/opt/homebrew/opt/ffmpeg/bin",
+        "/usr/local/bin",
+        "/usr/local/opt/ffmpeg/bin",
+        "/opt/local/bin",
+        "/run/current-system/sw/bin",
+        "/nix/var/nix/profiles/default/bin",
+    ].into_iter().map(PathBuf::from));
+    if let Some(home) = env::var_os("HOME") {
+        candidates.push(PathBuf::from(home).join(".nix-profile/bin"));
+    }
+
+    let mut seen = HashSet::new();
+    for directory in candidates {
+        if !seen.insert(directory.to_string_lossy().to_ascii_lowercase()) {
+            continue;
+        }
+        let executable = directory.join("ffmpeg");
+        if !executable.is_file() {
+            continue;
+        }
+        let works = Command::new(&executable)
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !works {
+            continue;
+        }
+
+        // Finder-launched apps do not inherit shell dotfile PATH changes.
+        // Put the working Homebrew/MacPorts/Nix directory first for all
+        // subsequent Replay and clip-export FFmpeg commands.
+        let current = env::var_os("PATH").unwrap_or_default();
+        let mut entries: Vec<PathBuf> = env::split_paths(&current)
+            .filter(|entry| {
+                !entry.to_string_lossy().eq_ignore_ascii_case(&directory.to_string_lossy())
+            })
+            .collect();
+        entries.insert(0, directory);
+        if let Ok(updated) = env::join_paths(entries) {
+            env::set_var("PATH", updated);
+        }
+        return true;
+    }
+    false
+}
+
 /// Checks FFmpeg by executing it, not merely by looking for a PATH entry.
 pub fn is_available() -> bool {
     #[cfg(target_os = "windows")]
     {
         windows_install::ensure_available()
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_ensure_available()
+    }
+    #[cfg(target_os = "linux")]
     {
         std::process::Command::new("ffmpeg")
             .arg("-version")
