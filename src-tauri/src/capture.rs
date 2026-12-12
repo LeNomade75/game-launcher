@@ -227,8 +227,8 @@ fn remove_meta_entry(dir: &Path, filename: &str) {
     }
 }
 
-/// Probing spawns a process, and replay status is polled during games: a hit
-/// is remembered for good, a miss is retried every 30s (ffmpeg may get installed).
+/// Probing spawns a process, and replay status is polled during games.
+/// Cache both hits and misses briefly; the verified PATH may change while the app runs.
 static FFMPEG_PROBE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
 
 /// Clears the cached FFmpeg probe after installing or updating FFmpeg.
