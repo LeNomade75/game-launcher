@@ -2528,10 +2528,6 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
         },
     );
 
-    let audio_tracks = prev_meta
-        .as_ref()
-        .map(|meta| meta.audio_tracks.clone())
-        .unwrap_or_default();
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
         id: filename.clone(),
