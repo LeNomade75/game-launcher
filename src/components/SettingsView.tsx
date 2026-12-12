@@ -2014,7 +2014,14 @@ export function SettingsView({
                             : "bg-white/[0.06] text-white/65 hover:text-white"
                         }`}
                       >
-                        {pick("Auto (Son PC)", "Auto (PC Audio)", "Auto (Audio PC)", "Auto (PC-Audio)")}
+                        {platform?.os === "windows"
+                          ? pick(
+                              "Auto (WASAPI — son PC)",
+                              "Auto (WASAPI — PC audio)",
+                              "Auto (WASAPI — audio del PC)",
+                              "Auto (WASAPI — PC-Audio)"
+                            )
+                          : pick("Auto (Son PC)", "Auto (PC Audio)", "Auto (Audio PC)", "Auto (PC-Audio)")}
                       </button>
                       {audioDevices.slice(0, 4).map((dev) => {
                         const on = settings.capture.audio_device === dev;
