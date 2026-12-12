@@ -1187,7 +1187,7 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
         {
             command.args([
                 "-f",
-                spec.ffmpeg_format,
+                "f32le",
                 "-ar",
                 &spec.sample_rate.to_string(),
                 "-ac",
