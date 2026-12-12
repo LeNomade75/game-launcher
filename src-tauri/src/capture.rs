@@ -1073,7 +1073,7 @@ fn macos_video_encoder_candidates(codec: &str, quality: &str) -> Vec<(String, Ve
                 "-b:v".into(), bitrate.into(),
                 "-realtime".into(), "1".into(),
                 "-tag:v".into(), "hvc1".into(),
-                "-pix_fmt".into(), "yuv420p".into(),
+                "-pix_fmt".into(), "nv12".into(),
             ],
         ));
     }
@@ -1085,7 +1085,7 @@ fn macos_video_encoder_candidates(codec: &str, quality: &str) -> Vec<(String, Ve
                 "-b:v".into(), bitrate.into(),
                 "-realtime".into(), "1".into(),
                 "-allow_sw".into(), "1".into(),
-                "-pix_fmt".into(), "yuv420p".into(),
+                "-pix_fmt".into(), "nv12".into(),
             ],
         ));
     }
