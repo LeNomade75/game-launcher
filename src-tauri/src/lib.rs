@@ -2,6 +2,7 @@ mod auth;
 mod igdb;
 mod capture;
 mod commands;
+mod ffmpeg;
 mod diagnostics;
 mod discord_rpc;
 mod epic_local;
@@ -247,6 +248,7 @@ pub fn run() {
             install_dota2_gsi,
             list_audio_devices,
             get_platform_info,
+            ffmpeg::install_ffmpeg,
             igdb::get_igdb_status,
             igdb::set_igdb_credentials,
             igdb::clear_igdb_credentials,
