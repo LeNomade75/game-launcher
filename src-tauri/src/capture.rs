@@ -1099,11 +1099,14 @@ pub fn enforce_storage_limit(app: &AppHandle) {
     }
 }
 
+/// `until` closes an automatic clip at the moment plus post-roll, rather than
+/// at the time the background worker eventually writes it. Manual clips end now.
 pub fn save_replay_clip_with_meta(
     app: &AppHandle,
     game_name: Option<String>,
     auto_captured: bool,
     trigger_label: Option<String>,
+    until: Option<SystemTime>,
 ) -> Result<CaptureItem, String> {
     let status = get_replay_status(app);
     if !status.active {
@@ -1113,7 +1116,6 @@ pub fn save_replay_clip_with_meta(
     let _lock = export_lock().lock().unwrap_or_else(|e| e.into_inner());
     let cap_cfg = load_settings(app).capture;
     let keep_segments = ((cap_cfg.replay_duration / SEGMENT_SECS).max(4)) as usize;
-
     let buf_dir = buffer_dir(app)?;
     let out_dir = captures_dir(app)?;
 
@@ -1121,40 +1123,41 @@ pub fn save_replay_clip_with_meta(
         .map_err(|e| format!("Lecture buffer impossible: {e}"))?
         .flatten()
         .filter_map(|entry| {
-            let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()) != Some("ts") {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("ts") {
                 return None;
             }
             let meta = entry.metadata().ok()?;
             if meta.len() < 2048 {
                 return None;
             }
-            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
-            Some((modified, p))
+            Some((meta.modified().unwrap_or(UNIX_EPOCH), path))
         })
         .collect();
+    segments.sort_by_key(|(modified, _)| *modified);
 
-    segments.sort_by_key(|(t, _)| *t);
-
+    if let Some(end) = until {
+        // Segment modification time approximates its last encoded frame. Keep
+        // the segment containing the requested post-roll end, but exclude later data.
+        let limit = end + Duration::from_secs(SEGMENT_SECS as u64);
+        if segments.iter().any(|(modified, _)| *modified <= limit) {
+            segments.retain(|(modified, _)| *modified <= limit);
+        }
+    }
     if segments.is_empty() {
         return Err("Buffer en cours d'initialisation, patientez 2 secondes".to_string());
     }
 
-    // The segment ffmpeg is still writing holds the last seconds before the
-    // hotkey, the moment the user wants: MPEG-TS is readable mid-write, so it is
-    // kept, cut just before its unfinished tail (`outpoint`) to avoid a torn frame.
-    let newest_in_progress = segments
-        .last()
-        .and_then(|(t, _)| t.elapsed().ok())
-        .map(|d| d < Duration::from_millis(700))
-        .unwrap_or(false);
-    // Recorded length of the partial segment: it started when the one before it
-    // was last written.
+    let newest_in_progress = until.is_none()
+        && segments
+            .last()
+            .and_then(|(modified, _)| modified.elapsed().ok())
+            .is_some_and(|age| age < Duration::from_millis(700));
     let partial_secs = if newest_in_progress && segments.len() >= 2 {
         segments[segments.len() - 2]
             .0
             .elapsed()
-            .map(|d| d.as_secs_f64())
+            .map(|age| age.as_secs_f64())
             .unwrap_or(0.0)
             .min(SEGMENT_SECS as f64)
             - 0.3
@@ -1169,11 +1172,12 @@ pub fn save_replay_clip_with_meta(
     let take = keep_segments + usize::from(partial.is_some());
     let start_idx = segments.len().saturating_sub(take);
     let chosen = &segments[start_idx..];
-
     let full_count = chosen.len() - usize::from(partial.is_some());
     let clip_span_secs = full_count as f64 * SEGMENT_SECS as f64 + partial.unwrap_or(0.0);
-    let now_sys = SystemTime::now();
-    let clip_start_sys = now_sys
+    let clip_end_sys = until
+        .or_else(|| Some(SystemTime::now()))
+        .unwrap_or_else(SystemTime::now);
+    let clip_start_sys = clip_end_sys
         .checked_sub(Duration::from_secs_f64(clip_span_secs))
         .unwrap_or(UNIX_EPOCH);
 
@@ -1189,8 +1193,6 @@ pub fn save_replay_clip_with_meta(
         concat_body.push_str(&format!("file '{escaped}'\n"));
     }
     if let (Some(secs), Some((_, last))) = (partial, chosen.last()) {
-        // outpoint is in the segment's own clock, which starts at its start_time
-        // (~1.4s for MPEG-TS), not at 0.
         concat_body.push_str(&format!("outpoint {:.3}\n", probe_start_secs(last) + secs));
     }
     fs::write(&concat_path, concat_body)
@@ -1214,10 +1216,10 @@ pub fn save_replay_clip_with_meta(
         .no_window()
         .status();
 
-    // Some Windows FFmpeg builds/muxer combinations reject timestamped MPEG-TS
-    // stream-copy into MP4. Retry with a broadly supported H.264/AAC transcode.
-    let copied_ok = matches!(&result, Ok(s) if s.success())
-        && fs::metadata(&out_path).map(|m| m.len() > 4096).unwrap_or(false);
+    // Kuro uses a lean stream-copy path. If this particular Windows FFmpeg
+    // build rejects MP4 muxing or timestamps, retry with portable H.264/AAC.
+    let copied_ok = matches!(&result, Ok(status) if status.success())
+        && fs::metadata(&out_path).map(|meta| meta.len() > 4096).unwrap_or(false);
     if !copied_ok {
         let _ = fs::remove_file(&out_path);
         result = Command::new("ffmpeg")
@@ -1238,43 +1240,42 @@ pub fn save_replay_clip_with_meta(
             .no_window()
             .status();
     }
-
     let _ = fs::remove_file(&concat_path);
 
     match result {
-        Ok(s) if s.success() && fs::metadata(&out_path).map(|m| m.len() > 4096).unwrap_or(false) => {
+        Ok(status)
+            if status.success()
+                && fs::metadata(&out_path).map(|meta| meta.len() > 4096).unwrap_or(false) =>
+        {
             let resolved_game = game_name.or_else(|| detect_active_game_name(app));
-
-            // Collect timeline bookmarks within this clip window
-            let mut markers: Vec<ClipMarker> = {
+            let markers: Vec<ClipMarker> = {
                 let guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
                 guard
                     .bookmarks
                     .iter()
-                    .filter_map(|bm| {
-                        let offset = bm.recorded_at.duration_since(clip_start_sys).ok()?.as_secs_f64();
-                        if offset >= 0.0 && offset <= clip_span_secs + 1.0 {
-                            Some(ClipMarker {
-                                time_sec: offset.min(clip_span_secs.max(1.0)),
-                                label: bm.label.clone(),
-                                kind: bm.kind.clone(),
-                            })
-                        } else {
-                            None
-                        }
+                    .filter_map(|bookmark| {
+                        let offset = bookmark
+                            .recorded_at
+                            .duration_since(clip_start_sys)
+                            .ok()?
+                            .as_secs_f64();
+                        (offset >= 0.0 && offset <= clip_span_secs + 1.0).then(|| ClipMarker {
+                            time_sec: offset.min(clip_span_secs.max(1.0)),
+                            label: bookmark.label.clone(),
+                            kind: bookmark.kind.clone(),
+                        })
                     })
                     .collect()
             };
 
+            let mut markers = markers;
             if auto_captured {
-                let lbl = trigger_label.clone().unwrap_or_else(|| "Action".to_string());
                 markers.push(ClipMarker {
                     time_sec: (clip_span_secs - 2.5).max(1.0),
-                    label: lbl,
+                    label: trigger_label.clone().unwrap_or_else(|| "Action".to_string()),
                     kind: "autoclip".to_string(),
                 });
             }
-
             save_meta_entry(
                 &out_dir,
                 &filename,
@@ -1288,30 +1289,26 @@ pub fn save_replay_clip_with_meta(
                 },
             );
             enforce_storage_limit(app);
-
-            let evt = trigger_label
-                .as_ref()
-                .map(|l| format!("{l} · {}", resolved_game.as_deref().unwrap_or("Clip")))
-                .unwrap_or_else(|| {
-                    format!(
-                        "Clip sauvegardé · {}",
-                        resolved_game.as_deref().unwrap_or("Manuel")
-                    )
-                });
-            record_engine_event(evt);
+            record_engine_event(
+                trigger_label
+                    .as_ref()
+                    .map(|label| format!("{label} · {}", resolved_game.as_deref().unwrap_or("Clip")))
+                    .unwrap_or_else(|| {
+                        format!("Clip sauvegardé · {}", resolved_game.as_deref().unwrap_or("Manuel"))
+                    }),
+            );
             MATCH_CLIPS.fetch_add(1, Ordering::Relaxed);
             if auto_captured {
                 MATCH_AUTO_CLIPS.fetch_add(1, Ordering::Relaxed);
             }
 
-            let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
             Ok(CaptureItem {
                 id: filename.clone(),
                 filename,
                 path: out_path.to_string_lossy().to_string(),
                 kind: "clip".to_string(),
                 created_at: ts,
-                size_bytes,
+                size_bytes: fs::metadata(&out_path).map(|meta| meta.len()).unwrap_or(0),
                 game_name: resolved_game,
                 auto_captured,
                 trigger_label,
@@ -1321,15 +1318,14 @@ pub fn save_replay_clip_with_meta(
             })
         }
         _ => {
-            let mut g = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
-            g.last_error = Some("Échec de l'exportation concat du clip".to_string());
+            let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+            guard.last_error = Some("Échec de l'exportation concat du clip".to_string());
             Err("Échec de l'exportation du clip".to_string())
         }
     }
 }
-
 pub fn save_replay_clip(app: &AppHandle) -> Result<CaptureItem, String> {
-    save_replay_clip_with_meta(app, None, false, None)
+    save_replay_clip_with_meta(app, None, false, None, None)
 }
 
 pub fn trim_clip(
