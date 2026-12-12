@@ -942,6 +942,87 @@ export function CapturesView({
                       markers={previewItem.markers}
                       loop
                     />
+                    {previewItem.audio_tracks.length > 0 && (
+                      <div className="shrink-0 mt-3 rounded-2xl border border-white/10 bg-black/55 backdrop-blur-xl px-5 py-4 shadow-xl">
+                        <div className="flex items-center justify-between gap-4 mb-3">
+                          <div>
+                            <div className="text-sm font-semibold text-white">
+                              {pick("Mixage audio après enregistrement", "Post-recording audio mix", "Mezcla de audio tras la grabación", "Audiomix nach der Aufnahme")}
+                            </div>
+                            <div className="text-[11px] text-white/50 mt-0.5">
+                              {pick("Chaque source reste sur sa propre piste.", "Each source stays on its own track.", "Cada fuente permanece en su propia pista.", "Jede Quelle bleibt auf einer eigenen Spur.")}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleApplyAudioVolumes()}
+                            disabled={applyingAudioVolumes}
+                            className="shrink-0 inline-flex items-center gap-2 rounded-full bg-white px-4 h-9 text-xs font-semibold text-zinc-950 hover:bg-zinc-100 transition disabled:opacity-50"
+                          >
+                            {applyingAudioVolumes ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5" />
+                            )}
+                            {applyingAudioVolumes
+                              ? pick("Export...", "Exporting...", "Exportando...", "Exportiere...")
+                              : pick("Exporter une copie", "Export a copy", "Exportar una copia", "Kopie exportieren")}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {previewItem.audio_tracks.includes("system") && (
+                            <label className="block min-w-0">
+                              <div className="flex items-center justify-between gap-3 text-xs mb-2">
+                                <span className="font-medium text-white/85">
+                                  {pick("Audio de l'ordinateur", "Computer audio", "Audio del ordenador", "Computer-Audio")}
+                                </span>
+                                <span className="font-mono tabular-nums text-white">{audioVolumes.system}%</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={200}
+                                step={1}
+                                value={audioVolumes.system}
+                                onChange={(event) => setAudioVolumes((current) => ({ ...current, system: Number(event.target.value) }))}
+                                className="w-full accent-white cursor-pointer"
+                                aria-label={pick("Volume de l'audio de l'ordinateur", "Computer audio volume", "Volumen del audio del ordenador", "Computer-Audio-Lautstärke")}
+                              />
+                            </label>
+                          )}
+                          {previewItem.audio_tracks.includes("microphone") && (
+                            <label className="block min-w-0">
+                              <div className="flex items-center justify-between gap-3 text-xs mb-2">
+                                <span className="font-medium text-white/85">
+                                  {pick("Microphone", "Microphone", "Micrófono", "Mikrofon")}
+                                </span>
+                                <span className="font-mono tabular-nums text-white">{audioVolumes.microphone}%</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={200}
+                                step={1}
+                                value={audioVolumes.microphone}
+                                onChange={(event) => setAudioVolumes((current) => ({ ...current, microphone: Number(event.target.value) }))}
+                                className="w-full accent-white cursor-pointer"
+                                aria-label={pick("Volume du microphone", "Microphone volume", "Volumen del micrófono", "Mikrofonlautstärke")}
+                              />
+                            </label>
+                          )}
+                        </div>
+                        <div className="mt-2 text-[10px] text-white/45">
+                          {pick("100 % = volume d'origine · 0 % = muet · 200 % = +6 dB environ. L'original n'est jamais modifié.", "100% = original level · 0% = mute · 200% = about +6 dB. The source clip is never changed.", "100 % = nivel original · 0 % = silencio · 200 % = unos +6 dB. El clip original no se modifica.", "100 % = Originalpegel · 0 % = stumm · 200 % = ca. +6 dB. Das Original bleibt unverändert.")}
+                        </div>
+                        {audioVolumeNotice && (
+                          <div className="mt-2 text-xs text-emerald-300">{audioVolumeNotice}</div>
+                        )}
+                        {audioVolumeError && (
+                          <div className="mt-2 text-xs text-rose-300">{audioVolumeError}</div>
+                        )}
+                      </div>
+                    )}
                   )}
                 </div>
               </motion.div>
