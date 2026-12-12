@@ -938,12 +938,13 @@ export function CapturesView({
                       />
                     </div>
                   ) : (
-                    <CustomVideoPlayer
-                      src={resolveImageSrc(previewItem.path)}
-                      markers={previewItem.markers}
-                      loop
-                    />
-                    {previewItem.audio_tracks.length > 0 && (
+                    <>
+                      <CustomVideoPlayer
+                        src={resolveImageSrc(previewItem.path)}
+                        markers={previewItem.markers}
+                        loop
+                      />
+                      {previewItem.audio_tracks.length > 0 && (
                       <div className="shrink-0 mt-3 rounded-2xl border border-white/10 bg-black/55 backdrop-blur-xl px-5 py-4 shadow-xl">
                         <div className="flex items-center justify-between gap-4 mb-3">
                           <div>
@@ -1023,7 +1024,8 @@ export function CapturesView({
                           <div className="mt-2 text-xs text-rose-300">{audioVolumeError}</div>
                         )}
                       </div>
-                    )}
+                      )}
+                    </>
                   )}
                 </div>
               </motion.div>
