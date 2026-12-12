@@ -256,6 +256,45 @@ pub fn is_ffmpeg_available() -> bool {
 }
 
 /// Discovers all DirectShow audio capture devices available on Windows.
+/// Captures a short sample from the selected DirectShow microphone and measures RMS.
+#[cfg(target_os = "windows")]
+pub fn microphone_input_level(device_name: &str) -> Result<f32, String> {
+    let output = Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error",
+            "-f", "dshow", "-i", &format!("audio={device_name}"),
+            "-t", "0.35", "-vn", "-ac", "1", "-ar", "16000",
+            "-f", "f32le", "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .no_window()
+        .output()
+        .map_err(|error| format!("Impossible de démarrer le test micro FFmpeg : {error}"))?;
+    if output.stdout.len() < 4 {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        return Err(if detail.trim().is_empty() {
+            "Aucun échantillon reçu du microphone. Vérifiez le périphérique et les autorisations Windows.".to_string()
+        } else {
+            format!("Capture du microphone impossible : {}", detail.trim())
+        });
+    }
+    let mut sum = 0.0f64;
+    let mut count = 0usize;
+    for chunk in output.stdout.chunks_exact(4) {
+        let sample = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        if sample.is_finite() {
+            sum += (sample as f64) * (sample as f64);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Err("Le microphone n'a fourni aucun échantillon audio exploitable.".to_string());
+    }
+    Ok((sum / count as f64).sqrt().clamp(0.0, 1.0) as f32)
+}
+
 #[cfg(target_os = "windows")]
 pub fn list_audio_devices() -> Vec<String> {
     let Ok(output) = Command::new("ffmpeg")
