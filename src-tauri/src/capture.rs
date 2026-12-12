@@ -1199,47 +1199,36 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
         }
 
         command.args(["-map", "0:v:0"]);
-        if !audio_input_indices.is_empty() {
+        // Keep each source as its own AAC stream. Do not use amix here:
+        // the computer audio and microphone must remain independently
+        // adjustable in the exported MP4.
+        for (track_index, (input_index, source)) in audio_input_indices.iter().enumerate() {
+            command.arg("-map").arg(format!("{input_index}:a:0"));
+
             let mut filters = Vec::new();
-            let mut labels = Vec::new();
-            for (input_index, source) in &audio_input_indices {
-                let mut source_filters = Vec::new();
-                if *source == "microphone" && cap_cfg.mic_noise_suppression {
-                    source_filters.extend(["highpass=f=80", "afftdn=nf=-25"]);
-                }
-                source_filters.extend([
-                    "aresample=48000:async=1:first_pts=0",
-                    "aformat=sample_fmts=fltp:channel_layouts=stereo",
-                ]);
-                let label = if *source == "system" { "system_audio" } else { "microphone_audio" };
-                filters.push(format!(
-                    "[{input_index}:a:0]{}[{label}]",
-                    source_filters.join(",")
-                ));
-                labels.push(format!("[{label}]"));
+            if *source == "microphone" && cap_cfg.mic_noise_suppression {
+                filters.extend(["highpass=f=80", "afftdn=nf=-25"]);
             }
-            if labels.len() > 1 {
-                filters.push(format!(
-                    "{}amix=inputs={}:duration=longest:dropout_transition=0:normalize=1[aout]",
-                    labels.join(""),
-                    labels.len()
-                ));
-            } else {
-                filters.push(format!("{}anull[aout]", labels[0]));
-            }
-            let filter_graph = filters.join(";");
-            command.args([
-                "-filter_complex",
-                &filter_graph,
-                "-map",
-                "[aout]",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "160k",
-                "-ac",
-                "2",
+            filters.extend([
+                "aresample=48000:async=1:first_pts=0",
+                "aformat=sample_fmts=fltp:channel_layouts=stereo",
             ]);
+            command
+                .arg(format!("-filter:a:{track_index}"))
+                .arg(filters.join(","));
+
+            let title = if *source == "system" {
+                "Son de l'ordinateur"
+            } else {
+                "Microphone"
+            };
+            command
+                .arg(format!("-metadata:s:a:{track_index}"))
+                .arg(format!("title={title}"));
+        }
+        if !audio_input_indices.is_empty() {
+            command.args(["-c:a", "aac", "-b:a", "160k", "-ac:a", "2"]);
+            command.args(["-disposition:a:0", "default"]);
         }
         command.args(&encoder_args);
         command.args([
