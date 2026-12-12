@@ -411,6 +411,7 @@ fn emit_auto_clip(
     game_name: String,
     trigger_label: String,
     delay_ms: u64,
+    until: Option<SystemTime>,
 ) {
     let app_clone = app.clone();
     std::thread::spawn(move || {
@@ -423,6 +424,7 @@ fn emit_auto_clip(
             Some(game_name.clone()),
             true,
             Some(trigger_label.clone()),
+            until,
         ) {
             Ok(item) => {
                 overlay::show_overlay_notification(
@@ -457,6 +459,8 @@ struct PendingAutoClip {
     min_priority: u32,
     first_at: Instant,
     due_at: Instant,
+    /// Wall-clock time of the detected moment, used to close clips after their post-roll.
+    clip_end: SystemTime,
 }
 
 static PENDING_AUTO_CLIP: Mutex<Option<PendingAutoClip>> = Mutex::new(None);
@@ -481,6 +485,7 @@ fn request_auto_clip(
     post_roll: Duration,
 ) {
     let now = Instant::now();
+    let clip_end = SystemTime::now() + post_roll;
     let mut slot = PENDING_AUTO_CLIP.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = slot.as_mut() {
         if p.game == game {
@@ -495,6 +500,7 @@ fn request_auto_clip(
         min_priority,
         first_at: now,
         due_at: now + post_roll,
+        clip_end,
     });
     drop(slot);
 
@@ -512,7 +518,7 @@ fn request_auto_clip(
             && get_replay_status(&app).active
             && try_claim_cooldown(&cooldown_guard, cooldown_secs)
         {
-            emit_auto_clip(&app, p.game, p.label, 0);
+            emit_auto_clip(&app, p.game, p.label, 0, Some(p.clip_end));
         }
         return;
     });
@@ -529,6 +535,7 @@ fn extend_pending_clip(
     post_roll: Duration,
 ) {
     p.due_at = p.due_at.max((now + post_roll).min(p.first_at + AUTO_CLIP_MAX_CHAIN));
+    p.clip_end = p.clip_end.max(SystemTime::now() + post_roll);
     if priority >= p.priority {
         p.priority = priority;
         p.label = label;
