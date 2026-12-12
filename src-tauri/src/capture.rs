@@ -1335,7 +1335,7 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
             guard.macos_session = Some(session);
             guard.child = Some(child);
             guard.encoder = encoder_label.clone();
-            guard.audio_active = capture_audio || capture_microphone;
+            guard.audio_active = capture_audio;
             guard.mic_active = capture_microphone;
             guard.audio_device = match (capture_audio, microphone_source.as_ref()) {
                 (true, Some((name, _))) => format!("Son du Mac + Microphone ({name})"),
