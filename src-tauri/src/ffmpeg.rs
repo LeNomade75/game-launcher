@@ -4,7 +4,7 @@ use tauri::AppHandle;
 #[cfg(target_os = "windows")]
 mod windows_install {
     use std::{fs, io::{Cursor, Read}, path::{Component, PathBuf}, time::Duration};
-    use tauri::Manager;
+    use tauri::{AppHandle, Manager};
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
     const FFMPEG_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
