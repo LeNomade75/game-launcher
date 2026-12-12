@@ -250,7 +250,7 @@ fn audio_sample_to_f32_stereo(sample: &CMSampleBuffer) -> Option<Vec<u8>> {
         if is_float {
             return match bits {
                 32 => Some(f32::from_le_bytes(local[..4].try_into().ok()?)),
-                64 => Some(f64::from_le_bytes(local). as f32),
+                64 => Some(f64::from_le_bytes(local) as f32),
                 _ => None,
             };
         }
