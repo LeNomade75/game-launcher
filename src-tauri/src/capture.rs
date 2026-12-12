@@ -1193,7 +1193,17 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
                 let reader = BufReader::new(stderr);
                 for line in reader.lines().map_while(Result::ok) {
                     if let Ok(mut current) = tail.lock() {
-                        *current = line;
+                        if !current.is_empty() {
+                            current.push('\n');
+                        }
+                        current.push_str(&line);
+
+                        // Keep the diagnostic context, not only FFmpeg's final
+                        // generic "Error opening input files" summary.
+                        let lines: Vec<&str> = current.lines().collect();
+                        if lines.len() > 12 {
+                            *current = lines[lines.len() - 12..].join("\n");
+                        }
                     }
                 }
             });
@@ -1218,7 +1228,10 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
                 last_error = if ffmpeg_error.is_empty() {
                     error
                 } else {
-                    format!("{error} — FFmpeg : {ffmpeg_error}")
+                    format!(
+                        "{error} — FFmpeg ({width}x{height} à {fps} i/s, audio système {}) : {ffmpeg_error}",
+                        if capture_audio { "activé" } else { "désactivé" }
+                    )
                 };
                 clear_buffer_ts(&buf_dir);
                 continue;
