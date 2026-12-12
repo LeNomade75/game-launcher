@@ -2591,10 +2591,17 @@ pub fn open_captures_folder(app: AppHandle) -> Result<(), String> {
     capture::open_captures_folder(&app)
 }
 
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn get_microphone_input_level(device_name: String) -> Result<f32, String> {
-    crate::macos_capture::microphone_input_level(&device_name)
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos_capture::microphone_input_level(&device_name);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = device_name;
+        Err("Le vumètre microphone est disponible uniquement sur macOS.".to_string())
+    }
 }
 
 #[tauri::command]
