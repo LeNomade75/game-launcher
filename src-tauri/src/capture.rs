@@ -1184,23 +1184,8 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
         };
         crate::platform::tie_to_app_lifetime(&child);
 
-        let session = match MacCaptureSession::start(
-            pipes,
-            width,
-            height,
-            fps,
-            cap_cfg.include_cursor,
-        ) {
-            Ok(session) => session,
-            Err(error) => {
-                last_error = error;
-                let _ = child.kill();
-                let _ = child.wait();
-                clear_buffer_ts(&buf_dir);
-                continue;
-            }
-        };
-
+        // Drain FFmpeg stderr immediately: it may exit while the FIFO handshake
+        // is still pending, and an unread stderr pipe can itself block the process.
         let stderr_tail = Arc::new(Mutex::new(String::new()));
         if let Some(stderr) = child.stderr.take() {
             let tail = Arc::clone(&stderr_tail);
@@ -1213,6 +1198,32 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
                 }
             });
         }
+
+        let session = match MacCaptureSession::start(
+            pipes,
+            width,
+            height,
+            fps,
+            cap_cfg.include_cursor,
+            &mut child,
+        ) {
+            Ok(session) => session,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let ffmpeg_error = stderr_tail
+                    .lock()
+                    .map(|tail| tail.trim().to_string())
+                    .unwrap_or_default();
+                last_error = if ffmpeg_error.is_empty() {
+                    error
+                } else {
+                    format!("{error} — FFmpeg : {ffmpeg_error}")
+                };
+                clear_buffer_ts(&buf_dir);
+                continue;
+            }
+        };
 
         let mut healthy = false;
         for _ in 0..30 {
