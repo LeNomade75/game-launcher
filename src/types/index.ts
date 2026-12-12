@@ -136,6 +136,7 @@ export type VideoCodec = "h264" | "hevc" | "av1";
 export type OverlayPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
 
 export interface CaptureSettings {
+  enabled: boolean;
   clip_hotkey: string;
   screenshot_hotkey: string;
   bookmark_hotkey: string;
