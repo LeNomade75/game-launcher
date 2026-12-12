@@ -413,15 +413,16 @@ fn emit_auto_clip(
     delay_ms: u64,
     until: Option<SystemTime>,
 ) {
-    if !load_settings(app).capture.enabled {
-        return;
-    }
     let app_clone = app.clone();
     std::thread::spawn(move || {
         if delay_ms > 0 {
             std::thread::sleep(Duration::from_millis(delay_ms));
         }
-        let sound = load_settings(&app_clone).capture.sound_feedback;
+        let settings = load_settings(&app_clone);
+        if !settings.capture.enabled {
+            return;
+        }
+        let sound = settings.capture.sound_feedback;
         match save_replay_clip_with_meta(
             &app_clone,
             Some(game_name.clone()),
