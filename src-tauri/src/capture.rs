@@ -1964,6 +1964,10 @@ pub fn trim_clip(
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     let prev_meta = load_meta_map(&base).get(&src_name).cloned();
+    let audio_tracks = prev_meta
+        .as_ref()
+        .map(|meta| meta.audio_tracks.clone())
+        .unwrap_or_default();
 
     let ts = now_unix();
     let seq = FILE_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -2025,6 +2029,7 @@ pub fn trim_clip(
             pinned: false,
             custom_title: custom_title.clone(),
             markers: shifted_markers.clone(),
+            audio_tracks: audio_tracks.clone(),
         },
     );
 
@@ -2042,6 +2047,7 @@ pub fn trim_clip(
         pinned: false,
         custom_title,
         markers: shifted_markers,
+        audio_tracks,
     })
 }
 
