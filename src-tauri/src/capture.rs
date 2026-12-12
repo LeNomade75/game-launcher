@@ -307,7 +307,12 @@ pub fn list_audio_devices() -> Vec<String> {
     devices
 }
 
-#[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn list_audio_devices() -> Vec<String> {
+    crate::macos_capture::list_microphone_devices()
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "linux"), not(target_os = "macos")))]
 pub fn list_audio_devices() -> Vec<String> {
     Vec::new()
 }
@@ -1119,6 +1124,16 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
     };
     let (width, height) = crate::macos_capture::display_dimensions(&cap_cfg.resolution)?;
     let capture_audio = !cap_cfg.audio_device.trim().eq_ignore_ascii_case("none");
+    let microphone_name = cap_cfg.mic_device.trim();
+    let microphone_source = if microphone_name.is_empty()
+        || microphone_name.eq_ignore_ascii_case("none")
+    {
+        None
+    } else {
+        let spec = crate::macos_capture::microphone_spec(microphone_name)?;
+        Some((microphone_name.to_string(), spec))
+    };
+    let capture_microphone = microphone_source.is_some();
     let segments = (cap_cfg.replay_duration / SEGMENT_SECS).max(4);
     let wrap_count = (segments + 3).to_string();
     let gop = fps.to_string();
@@ -1130,7 +1145,7 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
     let mut last_error = String::new();
 
     for (encoder_label, encoder_args) in candidates {
-        let pipes = match MacCapturePipes::create(&buf_dir, capture_audio) {
+        let pipes = match MacCapturePipes::create(&buf_dir, capture_audio, capture_microphone) {
             Ok(pipes) => pipes,
             Err(error) => {
                 last_error = error;
@@ -1139,6 +1154,9 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
         };
         let video_path = pipes.video_path().to_string_lossy().to_string();
         let audio_path = pipes.audio_path().map(|path| path.to_string_lossy().to_string());
+        let microphone_path = pipes
+            .microphone_path()
+            .map(|path| path.to_string_lossy().to_string());
 
         let mut command = Command::new("ffmpeg");
         command.args(["-y", "-hide_banner", "-loglevel", "error"]);
@@ -1152,6 +1170,8 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
             "-framerate", &fps.to_string(),
             "-i", &video_path,
         ]);
+        let mut audio_input_indices: Vec<(usize, &'static str)> = Vec::new();
+        let mut next_input_index = 1usize;
         if let Some(audio_path) = audio_path.as_ref() {
             command.args([
                 "-f", "f32le",
@@ -1159,10 +1179,67 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
                 "-ac", "2",
                 "-i", audio_path,
             ]);
+            audio_input_indices.push((next_input_index, "system"));
+            next_input_index += 1;
         }
+        if let (Some(microphone_path), Some((_, spec))) =
+            (microphone_path.as_ref(), microphone_source.as_ref())
+        {
+            command.args([
+                "-f",
+                spec.ffmpeg_format,
+                "-ar",
+                &spec.sample_rate.to_string(),
+                "-ac",
+                &spec.channels.to_string(),
+                "-i",
+                microphone_path,
+            ]);
+            audio_input_indices.push((next_input_index, "microphone"));
+        }
+
         command.args(["-map", "0:v:0"]);
-        if capture_audio {
-            command.args(["-map", "1:a:0", "-c:a", "aac", "-b:a", "160k"]);
+        if !audio_input_indices.is_empty() {
+            let mut filters = Vec::new();
+            let mut labels = Vec::new();
+            for (input_index, source) in &audio_input_indices {
+                let mut source_filters = Vec::new();
+                if *source == "microphone" && cap_cfg.mic_noise_suppression {
+                    source_filters.extend(["highpass=f=80", "afftdn=nf=-25"]);
+                }
+                source_filters.extend([
+                    "aresample=48000:async=1:first_pts=0",
+                    "aformat=sample_fmts=fltp:channel_layouts=stereo",
+                ]);
+                let label = if *source == "system" { "system_audio" } else { "microphone_audio" };
+                filters.push(format!(
+                    "[{input_index}:a:0]{}[{label}]",
+                    source_filters.join(",")
+                ));
+                labels.push(format!("[{label}]"));
+            }
+            if labels.len() > 1 {
+                filters.push(format!(
+                    "{}amix=inputs={}:duration=longest:dropout_transition=0:normalize=1[aout]",
+                    labels.join(""),
+                    labels.len()
+                ));
+            } else {
+                filters.push(format!("{}anull[aout]", labels[0]));
+            }
+            let filter_graph = filters.join(";");
+            command.args([
+                "-filter_complex",
+                &filter_graph,
+                "-map",
+                "[aout]",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "160k",
+                "-ac",
+                "2",
+            ]);
         }
         command.args(&encoder_args);
         command.args([
@@ -1216,6 +1293,7 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
             height,
             fps,
             cap_cfg.include_cursor,
+            microphone_source.clone(),
             &mut child,
         ) {
             Ok(session) => session,
@@ -1230,8 +1308,9 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
                     error
                 } else {
                     format!(
-                        "{error} — FFmpeg ({width}x{height} à {fps} i/s, audio système {}) : {ffmpeg_error}",
-                        if capture_audio { "activé" } else { "désactivé" }
+                        "{error} — FFmpeg ({width}x{height} à {fps} i/s, son système {}, micro {}) : {ffmpeg_error}",
+                        if capture_audio { "activé" } else { "désactivé" },
+                        if capture_microphone { "activé" } else { "désactivé" }
                     )
                 };
                 clear_buffer_ts(&buf_dir);
@@ -1267,12 +1346,13 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
             guard.macos_session = Some(session);
             guard.child = Some(child);
             guard.encoder = encoder_label.clone();
-            guard.audio_active = capture_audio;
-            guard.mic_active = false;
-            guard.audio_device = if capture_audio {
-                "Son système (ScreenCaptureKit)".into()
-            } else {
-                String::new()
+            guard.audio_active = capture_audio || capture_microphone;
+            guard.mic_active = capture_microphone;
+            guard.audio_device = match (capture_audio, microphone_source.as_ref()) {
+                (true, Some((name, _))) => format!("Son du Mac + Microphone ({name})"),
+                (true, None) => "Son système (ScreenCaptureKit)".into(),
+                (false, Some((name, _))) => format!("Microphone ({name})"),
+                (false, None) => String::new(),
             };
             guard.buffer_dir = Some(buf_dir);
             guard.last_error = None;
