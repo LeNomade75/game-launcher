@@ -1216,7 +1216,7 @@ pub fn save_replay_clip_with_meta(
 
     // Some Windows FFmpeg builds/muxer combinations reject timestamped MPEG-TS
     // stream-copy into MP4. Retry with a broadly supported H.264/AAC transcode.
-    let copied_ok = matches!(result, Ok(s) if s.success())
+    let copied_ok = matches!(&result, Ok(s) if s.success())
         && fs::metadata(&out_path).map(|m| m.len() > 4096).unwrap_or(false);
     if !copied_ok {
         let _ = fs::remove_file(&out_path);
