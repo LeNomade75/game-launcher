@@ -348,6 +348,49 @@ fn microphone_samples_to_f32(data: &cpal::Data, sample_format: cpal::SampleForma
     output
 }
 
+/// Samples the selected CoreAudio input briefly and returns its normalized RMS level.
+pub fn microphone_input_level(device_name: &str) -> Result<f32, String> {
+    let device = find_input_device(device_name)?;
+    let supported = device.default_input_config().map_err(|error| {
+        format!("Impossible de lire l'entrée microphone « {device_name} » : {error}")
+    })?;
+    let sample_format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    let (sender, receiver) = mpsc::sync_channel::<f32>(1);
+    let stream = device
+        .build_input_stream_raw(
+            &config,
+            sample_format,
+            move |data, _| {
+                let bytes = microphone_samples_to_f32(data, sample_format);
+                let mut sum = 0.0f64;
+                let mut count = 0usize;
+                for sample in bytes.chunks_exact(4) {
+                    let value = f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]);
+                    if value.is_finite() {
+                        sum += (value as f64) * (value as f64);
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    let rms = (sum / count as f64).sqrt().clamp(0.0, 1.0) as f32;
+                    let _ = sender.try_send(rms);
+                }
+            },
+            |error| eprintln!("Microphone meter callback error: {error}"),
+            Some(Duration::from_secs(2)),
+        )
+        .map_err(|error| format!("Ouverture du microphone impossible : {error}"))?;
+    stream
+        .play()
+        .map_err(|error| format!("Démarrage du microphone impossible : {error}"))?;
+    let level = receiver
+        .recv_timeout(Duration::from_millis(350))
+        .map_err(|_| "Aucun échantillon reçu du microphone (délai dépassé). Vérifiez l'autorisation Microphone de macOS.".to_string())?;
+    drop(stream);
+    Ok(level)
+}
+
 struct MacMicrophoneCapture {
     stream: Option<cpal::Stream>,
     writer: Option<JoinHandle<Result<(), String>>>,
