@@ -2562,6 +2562,16 @@ pub fn trim_clip(
 }
 
 #[tauri::command]
+pub fn apply_clip_audio_volumes(
+    app: AppHandle,
+    path: String,
+    system_volume: f64,
+    microphone_volume: f64,
+) -> Result<CaptureItem, String> {
+    capture::apply_clip_audio_volumes(&app, path, system_volume, microphone_volume)
+}
+
+#[tauri::command]
 pub fn take_screenshot(app: AppHandle) -> Result<CaptureItem, String> {
     capture::take_screenshot(&app)
 }
