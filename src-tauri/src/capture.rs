@@ -1084,13 +1084,6 @@ fn macos_video_encoder_candidates(codec: &str, quality: &str) -> Vec<(String, Ve
 fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
     use crate::macos_capture::{MacCapturePipes, MacCaptureSession};
 
-    #[cfg(target_os = "macos")]
-    {
-        return start_replay_buffer_macos(app);
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
     let _starting = START_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let current = get_replay_status(app);
     if current.active {
@@ -1264,7 +1257,6 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
     guard.last_error = Some(message.clone());
     Err(message)
 }
-
 pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
     if !load_settings(app).capture.enabled {
         stop_replay_buffer_process();
@@ -1276,6 +1268,13 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         return Err("FFmpeg introuvable dans le PATH système".to_string());
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        return start_replay_buffer_macos(app);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
     let _starting = START_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let current = get_replay_status(app);
     if current.active {
