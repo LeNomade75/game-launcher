@@ -378,6 +378,9 @@ export function SettingsView({
     }
   };
   const [captureError, setCaptureError] = useState<string | null>(null);
+  const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
+  const [ffmpegInstalled, setFfmpegInstalled] = useState(false);
+  const [ffmpegInstallNotice, setFfmpegInstallNotice] = useState<{ kind: "success" | "error"; message: string } | null>(null);
   const [audioDevices, setAudioDevices] = useState<string[]>([]);
   const [webhookUrl, setWebhookUrl] = useState<string>(
     settings.discord_webhook_url ?? ""
@@ -1412,14 +1415,55 @@ export function SettingsView({
                     {captureError}
                   </div>
                 )}
-                {platform?.os === "windows" && !platform.ffmpeg && (
-                  <div role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/[0.08] px-4 py-3 text-xs leading-relaxed text-amber-200">
-                    {pick(
-                      "FFmpeg n’est pas détecté dans le PATH Windows. Les menus restent accessibles, mais le Replay et l’export des clips ne fonctionneront pas tant que ffmpeg.exe n’est pas installé et accessible depuis le PATH.",
-                      "FFmpeg was not found in the Windows PATH. These settings remain available, but Replay and clip export will not work until ffmpeg.exe is installed and available on PATH.",
-                      "FFmpeg no se detecta en PATH de Windows. Los ajustes siguen disponibles, pero Replay y la exportación de clips no funcionarán hasta instalar ffmpeg.exe y añadirlo a PATH.",
-                      "FFmpeg wurde im Windows-PATH nicht gefunden. Die Einstellungen bleiben verfügbar, aber Replay und Clip-Export funktionieren erst, wenn ffmpeg.exe installiert und über PATH erreichbar ist."
-                    )}
+                {platform?.os === "windows" && !platform.ffmpeg && !ffmpegInstalled && (
+                  <div role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/[0.08] px-4 py-3 flex flex-col gap-3 text-xs leading-relaxed text-amber-200">
+                    <div>
+                      {pick(
+                        "FFmpeg n’est pas détecté dans le PATH Windows. Installez-le automatiquement pour activer Replay, les clips et l’export vidéo.",
+                        "FFmpeg was not found in the Windows PATH. Install it automatically to enable Replay, clips and video export.",
+                        "FFmpeg no se detecta en PATH de Windows. Instálalo automáticamente para activar Replay, clips y exportación de vídeo.",
+                        "FFmpeg wurde im Windows-PATH nicht gefunden. Installieren Sie es automatisch, um Replay, Clips und Videoexport zu aktivieren."
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={installingFfmpeg}
+                      onClick={async () => {
+                        setInstallingFfmpeg(true);
+                        setFfmpegInstallNotice(null);
+                        try {
+                          const installedPath = await api.installFfmpeg();
+                          setFfmpegInstalled(true);
+                          setFfmpegInstallNotice({
+                            kind: "success",
+                            message: pick(
+                              `FFmpeg installé et ajouté au PATH utilisateur : ${installedPath}. Replay et clips sont prêts.`,
+                              `FFmpeg installed and added to your user PATH: ${installedPath}. Replay and clips are ready.`,
+                              `FFmpeg instalado y añadido al PATH de usuario: ${installedPath}. Replay y clips están listos.`,
+                              `FFmpeg installiert und zum Benutzer-PATH hinzugefügt: ${installedPath}. Replay und Clips sind bereit.`
+                            ),
+                          });
+                        } catch (error) {
+                          setFfmpegInstallNotice({
+                            kind: "error",
+                            message: String(error),
+                          });
+                        } finally {
+                          setInstallingFfmpeg(false);
+                        }
+                      }}
+                      className="inline-flex w-fit items-center gap-2 rounded-full bg-white px-4 py-2.5 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-50"
+                    >
+                      {installingFfmpeg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                      {installingFfmpeg
+                        ? pick("Téléchargement et installation…", "Downloading and installing…", "Descargando e instalando…", "Wird heruntergeladen und installiert…")
+                        : pick("Installer FFmpeg automatiquement", "Install FFmpeg automatically", "Instalar FFmpeg automáticamente", "FFmpeg automatisch installieren")}
+                    </button>
+                  </div>
+                )}
+                {ffmpegInstallNotice && (
+                  <div role={ffmpegInstallNotice.kind === "error" ? "alert" : "status"} className={`rounded-xl border px-4 py-3 text-xs leading-relaxed ${ffmpegInstallNotice.kind === "success" ? "border-emerald-400/20 bg-emerald-400/[0.08] text-emerald-200" : "border-rose-400/20 bg-rose-400/[0.08] text-rose-200"}`}>
+                    {ffmpegInstallNotice.message}
                   </div>
                 )}
 
