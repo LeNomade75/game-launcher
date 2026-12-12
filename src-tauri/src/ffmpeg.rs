@@ -5,7 +5,7 @@ use tauri::AppHandle;
 mod windows_install {
     use std::{fs, io::{Cursor, Read}, path::{Component, PathBuf}, time::Duration};
     use tauri::Manager;
-    use winreg::{enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE}, RegKey};
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
     const FFMPEG_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
     const MAX_ARCHIVE_BYTES: usize = 200 * 1024 * 1024;
@@ -47,7 +47,7 @@ mod windows_install {
             };
             let parts: Vec<_> = relative.components().collect();
             let Some(bin_index) = parts.iter().position(|part| {
-                matches!(part, Component::Normal(name) if name.eq_ignore_ascii_case("bin"))
+                matches!(part, Component::Normal(name) if name.to_string_lossy().eq_ignore_ascii_case("bin"))
             }) else { continue };
             if entry.is_dir() || parts.len() <= bin_index + 1 { continue; }
             extracted = extracted.saturating_add(entry.size());
@@ -110,7 +110,7 @@ mod windows_install {
         // Update this process immediately so Replay works without restarting the launcher.
         let mut process_path = std::env::var_os("PATH").unwrap_or_default();
         let process_has_path = std::env::split_paths(&process_path)
-            .any(|entry| entry.eq_ignore_ascii_case(&install_dir));
+            .any(|entry| entry.to_string_lossy().eq_ignore_ascii_case(&install_dir.to_string_lossy()));
         if !process_has_path {
             let mut entries: Vec<PathBuf> = std::env::split_paths(&process_path).collect();
             entries.push(install_dir.clone());
