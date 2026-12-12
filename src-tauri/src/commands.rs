@@ -2674,7 +2674,6 @@ pub fn update_capture_settings(
 
     capture::sync_global_shortcuts(&app, &capture_settings)?;
 
-    let capture_was_enabled = prev.capture.enabled;
     let capture_is_enabled = capture_settings.enabled;
     let mut next = prev;
     next.capture = capture_settings;
@@ -2687,8 +2686,6 @@ pub fn update_capture_settings(
     } else if need_restart {
         capture::stop_replay_buffer_process();
         let _ = capture::start_replay_buffer(&app);
-    } else if !capture_was_enabled && capture_is_enabled {
-        // Re-enabling does not silently start recording; the user can start Replay.
     }
 
     Ok(next)
