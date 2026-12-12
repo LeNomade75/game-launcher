@@ -1226,7 +1226,9 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
             };
             command
                 .arg(format!("-metadata:s:a:{track_index}"))
-                .arg(format!("title={title}"));
+                .arg(format!("title={title}"))
+                .arg(format!("-metadata:s:a:{track_index}"))
+                .arg(format!("handler_name={title}"));
         }
         if !audio_input_indices.is_empty() {
             command.args(["-c:a", "aac", "-b:a", "160k", "-ac:a", "2"]);
@@ -1824,7 +1826,9 @@ pub fn save_replay_clip_with_meta(
         let title = if source == "system" { "Son de l'ordinateur" } else { "Microphone" };
         copy_command
             .arg(format!("-metadata:s:a:{track_index}"))
-            .arg(format!("title={title}"));
+            .arg(format!("title={title}"))
+            .arg(format!("-metadata:s:a:{track_index}"))
+            .arg(format!("handler_name={title}"));
     }
     let mut result = copy_command
         .arg(&out_path)
@@ -1858,7 +1862,9 @@ pub fn save_replay_clip_with_meta(
             let title = if source == "system" { "Son de l'ordinateur" } else { "Microphone" };
             fallback_command
                 .arg(format!("-metadata:s:a:{track_index}"))
-                .arg(format!("title={title}"));
+                .arg(format!("title={title}"))
+                .arg(format!("-metadata:s:a:{track_index}"))
+                .arg(format!("handler_name={title}"));
         }
         result = fallback_command
             .arg(&out_path)
@@ -2178,7 +2184,9 @@ pub fn apply_clip_audio_volumes(
             .arg(format!("-filter:a:{track_index}"))
             .arg(format!("volume={gain:.3}"))
             .arg(format!("-metadata:s:a:{track_index}"))
-            .arg(format!("title={title}"));
+            .arg(format!("title={title}"))
+            .arg(format!("-metadata:s:a:{track_index}"))
+            .arg(format!("handler_name={title}"));
     }
 
     let status = command
