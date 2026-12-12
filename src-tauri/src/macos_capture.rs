@@ -5,7 +5,7 @@
 //! by a dedicated worker. FFmpeg remains responsible for the existing rolling
 //! MPEG-TS segment buffer and MP4 clip exports.
 
-use screencapturekit::cm::{CMSampleBufferExt, CMFormatDescription};
+use screencapturekit::cm::CMSampleBufferExt;
 use screencapturekit::cv::CVPixelBufferLockFlags;
 use screencapturekit::prelude::*;
 use std::ffi::CString;
