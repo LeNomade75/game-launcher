@@ -2010,10 +2010,10 @@ export function SettingsView({
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
                         {pick(
-                          "Enregistre le son système / jeu en stéréo (AAC 128 kbps)",
-                          "Records system / game audio in stereo (AAC 128 kbps)",
-                          "Graba el audio del sistema / juego en estéreo (AAC 128 kbps)",
-                          "Nimmt System-/Spielaudio in Stereo auf (AAC 128 kbps)"
+                          "Enregistre le son du Mac ; il sera mixé avec le micro si celui-ci est activé.",
+                          "Records Mac system audio and mixes it with the microphone when enabled.",
+                          "Graba el audio del Mac y lo mezcla con el micrófono si está activado.",
+                          "Nimmt Mac-Systemaudio auf und mischt es bei Bedarf mit dem Mikrofon."
                         )}
                       </div>
                     </div>
@@ -2043,7 +2043,7 @@ export function SettingsView({
                               )
                             : pick("Auto (Son PC)", "Auto (PC Audio)", "Auto (Audio PC)", "Auto (PC-Audio)")}
                       </button>
-                      {audioDevices.slice(0, 4).map((dev) => {
+                      {platform?.os !== "macos" && audioDevices.slice(0, 4).map((dev) => {
                         const on = settings.capture.audio_device === dev;
                         const shortLabel = dev.length > 26 ? `${dev.slice(0, 24)}…` : dev;
                         return (
@@ -2080,19 +2080,19 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
-                          "Microphone (Double piste mixée)",
-                          "Microphone (Dual mixed track)",
-                          "Micrófono (Doble pista mezclada)",
-                          "Mikrofon (Gemischte Doppelspur)"
+                          "Microphone (mixé au son du Mac)",
+                          "Microphone (mixed with Mac audio)",
+                          "Micrófono (mezclado con el audio del Mac)",
+                          "Mikrofon (mit Mac-Audio gemischt)"
                         )}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
                         {platform?.os === "macos"
                           ? pick(
-                              "La capture du microphone n'est pas encore disponible sur macOS ; le son système est déjà capturé.",
-                              "Microphone capture is not available on macOS yet; system audio is captured.",
-                              "La captura del micrófono aún no está disponible en macOS; el audio del sistema sí se captura.",
-                              "Mikrofonaufnahme ist unter macOS noch nicht verfügbar; Systemaudio wird aufgenommen."
+                              "Optionnel : ajoute votre voix au son du Mac dans la même piste audio.",
+                              "Optional: mixes your voice with Mac system audio into one track.",
+                              "Opcional: mezcla tu voz con el audio del Mac en una sola pista.",
+                              "Optional: mischt deine Stimme mit dem Mac-Systemaudio in einer Spur."
                             )
                           : pick(
                               "Ajoute votre voix dans les clips en plus du son du jeu",
@@ -2114,11 +2114,12 @@ export function SettingsView({
                       >
                         {pick("Désactivé", "Disabled", "Desactivado", "Deaktiviert")}
                       </button>
-                      {audioDevices
-                        .filter((d) =>
-                          /mic|micro|voicemod|fifine|headset|casque/i.test(d)
-                        )
-                        .slice(0, 4)
+                      {(platform?.os === "macos"
+                        ? audioDevices
+                        : audioDevices.filter((d) =>
+                            /mic|micro|voicemod|fifine|headset|casque/i.test(d)
+                          ))
+                        .slice(0, platform?.os === "macos" ? 8 : 4)
                         .map((dev) => {
                           const on = settings.capture.mic_device === dev;
                           const shortLabel =
