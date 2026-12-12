@@ -44,6 +44,8 @@ struct ReplayState {
     audio_device: String,
     audio_thread: Option<std::thread::JoinHandle<Result<(), String>>>,
     audio_thread_stop: Option<Arc<AtomicBool>>,
+    #[cfg(target_os = "macos")]
+    macos_session: Option<crate::macos_capture::MacCaptureSession>,
     buffer_dir: Option<PathBuf>,
     active_game: Option<String>,
     last_error: Option<String>,
@@ -61,6 +63,8 @@ impl Default for ReplayState {
             audio_device: String::new(),
             audio_thread: None,
             audio_thread_stop: None,
+            #[cfg(target_os = "macos")]
+            macos_session: None,
             buffer_dir: None,
             active_game: None,
             last_error: None,
@@ -547,6 +551,15 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
         guard.audio_thread_stop = None;
     }
 
+    #[cfg(target_os = "macos")]
+    if child_exited {
+        if let Some(session) = guard.macos_session.take() {
+            if let Err(error) = session.stop() {
+                guard.last_error = Some(error);
+            }
+        }
+    }
+
     let buffered_secs = if active {
         if let Some(dir) = &guard.buffer_dir {
             (count_valid_ts_segments(dir) * SEGMENT_SECS).min(cap_cfg.replay_duration)
@@ -578,6 +591,10 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
 
 pub fn stop_replay_buffer_process() {
     let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "macos")]
+    if let Some(session) = guard.macos_session.take() {
+        let _ = session.stop();
+    }
     if let Some(stop) = guard.audio_thread_stop.take() {
         stop.store(true, Ordering::Release);
     }
