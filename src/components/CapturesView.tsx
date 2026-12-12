@@ -5,6 +5,7 @@ import {
   AlertCircle,
   Bookmark,
   Camera,
+  Download as DownloadIcon,
   Copy,
   FolderOpen,
   Loader2,
@@ -22,7 +23,7 @@ import type { CaptureItem, ReplayStatus } from "../types";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { usePlatformInfo } from "../lib/platformInfo";
-import { formatSize, resolveImageSrc } from "../lib/tauri";
+import { api, formatSize, resolveImageSrc } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 import { ClipIcon } from "./BrandLogo";
 import { CustomVideoPlayer } from "./CustomVideoPlayer";
@@ -125,6 +126,18 @@ export function CapturesView({
   const [gameFilter, setGameFilter] = useState<string>("ALL");
   const [previewItem, setPreviewItem] = useState<CaptureItem | null>(null);
   const [sendingPath, setSendingPath] = useState<string | null>(null);
+  const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
+  const [ffmpegInstalled, setFfmpegInstalled] = useState(false);
+  const [ffmpegInstallError, setFfmpegInstallError] = useState<string | null>(null);
+  const needsFfmpegInstall =
+    platform?.os === "windows" &&
+    !platform.ffmpeg &&
+    !replayStatus.ffmpeg_available &&
+    !ffmpegInstalled;
+  const replayCaptureAvailable = Boolean(
+    platform?.replay_capture ||
+      (platform?.os === "windows" && (replayStatus.ffmpeg_available || ffmpegInstalled))
+  );
 
   const handleSendDiscordClick = async (path: string) => {
     setSendingPath(path);
@@ -245,7 +258,7 @@ export function CapturesView({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Replay Switch */}
-            {platform?.replay_capture && (
+            {replayCaptureAvailable && (
             <div className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/[0.06]">
               <span className="text-xs font-medium text-white/85">
                 Replay {replayStatus.replay_duration}s
@@ -254,7 +267,7 @@ export function CapturesView({
                 type="button"
                 role="switch"
                 aria-checked={replayStatus.active}
-                disabled={togglingReplay || !replayStatus.ffmpeg_available}
+                disabled={togglingReplay || (!replayStatus.ffmpeg_available && !ffmpegInstalled)}
                 onClick={() => void onToggleReplay()}
                 title={
                   replayStatus.ffmpeg_available
@@ -308,7 +321,7 @@ export function CapturesView({
               </button>
             )}
 
-            {platform?.replay_capture && (
+            {replayCaptureAvailable && (
             <button
               onClick={() => void onSaveClip()}
               disabled={!replayStatus.active || savingClip}
@@ -473,16 +486,72 @@ export function CapturesView({
             )}
           </div>
 
-          <div className="flex items-center gap-2 text-white/50 font-mono truncate max-w-sm">
-            {replayStatus.last_error ? (
-              <span className="inline-flex items-center gap-1.5 text-amber-300">
+          <div className="flex flex-wrap items-center justify-end gap-2 max-w-full">
+            {needsFfmpegInstall ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-wrap items-center justify-end gap-2 text-amber-200"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px]">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  {pick(
+                    "FFmpeg requis pour activer les clips et le Replay.",
+                    "FFmpeg is required to enable clips and Replay.",
+                    "FFmpeg es necesario para activar clips y Replay.",
+                    "FFmpeg wird benötigt, um Clips und Replay zu aktivieren."
+                  )}
+                </span>
+                <button
+                  type="button"
+                  disabled={installingFfmpeg}
+                  onClick={async () => {
+                    setInstallingFfmpeg(true);
+                    setFfmpegInstallError(null);
+                    try {
+                      await api.installFfmpeg();
+                      setFfmpegInstalled(true);
+                    } catch (error) {
+                      setFfmpegInstallError(String(error));
+                    } finally {
+                      setInstallingFfmpeg(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {installingFfmpeg ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <DownloadIcon className="h-3.5 w-3.5" />
+                  )}
+                  {installingFfmpeg
+                    ? pick("Installation…", "Installing…", "Instalando…", "Installation…")
+                    : pick("Installer FFmpeg", "Install FFmpeg", "Instalar FFmpeg", "FFmpeg installieren")}
+                </button>
+                {ffmpegInstallError && (
+                  <span className="w-full text-right text-[10px] text-rose-300">
+                    {ffmpegInstallError}
+                  </span>
+                )}
+              </div>
+            ) : ffmpegInstalled ? (
+              <span className="text-[11px] text-emerald-300">
+                {pick(
+                  "FFmpeg installé — Replay et clips prêts.",
+                  "FFmpeg installed — Replay and clips are ready.",
+                  "FFmpeg instalado — Replay y clips están listos.",
+                  "FFmpeg installiert — Replay und Clips sind bereit."
+                )}
+              </span>
+            ) : replayStatus.last_error ? (
+              <span className="inline-flex items-center gap-1.5 text-amber-300 text-[11px]">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{replayStatus.last_error}</span>
               </span>
             ) : replayStatus.last_event ? (
-              <span className="truncate">{replayStatus.last_event}</span>
+              <span className="truncate text-[11px] text-white/50 font-mono">{replayStatus.last_event}</span>
             ) : (
-              <span>
+              <span className="text-[11px] text-white/50">
                 {pick(
                   "Segra Studio prêt",
                   "Segra Studio ready",
