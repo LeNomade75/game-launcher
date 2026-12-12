@@ -9,6 +9,7 @@ use screencapturekit::cm::CMSampleBufferExt;
 use screencapturekit::cv::CVPixelBufferLockFlags;
 use screencapturekit::prelude::*;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::Sample;
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -34,7 +35,6 @@ const AUDIO_CHANNELS: u32 = 2;
 pub struct MicrophoneSpec {
     pub sample_rate: u32,
     pub channels: u16,
-    pub ffmpeg_format: &'static str,
     sample_format: cpal::SampleFormat,
 }
 
@@ -81,25 +81,19 @@ pub fn microphone_spec(device_name: &str) -> Result<MicrophoneSpec, String> {
             "Impossible de lire le format de l'entrée microphone « {device_name} » : {error}"
         )
     })?;
-    let ffmpeg_format = match config.sample_format() {
-        cpal::SampleFormat::F32 => "f32le",
-        cpal::SampleFormat::F64 => "f64le",
-        cpal::SampleFormat::I16 => "s16le",
-        cpal::SampleFormat::I32 => "s32le",
-        cpal::SampleFormat::I8 => "s8",
-        cpal::SampleFormat::U8 => "u8",
-        cpal::SampleFormat::U16 => "u16le",
-        _ => {
-            return Err(format!(
-                "Le format microphone {:?} de « {device_name} » n'est pas encore pris en charge.",
-                config.sample_format()
-            ));
-        }
-    };
+    if matches!(
+        config.sample_format(),
+        cpal::SampleFormat::DsdU8
+            | cpal::SampleFormat::DsdU16
+            | cpal::SampleFormat::DsdU32
+    ) {
+        return Err(format!(
+            "Le format audio DSD de l'entrée microphone « {device_name} » n'est pas pris en charge."
+        ));
+    }
     Ok(MicrophoneSpec {
         sample_rate: config.sample_rate().0,
         channels: config.channels(),
-        ffmpeg_format,
         sample_format: config.sample_format(),
     })
 }
@@ -319,6 +313,40 @@ fn audio_writer_loop(
     Ok(())
 }
 
+/// Converts CoreAudio's native PCM sample format into a stable f32le stream.
+/// This also handles 24-bit and unsigned formats without relying on FFmpeg
+/// support for platform-specific packed PCM representations.
+fn microphone_samples_to_f32(data: &cpal::Data, sample_format: cpal::SampleFormat) -> Vec<u8> {
+    let mut output = Vec::with_capacity(data.len().saturating_mul(4));
+    macro_rules! append_as_f32 {
+        ($sample_type:ty) => {
+            if let Some(samples) = data.as_slice::<$sample_type>() {
+                for sample in samples {
+                    let normalized: f32 = sample.to_sample::<f32>();
+                    output.extend_from_slice(&normalized.to_le_bytes());
+                }
+            }
+        };
+    }
+
+    match sample_format {
+        cpal::SampleFormat::F32 => append_as_f32!(f32),
+        cpal::SampleFormat::F64 => append_as_f32!(f64),
+        cpal::SampleFormat::I8 => append_as_f32!(i8),
+        cpal::SampleFormat::I16 => append_as_f32!(i16),
+        cpal::SampleFormat::I24 => append_as_f32!(cpal::I24),
+        cpal::SampleFormat::I32 => append_as_f32!(i32),
+        cpal::SampleFormat::I64 => append_as_f32!(i64),
+        cpal::SampleFormat::U8 => append_as_f32!(u8),
+        cpal::SampleFormat::U16 => append_as_f32!(u16),
+        cpal::SampleFormat::U24 => append_as_f32!(cpal::U24),
+        cpal::SampleFormat::U32 => append_as_f32!(u32),
+        cpal::SampleFormat::U64 => append_as_f32!(u64),
+        _ => {}
+    }
+    output
+}
+
 struct MacMicrophoneCapture {
     stream: Option<cpal::Stream>,
     writer: Option<JoinHandle<Result<(), String>>>,
@@ -392,9 +420,9 @@ fn start_microphone_capture(
         &config,
         expected.sample_format,
         move |data, _| {
-            let bytes = data.bytes();
+            let bytes = microphone_samples_to_f32(data, expected.sample_format);
             if !bytes.is_empty() {
-                let _ = sender.try_send(bytes.to_vec());
+                let _ = sender.try_send(bytes);
             }
         },
         move |error| {
