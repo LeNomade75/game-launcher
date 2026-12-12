@@ -1146,7 +1146,7 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
         command.args([
             "-thread_queue_size", "256",
             "-f", "rawvideo",
-            "-pixel_format", "bgra",
+            "-pixel_format", "nv12",
             "-video_size", &format!("{width}x{height}"),
             "-framerate", &fps.to_string(),
             "-i", &video_path,
