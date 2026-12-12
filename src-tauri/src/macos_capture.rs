@@ -367,7 +367,7 @@ fn audio_sample_to_f32_stereo(sample: &CMSampleBuffer) -> Option<Vec<u8>> {
         let frame_count = buffers
             .iter()
             .zip(channel_counts.iter())
-            .map(|(buffer, channels)| buffer.data().len() / bytes_per_sample / channels)
+            .map(|(buffer, channels)| buffer.data().len() / bytes_per_sample / *channels)
             .min()?;
         for frame in 0..frame_count {
             let mut first = None;
@@ -375,7 +375,7 @@ fn audio_sample_to_f32_stereo(sample: &CMSampleBuffer) -> Option<Vec<u8>> {
             for (buffer, channels) in buffers.iter().zip(channel_counts.iter()) {
                 let data = buffer.data();
                 for channel in 0..*channels {
-                    let offset = (frame * channels + channel) * bytes_per_sample;
+                    let offset = (frame * *channels + channel) * bytes_per_sample;
                     let value = read_value(data, offset)?;
                     if first.is_none() {
                         first = Some(value);
