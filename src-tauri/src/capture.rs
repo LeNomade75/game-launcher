@@ -1032,6 +1032,239 @@ fn spawn_wasapi_loopback_capture(
     std::thread::spawn(|| Err("WASAPI Loopback est disponible uniquement sous Windows.".into()))
 }
 
+
+#[cfg(target_os = "macos")]
+fn macos_video_encoder_candidates(codec: &str, quality: &str) -> Vec<(String, Vec<String>)> {
+    let bitrate = match quality {
+        "high" => "14000k",
+        "low" => "4500k",
+        _ => "8000k",
+    };
+    let crf = quality_cq(quality);
+    let mut candidates = Vec::new();
+
+    if codec == "hevc" {
+        candidates.push((
+            "VideoToolbox HEVC".to_string(),
+            vec![
+                "-c:v".into(), "hevc_videotoolbox".into(),
+                "-b:v".into(), bitrate.into(),
+                "-realtime".into(), "1".into(),
+                "-tag:v".into(), "hvc1".into(),
+                "-pix_fmt".into(), "yuv420p".into(),
+            ],
+        ));
+    }
+    if codec != "av1" {
+        candidates.push((
+            "VideoToolbox H.264".to_string(),
+            vec![
+                "-c:v".into(), "h264_videotoolbox".into(),
+                "-b:v".into(), bitrate.into(),
+                "-realtime".into(), "1".into(),
+                "-allow_sw".into(), "1".into(),
+                "-pix_fmt".into(), "yuv420p".into(),
+            ],
+        ));
+    }
+    candidates.push((
+        "x264 (fallback)".to_string(),
+        vec![
+            "-c:v".into(), "libx264".into(),
+            "-preset".into(), "ultrafast".into(),
+            "-tune".into(), "zerolatency".into(),
+            "-crf".into(), crf.into(),
+            "-pix_fmt".into(), "yuv420p".into(),
+        ],
+    ));
+    candidates
+}
+
+#[cfg(target_os = "macos")]
+fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
+    use crate::macos_capture::{MacCapturePipes, MacCaptureSession};
+
+    #[cfg(target_os = "macos")]
+    {
+        return start_replay_buffer_macos(app);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+    let _starting = START_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let current = get_replay_status(app);
+    if current.active {
+        return Ok(current);
+    }
+
+    let cap_cfg = load_settings(app).capture;
+    let fps = match cap_cfg.fps {
+        30 => 30,
+        120 => 120,
+        _ => 60,
+    };
+    let (width, height) = crate::macos_capture::display_dimensions(&cap_cfg.resolution)?;
+    let capture_audio = !cap_cfg.audio_device.trim().eq_ignore_ascii_case("none");
+    let segments = (cap_cfg.replay_duration / SEGMENT_SECS).max(4);
+    let wrap_count = (segments + 3).to_string();
+    let gop = fps.to_string();
+
+    let buf_dir = buffer_dir(app)?;
+    clear_buffer_ts(&buf_dir);
+    let seg_pattern = buf_dir.join("seg_%03d.ts").to_string_lossy().to_string();
+    let candidates = macos_video_encoder_candidates(&cap_cfg.codec, &cap_cfg.quality);
+    let mut last_error = String::new();
+
+    for (encoder_label, encoder_args) in candidates {
+        let pipes = match MacCapturePipes::create(&buf_dir, capture_audio) {
+            Ok(pipes) => pipes,
+            Err(error) => {
+                last_error = error;
+                break;
+            }
+        };
+        let video_path = pipes.video_path().to_string_lossy().to_string();
+        let audio_path = pipes.audio_path().map(|path| path.to_string_lossy().to_string());
+
+        let mut command = Command::new("ffmpeg");
+        command.args(["-y", "-hide_banner", "-loglevel", "error"]);
+        command.args([
+            "-thread_queue_size", "256",
+            "-f", "rawvideo",
+            "-pixel_format", "bgra",
+            "-video_size", &format!("{width}x{height}"),
+            "-framerate", &fps.to_string(),
+            "-i", &video_path,
+        ]);
+        if let Some(audio_path) = audio_path.as_ref() {
+            command.args([
+                "-thread_queue_size", "512",
+                "-f", "f32le",
+                "-ar", "48000",
+                "-ac", "2",
+                "-i", audio_path,
+            ]);
+        }
+        command.args(["-map", "0:v:0"]);
+        if capture_audio {
+            command.args(["-map", "1:a:0", "-c:a", "aac", "-b:a", "160k"]);
+        }
+        command.args(&encoder_args);
+        command.args([
+            "-g", &gop,
+            "-f", "segment",
+            "-segment_time", &SEGMENT_SECS.to_string(),
+            "-segment_wrap", &wrap_count,
+            "-segment_format", "mpegts",
+            "-reset_timestamps", "1",
+            &seg_pattern,
+        ]);
+        command.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .no_window();
+
+        let Ok(mut child) = command.spawn() else {
+            last_error = format!("Impossible de démarrer FFmpeg avec {encoder_label}.");
+            continue;
+        };
+        crate::platform::tie_to_app_lifetime(&child);
+
+        let session = match MacCaptureSession::start(
+            pipes,
+            width,
+            height,
+            fps,
+            cap_cfg.include_cursor,
+        ) {
+            Ok(session) => session,
+            Err(error) => {
+                last_error = error;
+                let _ = child.kill();
+                let _ = child.wait();
+                clear_buffer_ts(&buf_dir);
+                continue;
+            }
+        };
+
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let tail = Arc::clone(&stderr_tail);
+            std::thread::spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Ok(mut current) = tail.lock() {
+                        *current = line;
+                    }
+                }
+            });
+        }
+
+        let mut healthy = false;
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(200));
+            match child.try_wait() {
+                Ok(None) => {
+                    if fs::read_dir(&buf_dir)
+                        .ok()
+                        .map(|entries| {
+                            entries.flatten().any(|entry| {
+                                entry.path().extension().and_then(|ext| ext.to_str()) == Some("ts")
+                                    && entry.metadata().map(|meta| meta.len() > 4096).unwrap_or(false)
+                            })
+                        })
+                        .unwrap_or(false)
+                    {
+                        healthy = true;
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+
+        if healthy {
+            let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+            guard.macos_session = Some(session);
+            guard.child = Some(child);
+            guard.encoder = encoder_label.clone();
+            guard.audio_active = capture_audio;
+            guard.mic_active = false;
+            guard.audio_device = if capture_audio {
+                "Son système (ScreenCaptureKit)".into()
+            } else {
+                String::new()
+            };
+            guard.buffer_dir = Some(buf_dir);
+            guard.last_error = None;
+            guard.last_event = Some(format!("Replay macOS actif ({encoder_label})"));
+            drop(guard);
+            *LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(format!("macOS {encoder_label}"));
+            return Ok(get_replay_status(app));
+        }
+
+        let _ = session.stop();
+        let _ = child.kill();
+        let _ = child.wait();
+        if let Ok(tail) = stderr_tail.lock() {
+            if !tail.trim().is_empty() {
+                last_error = tail.trim().to_string();
+            }
+        }
+        clear_buffer_ts(&buf_dir);
+    }
+
+    let message = if last_error.is_empty() {
+        "Impossible de démarrer le Replay macOS. Vérifiez l'autorisation Enregistrement de l'écran et la présence des encodeurs FFmpeg.".to_string()
+    } else {
+        format!("Échec du Replay macOS : {last_error}")
+    };
+    let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    guard.last_error = Some(message.clone());
+    Err(message)
+}
+
 pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
     if !load_settings(app).capture.enabled {
         stop_replay_buffer_process();
@@ -1277,6 +1510,7 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
     let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
     guard.last_error = Some(final_err.clone());
     Err(final_err)
+    }
 }
 
 /// Automatically deletes oldest UNPINNED captures when folder size exceeds max_storage_gb.
