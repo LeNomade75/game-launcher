@@ -1,0 +1,132 @@
+//! Installs the Windows FFmpeg essentials build for the current user.
+use tauri::AppHandle;
+
+#[cfg(target_os = "windows")]
+mod windows_install {
+    use std::{fs, io::{Cursor, Read}, path::{Component, PathBuf}, time::Duration};
+    use tauri::Manager;
+    use winreg::{enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE}, RegKey};
+
+    const FFMPEG_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+    const MAX_ARCHIVE_BYTES: usize = 200 * 1024 * 1024;
+    const MAX_EXTRACTED_BYTES: u64 = 500 * 1024 * 1024;
+
+    pub async fn install(app: &AppHandle) -> Result<String, String> {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(240))
+            .user_agent(concat!("GameLauncher/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .build()
+            .map_err(|e| format!("Initialisation du téléchargement FFmpeg impossible : {e}"))?;
+        let response = client.get(FFMPEG_URL).send().await
+            .map_err(|e| format!("Téléchargement de FFmpeg impossible : {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("Le serveur FFmpeg a refusé le téléchargement : {e}"))?;
+        let bytes = response.bytes().await
+            .map_err(|e| format!("Réception de l’archive FFmpeg impossible : {e}"))?;
+        if bytes.is_empty() || bytes.len() > MAX_ARCHIVE_BYTES {
+            return Err("Archive FFmpeg vide ou trop volumineuse ; installation annulée.".into());
+        }
+
+        let install_dir = app.path().app_local_data_dir()
+            .map_err(|e| format!("Dossier de données Game Launcher inaccessible : {e}"))?
+            .join("tools").join("ffmpeg").join("bin");
+        fs::create_dir_all(&install_dir)
+            .map_err(|e| format!("Création du dossier FFmpeg impossible : {e}"))?;
+
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+            .map_err(|e| format!("Archive FFmpeg invalide : {e}"))?;
+        let mut extracted = 0u64;
+        let mut ffmpeg_found = false;
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)
+                .map_err(|e| format!("Lecture de l’archive FFmpeg impossible : {e}"))?;
+            let relative = match entry.enclosed_name() {
+                Some(path) => path.to_path_buf(),
+                None => continue,
+            };
+            let parts: Vec<_> = relative.components().collect();
+            let Some(bin_index) = parts.iter().position(|part| {
+                matches!(part, Component::Normal(name) if name.eq_ignore_ascii_case("bin"))
+            }) else { continue };
+            if entry.is_dir() || parts.len() <= bin_index + 1 { continue; }
+            extracted = extracted.saturating_add(entry.size());
+            if extracted > MAX_EXTRACTED_BYTES {
+                return Err("Le contenu extrait de FFmpeg dépasse la limite autorisée.".into());
+            }
+            let mut output = PathBuf::from(&install_dir);
+            for part in &parts[bin_index + 1..] {
+                if let Component::Normal(name) = part { output.push(name); }
+                else { return Err("Chemin inattendu dans l’archive FFmpeg.".into()); }
+            }
+            if let Some(parent) = output.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut file = fs::File::create(&output).map_err(|e| e.to_string())?;
+            let mut copied = 0u64;
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                let read = entry.read(&mut buffer).map_err(|e| e.to_string())?;
+                if read == 0 { break; }
+                copied += read as u64;
+                if copied > entry.size() || copied > MAX_EXTRACTED_BYTES {
+                    return Err("Taille de fichier FFmpeg incohérente.".into());
+                }
+                std::io::Write::write_all(&mut file, &buffer[..read]).map_err(|e| e.to_string())?;
+            }
+            if output.file_name().and_then(|name| name.to_str())
+                .map(|name| name.eq_ignore_ascii_case("ffmpeg.exe")).unwrap_or(false) {
+                ffmpeg_found = true;
+            }
+        }
+        if !ffmpeg_found {
+            return Err("ffmpeg.exe est absent de l’archive téléchargée.".into());
+        }
+
+        let executable = install_dir.join("ffmpeg.exe");
+        let check = std::process::Command::new(&executable).arg("-version")
+            .output().map_err(|e| format!("FFmpeg installé mais impossible à lancer : {e}"))?;
+        if !check.status.success() {
+            return Err("La vérification de FFmpeg a échoué ; le PATH n’a pas été modifié.".into());
+        }
+
+        // Persist the tools directory in the current user's PATH (no administrator rights).
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let environment = hkcu.create_subkey("Environment")
+            .map_err(|e| format!("Ouverture du PATH utilisateur impossible : {e}"))?.0;
+        let mut user_path = environment.get_value::<String, _>("Path").unwrap_or_default();
+        let already_present = user_path.split(';').any(|entry| {
+            entry.trim().trim_matches('"').eq_ignore_ascii_case(&install_dir.to_string_lossy())
+        });
+        if !already_present {
+            if !user_path.trim().is_empty() && !user_path.trim_end().ends_with(';') {
+                user_path.push(';');
+            }
+            user_path.push_str(&install_dir.to_string_lossy());
+            environment.set_value("Path", &user_path)
+                .map_err(|e| format!("FFmpeg est installé, mais l’écriture du PATH utilisateur a échoué : {e}"))?;
+        }
+
+        // Update this process immediately so Replay works without restarting the launcher.
+        let mut process_path = std::env::var_os("PATH").unwrap_or_default();
+        let process_has_path = std::env::split_paths(&process_path)
+            .any(|entry| entry.eq_ignore_ascii_case(&install_dir));
+        if !process_has_path {
+            let mut entries: Vec<PathBuf> = std::env::split_paths(&process_path).collect();
+            entries.push(install_dir.clone());
+            process_path = std::env::join_paths(entries)
+                .map_err(|e| format!("Mise à jour du PATH du processus impossible : {e}"))?;
+            std::env::set_var("PATH", process_path);
+        }
+        crate::capture::reset_ffmpeg_probe();
+        Ok(install_dir.to_string_lossy().to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn install_ffmpeg(app: AppHandle) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    { windows_install::install(&app).await }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = app; Err("L’installation automatique de FFmpeg est disponible uniquement sur Windows.".into()) }
+}
