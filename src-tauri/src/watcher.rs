@@ -574,7 +574,7 @@ fn start_cs2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
             };
 
             let settings = load_settings(&app);
-            if !settings.capture.auto_clip_cs2_gsi {
+            if !settings.capture.enabled || !settings.capture.auto_clip_cs2_gsi {
                 continue;
             }
 
@@ -657,7 +657,7 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
             };
 
             let settings = load_settings(&app);
-            if !settings.capture.auto_clip_dota2_gsi {
+            if !settings.capture.enabled || !settings.capture.auto_clip_dota2_gsi {
                 continue;
             }
 
