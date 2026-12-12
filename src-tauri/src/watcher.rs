@@ -485,7 +485,6 @@ fn request_auto_clip(
     post_roll: Duration,
 ) {
     let now = Instant::now();
-    let clip_end = SystemTime::now() + post_roll;
     let mut slot = PENDING_AUTO_CLIP.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = slot.as_mut() {
         if p.game == game {
@@ -500,7 +499,7 @@ fn request_auto_clip(
         min_priority,
         first_at: now,
         due_at: now + post_roll,
-        clip_end,
+        clip_end: SystemTime::now() + post_roll,
     });
     drop(slot);
 
