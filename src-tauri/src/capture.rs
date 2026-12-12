@@ -1142,8 +1142,10 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
 
         let mut command = Command::new("ffmpeg");
         command.args(["-y", "-hide_banner", "-loglevel", "error"]);
+        // Do not pass -thread_queue_size on macOS inputs: newer FFmpeg
+        // versions reject it as an input option (it is no longer supported
+        // for input queues). FFmpeg handles the two live inputs directly.
         command.args([
-            "-thread_queue_size", "256",
             "-f", "rawvideo",
             "-pixel_format", "nv12",
             "-video_size", &format!("{width}x{height}"),
@@ -1152,7 +1154,6 @@ fn start_replay_buffer_macos(app: &AppHandle) -> Result<ReplayStatus, String> {
         ]);
         if let Some(audio_path) = audio_path.as_ref() {
             command.args([
-                "-thread_queue_size", "512",
                 "-f", "f32le",
                 "-ar", "48000",
                 "-ac", "2",
