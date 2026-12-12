@@ -345,6 +345,7 @@ export function SettingsView({
     });
   };
   const { pick, lang } = useI18n();
+  const platform = usePlatformInfo();
   useEffect(() => {
     let active = true;
     void api.getAppVersion().then((version) => {
@@ -607,7 +608,7 @@ export function SettingsView({
 
   useEffect(() => {
     const device = settings.capture.mic_device ?? "none";
-    if (tab !== "captures" || platform?.os !== "macos" || device === "none") {
+    if (tab !== "captures" || (platform?.os !== "macos" && platform?.os !== "windows") || device === "none") {
       setMicrophoneLevel(null);
       setMicrophoneMeterError(null);
       return;
@@ -999,7 +1000,6 @@ export function SettingsView({
     }
   };
 
-  const platform = usePlatformInfo();
   useEffect(() => {
     dlog("settings", `tab = ${tab}`, { platformLoaded: !!platform, os: platform?.os });
   }, [tab, platform]);
@@ -2182,7 +2182,7 @@ export function SettingsView({
                     </div>
                   </div>
 
-                  {platform?.os === "macos" && (settings.capture.mic_device ?? "none") !== "none" && (
+                  {(platform?.os === "macos" || platform?.os === "windows") && (settings.capture.mic_device ?? "none") !== "none" && (
                     <div className="border-t border-white/10 pt-4 space-y-2">
                       <div className="flex items-center justify-between gap-3">
                         <div className="text-sm font-semibold text-white">
@@ -2205,7 +2205,7 @@ export function SettingsView({
                       <div className="text-xs text-white/45">
                         {microphoneMeterError
                           ? microphoneMeterError
-                          : pick("Parlez ou tapotez le micro : le niveau doit réagir. Ce test vérifie l'entrée CoreAudio, indépendamment de l'enregistrement des clips.", "Speak or tap the mic: the meter should react. This checks CoreAudio input independently from clip recording.", "Habla o toca el micrófono: el medidor debe reaccionar. Comprueba CoreAudio independientemente de la grabación.", "Sprich oder tippe ans Mikrofon: der Pegel sollte reagieren. Prüft CoreAudio unabhängig von der Aufnahme.")}
+                          : pick("Parlez ou tapotez le micro : le niveau doit réagir. Ce test vérifie l'entrée audio, indépendamment de l'enregistrement des clips.", "Speak or tap the mic: the meter should react. This checks microphone input independently from clip recording.", "Habla o toca el micrófono: el medidor debe reaccionar. Comprueba CoreAudio independientemente de la grabación.", "Sprich oder tippe ans Mikrofon: der Pegel sollte reagieren. Prüft CoreAudio unabhängig von der Aufnahme.")}
                       </div>
                     </div>
                   )}
