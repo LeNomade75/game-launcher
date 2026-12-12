@@ -1,6 +1,8 @@
 mod auth;
 mod igdb;
 mod capture;
+#[cfg(target_os = "macos")]
+mod macos_capture;
 mod commands;
 mod ffmpeg;
 mod diagnostics;
