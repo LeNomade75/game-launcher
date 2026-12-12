@@ -300,6 +300,8 @@ export interface CaptureItem {
   pinned: boolean;
   custom_title: string | null;
   markers: ClipMarker[];
+  /** Independent Replay audio streams available for post-recording volume adjustment. */
+  audio_tracks: string[];
 }
 
 export interface ReplayStatus {
