@@ -964,7 +964,11 @@ export function SettingsView({
     dlog("settings", `tab = ${tab}`, { platformLoaded: !!platform, os: platform?.os });
   }, [tab, platform]);
   const tabs = TABS.filter((t) => {
-    if (t.id === "captures") return !!platform && (platform.replay_capture || platform.screenshot);
+    // Windows users must be able to open capture settings even if FFmpeg is
+    // missing from PATH; otherwise there is no way to diagnose the issue.
+    if (t.id === "captures") {
+      return platform?.os === "windows" || !!platform && (platform.replay_capture || platform.screenshot);
+    }
     if (t.id === "boost") return !!platform?.hyperboost;
     return true;
   });
