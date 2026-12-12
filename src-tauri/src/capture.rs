@@ -2010,7 +2010,7 @@ pub fn trim_clip(
             "-i",
         ])
         .arg(&canon_src)
-        .args(["-c", "copy", "-movflags", "+faststart"])
+        .args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-movflags", "+faststart"])
         .arg(&out_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -2437,6 +2437,10 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     let prev_meta = load_meta_map(&base).get(&src_name).cloned();
+    let audio_tracks = prev_meta
+        .as_ref()
+        .map(|meta| meta.audio_tracks.clone())
+        .unwrap_or_default();
 
     let duration = probe_duration_secs(&canon_src).max(2.0);
     let total_kbps = (8.8 * 8.0 * 1024.0) / duration;
@@ -2462,6 +2466,7 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
             .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
             .arg(&canon_src)
             .args([
+                "-map", "0:v:0", "-map", "0:a?",
                 "-vf",
                 scale,
                 "-c:v",
@@ -2477,7 +2482,7 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
                 "-c:a",
                 "aac",
                 "-b:a",
-                "96k",
+                if audio_tracks.len() > 1 { "48k" } else { "96k" },
                 "-movflags",
                 "+faststart",
             ])
