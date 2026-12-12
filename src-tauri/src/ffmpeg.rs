@@ -3,7 +3,13 @@ use tauri::AppHandle;
 
 #[cfg(target_os = "windows")]
 mod windows_install {
-    use std::{fs, io::{Cursor, Read}, path::{Component, PathBuf}, time::Duration};
+    use std::{
+        env, fs,
+        io::{Cursor, Read},
+        path::{Component, Path, PathBuf},
+        process::{Command, Stdio},
+        time::Duration,
+    };
     use tauri::{AppHandle, Manager};
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
@@ -21,6 +27,67 @@ mod windows_install {
     ];
     const MAX_ARCHIVE_BYTES: usize = 200 * 1024 * 1024;
     const MAX_EXTRACTED_BYTES: u64 = 500 * 1024 * 1024;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    fn ffmpeg_executable_works(executable: &Path) -> bool {
+        if !executable.is_file() {
+            return false;
+        }
+        let mut command = Command::new(executable);
+        command.arg("-version").stdout(Stdio::null()).stderr(Stdio::null());
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+        command.status().map(|status| status.success()).unwrap_or(false)
+    }
+
+    fn add_to_process_path(directory: &Path) {
+        let current = env::var_os("PATH").unwrap_or_default();
+        let already_present = env::split_paths(&current).any(|entry| {
+            entry.to_string_lossy().eq_ignore_ascii_case(&directory.to_string_lossy())
+        });
+        if already_present {
+            return;
+        }
+        let mut entries: Vec<PathBuf> = env::split_paths(&current).collect();
+        entries.push(directory.to_path_buf());
+        if let Ok(updated) = env::join_paths(entries) {
+            env::set_var("PATH", updated);
+        }
+    }
+
+    /// Verifies the actual executable, including when Explorer launched this process
+    /// with an old PATH that does not contain the user's newly persisted PATH entries.
+    pub fn ensure_available() -> bool {
+        let mut candidates: Vec<PathBuf> = env::var_os("PATH")
+            .map(|value| env::split_paths(&value).collect())
+            .unwrap_or_default();
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(environment) = hkcu.open_subkey("Environment") {
+            if let Ok(user_path) = environment.get_value::<String, _>("Path") {
+                for entry in user_path.split(';') {
+                    let cleaned = entry.trim().trim_matches('"');
+                    if !cleaned.is_empty() {
+                        candidates.push(PathBuf::from(cleaned));
+                    }
+                }
+            }
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        for directory in candidates {
+            let key = directory.to_string_lossy().to_ascii_lowercase();
+            if !seen.insert(key) {
+                continue;
+            }
+            let executable = directory.join("ffmpeg.exe");
+            if ffmpeg_executable_works(&executable) {
+                add_to_process_path(&directory);
+                return true;
+            }
+        }
+        false
+    }
 
     pub async fn install(app: &AppHandle) -> Result<String, String> {
         let client = reqwest::Client::builder()
@@ -166,8 +233,31 @@ mod windows_install {
                 .map_err(|e| format!("Mise à jour du PATH du processus impossible : {e}"))?;
             std::env::set_var("PATH", process_path);
         }
+        if !ensure_available() {
+            return Err(
+                "FFmpeg a été extrait, mais sa vérification finale a échoué. L’installation ne sera pas considérée comme terminée.".into()
+            );
+        }
         crate::capture::reset_ffmpeg_probe();
         Ok(install_dir.to_string_lossy().to_string())
+    }
+}
+
+/// Checks FFmpeg by executing it, not merely by looking for a PATH entry.
+pub fn is_available() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        windows_install::ensure_available()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
     }
 }
 
