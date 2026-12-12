@@ -599,8 +599,30 @@ pub fn stop_replay_buffer_process() {
         stop.store(true, Ordering::Release);
     }
     if let Some(mut child) = guard.child.take() {
-        let _ = child.kill();
-        let _ = child.wait();
+        #[cfg(target_os = "macos")]
+        {
+            // Closing ScreenCaptureKit's FIFO writers lets FFmpeg flush its final
+            // MPEG-TS segment. Give it a short graceful-exit window before killing it.
+            let started = Instant::now();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if started.elapsed() < Duration::from_secs(5) => {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
     if let Some(thread) = guard.audio_thread.take() {
         let _ = thread.join();
