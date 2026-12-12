@@ -2597,10 +2597,14 @@ pub fn get_microphone_input_level(device_name: String) -> Result<f32, String> {
     {
         return crate::macos_capture::microphone_input_level(&device_name);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        return capture::microphone_input_level(&device_name);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = device_name;
-        Err("Le vumètre microphone est disponible uniquement sur macOS.".to_string())
+        Err("Le vumètre microphone est disponible uniquement sur macOS et Windows.".to_string())
     }
 }
 
