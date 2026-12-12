@@ -26,6 +26,29 @@ const START_TIMEOUT: Duration = Duration::from_secs(20);
 const AUDIO_SAMPLE_RATE: u32 = 48_000;
 const AUDIO_CHANNELS: u32 = 2;
 
+/// Returns an even-sized capture resolution while preserving the display aspect ratio.
+pub fn display_dimensions(resolution: &str) -> Result<(u32, u32), String> {
+    let content = SCShareableContent::get()
+        .map_err(|error| format!("Autorisation de capture d'écran requise : {error}"))?;
+    let display = content
+        .displays()
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Aucun écran macOS disponible pour le Replay.".to_string())?;
+    let source_width = display.width().max(2);
+    let source_height = display.height().max(2);
+    let target_height = match resolution {
+        "720p" => 720,
+        "1080p" => 1080,
+        "1440p" => 1440,
+        _ => source_height,
+    };
+    let scale = (target_height as f64 / source_height as f64).min(1.0);
+    let width = ((source_width as f64 * scale).round() as u32).max(2) & !1;
+    let height = ((source_height as f64 * scale).round() as u32).max(2) & !1;
+    Ok((width, height))
+}
+
 enum CapturePacket {
     Video(Vec<u8>),
     Audio(Vec<u8>),
