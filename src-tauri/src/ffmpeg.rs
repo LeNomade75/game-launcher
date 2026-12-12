@@ -42,14 +42,14 @@ mod windows_install {
 
     fn add_to_process_path(directory: &Path) {
         let current = env::var_os("PATH").unwrap_or_default();
-        let already_present = env::split_paths(&current).any(|entry| {
-            entry.to_string_lossy().eq_ignore_ascii_case(&directory.to_string_lossy())
-        });
-        if already_present {
-            return;
-        }
-        let mut entries: Vec<PathBuf> = env::split_paths(&current).collect();
-        entries.push(directory.to_path_buf());
+        let mut entries: Vec<PathBuf> = env::split_paths(&current)
+            .filter(|entry| {
+                !entry.to_string_lossy().eq_ignore_ascii_case(&directory.to_string_lossy())
+            })
+            .collect();
+        // Put the verified executable first so an older/broken FFmpeg elsewhere
+        // in PATH cannot shadow the installation we just checked.
+        entries.insert(0, directory.to_path_buf());
         if let Ok(updated) = env::join_paths(entries) {
             env::set_var("PATH", updated);
         }
