@@ -17,6 +17,7 @@ use crate::overlay;
 use crate::storage::load_settings;
 
 const SEGMENT_SECS: u32 = 3;
+const WASAPI_LOOPBACK_DEVICE: &str = "__wasapi_loopback__";
 
 trait CommandNoWindow {
     fn no_window(&mut self) -> &mut Self;
@@ -41,6 +42,7 @@ struct ReplayState {
     audio_active: bool,
     mic_active: bool,
     audio_device: String,
+    audio_thread: Option<std::thread::JoinHandle<Result<(), String>>>,
     buffer_dir: Option<PathBuf>,
     active_game: Option<String>,
     last_error: Option<String>,
@@ -56,6 +58,7 @@ impl Default for ReplayState {
             audio_active: false,
             mic_active: false,
             audio_device: String::new(),
+            audio_thread: None,
             buffer_dir: None,
             active_game: None,
             last_error: None,
@@ -362,6 +365,23 @@ fn video_input_args(fps: &str, draw_mouse: &str) -> Vec<String> {
 
 /// ffmpeg input args for one audio capture device (DirectShow on Windows, PulseAudio/PipeWire on Linux).
 fn audio_input_args(device: &str) -> Vec<String> {
+    #[cfg(target_os = "windows")]
+    {
+        if device == WASAPI_LOOPBACK_DEVICE {
+            return vec![
+                "-thread_queue_size".into(),
+                "512".into(),
+                "-f".into(),
+                "s16le".into(),
+                "-ar".into(),
+                "48000".into(),
+                "-ac".into(),
+                "2".into(),
+                "-i".into(),
+                "pipe:0".into(),
+            ];
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         vec![
@@ -390,7 +410,17 @@ fn audio_input_args(device: &str) -> Vec<String> {
 
 fn resolve_system_audio_device(requested: &str, available: &[String]) -> Option<String> {
     let req = requested.trim();
-    if req.eq_ignore_ascii_case("none") || available.is_empty() {
+    if req.eq_ignore_ascii_case("none") {
+        return None;
+    }
+
+    #[cfg(target_os = "windows")]
+    if req.is_empty() || req.eq_ignore_ascii_case("auto") {
+        // Capture the active Windows playback mix directly; no Stereo Mix device required.
+        return Some(WASAPI_LOOPBACK_DEVICE.to_string());
+    }
+
+    if available.is_empty() {
         return None;
     }
 
@@ -478,6 +508,7 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
 
     let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
     let mut active = false;
+    let mut child_exited = false;
     if let Some(child) = guard.child.as_mut() {
         match child.try_wait() {
             Ok(None) => active = true,
@@ -487,6 +518,31 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
                 guard.audio_active = false;
                 guard.mic_active = false;
                 guard.audio_device.clear();
+                child_exited = true;
+            }
+        }
+    }
+    let audio_thread_finished = guard
+        .audio_thread
+        .as_ref()
+        .map(|thread| thread.is_finished())
+        .unwrap_or(false);
+    if child_exited || audio_thread_finished {
+        if let Some(thread) = guard.audio_thread.take() {
+            match thread.join() {
+                Ok(Err(error)) => {
+                    guard.audio_active = false;
+                    guard.last_error = Some(format!("Capture audio WASAPI : {error}"));
+                }
+                Err(_) => {
+                    guard.audio_active = false;
+                    guard.last_error = Some("Le thread de capture audio WASAPI s’est interrompu.".into());
+                }
+                Ok(Ok(())) => {
+                    if !active {
+                        guard.audio_active = false;
+                    }
+                }
             }
         }
     }
@@ -526,6 +582,9 @@ pub fn stop_replay_buffer_process() {
         let _ = child.kill();
         let _ = child.wait();
     }
+    if let Some(thread) = guard.audio_thread.take() {
+        let _ = thread.join();
+    }
     guard.encoder.clear();
     guard.audio_active = false;
     guard.mic_active = false;
@@ -553,6 +612,7 @@ struct PipelineSpec {
     label: String,
     has_audio: bool,
     has_mic: bool,
+    uses_wasapi_loopback: bool,
     args: Vec<String>,
 }
 
@@ -776,6 +836,7 @@ fn build_video_pipelines(
     let append_audio_mode = |list: &mut Vec<PipelineSpec>, sys: Option<&str>, mic: Option<&str>| {
         let has_audio = sys.is_some() || mic.is_some();
         let has_mic = mic.is_some();
+        let uses_wasapi_loopback = sys == Some(WASAPI_LOOPBACK_DEVICE);
 
         #[cfg(target_os = "windows")]
         {
@@ -789,7 +850,7 @@ fn build_video_pipelines(
                 args.extend(["-map".into(), "[vout]".into()]);
                 args.extend(maps);
                 args.extend(enc_args.iter().cloned());
-                list.push(PipelineSpec { label, has_audio, has_mic, args });
+                list.push(PipelineSpec { label, has_audio, has_mic, uses_wasapi_loopback, args });
             };
 
             // 1) Zero-copy: NVENC and AMF take D3D11 textures directly; QSV maps them.
@@ -829,6 +890,7 @@ fn build_video_pipelines(
                 label: (*enc_label).to_string(),
                 has_audio,
                 has_mic,
+                uses_wasapi_loopback,
                 args,
             });
         }
@@ -846,6 +908,96 @@ fn build_video_pipelines(
     append_audio_mode(&mut out, None, None);
 
     out
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_wasapi_loopback_capture(
+    mut writer: std::process::ChildStdin,
+) -> std::thread::JoinHandle<Result<(), String>> {
+    std::thread::spawn(move || {
+        use std::io::Write;
+        use wasapi::{
+            AudioClient, Direction, SampleType, StreamMode, WaveFormat,
+        };
+
+        let com_result = wasapi::initialize_mta();
+        if com_result.is_err() {
+            return Err(format!("Initialisation COM/WASAPI impossible : {com_result:?}"));
+        }
+
+        let result = (|| -> Result<(), String> {
+            // Windows captures the active render mix, then converts it to a stable
+            // 48 kHz / stereo / signed 16-bit stream for FFmpeg's raw PCM demuxer.
+            let mut client = AudioClient::new_default_device_client(Direction::Render)
+                .map_err(|error| format!("Sortie audio Windows inaccessible : {error:?}"))?;
+            let format = WaveFormat::new(16, 16, SampleType::Int, 48_000, 2, Some(3));
+            let (default_period_hns, _) = client
+                .get_device_period()
+                .map_err(|error| format!("Lecture de la fréquence audio Windows impossible : {error:?}"))?;
+            client
+                .initialize_client(
+                    &format,
+                    Direction::Capture,
+                    StreamMode::PollingShared {
+                        autoconvert: true,
+                        buffer_duration_hns: default_period_hns,
+                    },
+                    None,
+                )
+                .map_err(|error| format!("Démarrage WASAPI Loopback impossible : {error:?}"))?;
+
+            let capture = client
+                .get_audiocaptureclient()
+                .map_err(|error| format!("Initialisation de la capture WASAPI impossible : {error:?}"))?;
+            client
+                .start_stream()
+                .map_err(|error| format!("Impossible de démarrer le flux WASAPI : {error:?}"))?;
+
+            let block_align = format.get_blockalign() as usize;
+            let loop_result = loop {
+                let packet_frames = match capture.get_next_packet_size() {
+                    Ok(size) => size,
+                    Err(error) => break Err(format!("Lecture du tampon WASAPI impossible : {error:?}")),
+                };
+
+                if let Some(frames) = packet_frames.filter(|frames| *frames > 0) {
+                    let Some(byte_capacity) = (frames as usize).checked_mul(block_align) else {
+                        break Err("Taille de paquet WASAPI invalide.".into());
+                    };
+                    let mut packet = vec![0u8; byte_capacity];
+                    let (frames_read, _) = match capture.read_from_device(&mut packet) {
+                        Ok(data) => data,
+                        Err(error) => break Err(format!("Lecture audio WASAPI impossible : {error:?}")),
+                    };
+                    let byte_count = (frames_read as usize).saturating_mul(block_align);
+                    if byte_count > 0 {
+                        if let Err(error) = writer.write_all(&packet[..byte_count]) {
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::BrokenPipe
+                                    | std::io::ErrorKind::ConnectionReset
+                                    | std::io::ErrorKind::NotConnected
+                            ) {
+                                break Ok(());
+                            }
+                            break Err(format!("Transmission audio vers FFmpeg impossible : {error}"));
+                        }
+                    }
+                } else {
+                    // Polling mode: leave the WASAPI engine time to produce its next packet.
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            };
+
+            drop(capture);
+            let _ = client.stop_stream();
+            loop_result
+        })();
+
+        // All WASAPI objects have been dropped before balancing COM initialization.
+        unsafe { wasapi::deinitialize(); }
+        result
+    })
 }
 
 pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
@@ -935,7 +1087,7 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
             "1",
             &seg_pattern,
         ]);
-        cmd.stdin(Stdio::null())
+        cmd.stdin(if spec.uses_wasapi_loopback { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .no_window();
@@ -944,6 +1096,17 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
             continue;
         };
         crate::platform::tie_to_app_lifetime(&child);
+
+        let mut audio_thread = if spec.uses_wasapi_loopback {
+            child.stdin.take().map(spawn_wasapi_loopback_capture)
+        } else {
+            None
+        };
+        if spec.uses_wasapi_loopback && audio_thread.is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+            continue;
+        }
 
         let stderr_tail = Arc::new(Mutex::new(String::new()));
         if let Some(stderr) = child.stderr.take() {
@@ -987,11 +1150,20 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
 
         if healthy {
             let audio_label = if spec.has_audio {
-                sys_audio.clone().or_else(|| mic_audio.clone()).unwrap_or_default()
+                if spec.uses_wasapi_loopback {
+                    if spec.has_mic {
+                        "WASAPI Loopback + Microphone".to_string()
+                    } else {
+                        "WASAPI Loopback".to_string()
+                    }
+                } else {
+                    sys_audio.clone().or_else(|| mic_audio.clone()).unwrap_or_default()
+                }
             } else {
                 String::new()
             };
             let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+            guard.audio_thread = audio_thread.take();
             guard.child = Some(child);
             guard.encoder = spec.label.clone();
             guard.audio_active = spec.has_audio;
@@ -1014,10 +1186,17 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
             let _ = child.kill();
         }
         let _ = child.wait();
+        if let Some(thread) = audio_thread.take() {
+            match thread.join() {
+                Ok(Err(error)) => last_stderr_msg = format!("WASAPI Loopback : {error}"),
+                Err(_) => last_stderr_msg = "Le thread WASAPI Loopback s’est interrompu.".into(),
+                Ok(Ok(())) => {}
+            }
+        }
         if let Ok(g) = stderr_tail.lock() {
-            if !g.trim().is_empty() {
+            if last_stderr_msg.is_empty() && !g.trim().is_empty() {
                 last_stderr_msg = g.trim().to_string();
-            } else if !exited_early {
+            } else if last_stderr_msg.is_empty() && !exited_early {
                 last_stderr_msg = format!("{}: aucune trame capturée", spec.label);
             }
         }
