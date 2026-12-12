@@ -15,6 +15,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
@@ -409,6 +410,7 @@ impl MacCaptureSession {
         height: u32,
         fps: u32,
         include_cursor: bool,
+        child: &mut Child,
     ) -> Result<Self, String> {
         let (stop_tx, stop_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -416,19 +418,46 @@ impl MacCaptureSession {
             run_capture(pipes, width, height, fps, include_cursor, stop_rx, ready_tx)
         });
 
-        match ready_rx.recv_timeout(START_TIMEOUT) {
-            Ok(Ok(())) => Ok(Self {
-                stop: Some(stop_tx),
-                join: Some(join),
-            }),
-            Ok(Err(error)) => {
-                let _ = join.join();
-                Err(error)
-            }
-            Err(error) => {
+        let deadline = Instant::now() + START_TIMEOUT;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
                 let _ = stop_tx.send(());
                 let _ = join.join();
-                Err(format!("Démarrage ScreenCaptureKit impossible : {error}"))
+                return Err("Délai dépassé pendant l'initialisation de la capture macOS.".into());
+            }
+
+            match ready_rx.recv_timeout(remaining.min(Duration::from_millis(100))) {
+                Ok(Ok(())) => {
+                    return Ok(Self {
+                        stop: Some(stop_tx),
+                        join: Some(join),
+                    });
+                }
+                Ok(Err(error)) => {
+                    let _ = join.join();
+                    return Err(error);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => match child.try_wait() {
+                    Ok(Some(status)) => {
+                        let _ = stop_tx.send(());
+                        let _ = join.join();
+                        return Err(format!(
+                            "FFmpeg s'est arrêté avant d'ouvrir le tube vidéo (statut : {status})."
+                        ));
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let _ = stop_tx.send(());
+                        let _ = join.join();
+                        return Err(format!("Vérification de l'état de FFmpeg impossible : {error}"));
+                    }
+                },
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let _ = stop_tx.send(());
+                    let _ = join.join();
+                    return Err("Le moteur de capture macOS s'est arrêté avant d'être prêt.".into());
+                }
             }
         }
     }
