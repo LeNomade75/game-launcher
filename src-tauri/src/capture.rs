@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -43,6 +43,7 @@ struct ReplayState {
     mic_active: bool,
     audio_device: String,
     audio_thread: Option<std::thread::JoinHandle<Result<(), String>>>,
+    audio_thread_stop: Option<Arc<AtomicBool>>,
     buffer_dir: Option<PathBuf>,
     active_game: Option<String>,
     last_error: Option<String>,
@@ -59,6 +60,7 @@ impl Default for ReplayState {
             mic_active: false,
             audio_device: String::new(),
             audio_thread: None,
+            audio_thread_stop: None,
             buffer_dir: None,
             active_game: None,
             last_error: None,
@@ -528,6 +530,11 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
         .map(|thread| thread.is_finished())
         .unwrap_or(false);
     if child_exited || audio_thread_finished {
+        if child_exited {
+            if let Some(stop) = guard.audio_thread_stop.as_ref() {
+                stop.store(true, Ordering::Release);
+            }
+        }
         if let Some(thread) = guard.audio_thread.take() {
             match thread.join() {
                 Ok(Err(error)) => {
@@ -539,12 +546,11 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
                     guard.last_error = Some("Le thread de capture audio WASAPI s’est interrompu.".into());
                 }
                 Ok(Ok(())) => {
-                    if !active {
-                        guard.audio_active = false;
-                    }
+                    guard.audio_active = false;
                 }
             }
         }
+        guard.audio_thread_stop = None;
     }
 
     let buffered_secs = if active {
@@ -578,6 +584,9 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
 
 pub fn stop_replay_buffer_process() {
     let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(stop) = guard.audio_thread_stop.take() {
+        stop.store(true, Ordering::Release);
+    }
     if let Some(mut child) = guard.child.take() {
         let _ = child.kill();
         let _ = child.wait();
@@ -913,6 +922,7 @@ fn build_video_pipelines(
 #[cfg(target_os = "windows")]
 fn spawn_wasapi_loopback_capture(
     mut writer: std::process::ChildStdin,
+    stop: Arc<AtomicBool>,
 ) -> std::thread::JoinHandle<Result<(), String>> {
     std::thread::spawn(move || {
         use std::io::Write;
@@ -955,6 +965,9 @@ fn spawn_wasapi_loopback_capture(
 
             let block_align = format.get_blockalign() as usize;
             let loop_result = loop {
+                if stop.load(Ordering::Acquire) {
+                    break Ok(());
+                }
                 let packet_frames = match capture.get_next_packet_size() {
                     Ok(size) => size,
                     Err(error) => break Err(format!("Lecture du tampon WASAPI impossible : {error:?}")),
@@ -1003,6 +1016,7 @@ fn spawn_wasapi_loopback_capture(
 #[cfg(not(target_os = "windows"))]
 fn spawn_wasapi_loopback_capture(
     _writer: std::process::ChildStdin,
+    _stop: Arc<AtomicBool>,
 ) -> std::thread::JoinHandle<Result<(), String>> {
     std::thread::spawn(|| Err("WASAPI Loopback est disponible uniquement sous Windows.".into()))
 }
@@ -1105,12 +1119,22 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         };
         crate::platform::tie_to_app_lifetime(&child);
 
+        let audio_thread_stop = if spec.uses_wasapi_loopback {
+            Some(Arc::new(AtomicBool::new(false)))
+        } else {
+            None
+        };
         let mut audio_thread = if spec.uses_wasapi_loopback {
-            child.stdin.take().map(spawn_wasapi_loopback_capture)
+            child.stdin.take().zip(audio_thread_stop.as_ref()).map(|(stdin, stop)| {
+                spawn_wasapi_loopback_capture(stdin, Arc::clone(stop))
+            })
         } else {
             None
         };
         if spec.uses_wasapi_loopback && audio_thread.is_none() {
+            if let Some(stop) = audio_thread_stop.as_ref() {
+                stop.store(true, Ordering::Release);
+            }
             let _ = child.kill();
             let _ = child.wait();
             continue;
@@ -1172,6 +1196,7 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
             };
             let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
             guard.audio_thread = audio_thread.take();
+            guard.audio_thread_stop = audio_thread_stop;
             guard.child = Some(child);
             guard.encoder = spec.label.clone();
             guard.audio_active = spec.has_audio;
@@ -1196,6 +1221,9 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
             return Ok(get_replay_status(app));
         }
 
+        if let Some(stop) = audio_thread_stop.as_ref() {
+            stop.store(true, Ordering::Release);
+        }
         if !exited_early {
             let _ = child.kill();
         }
