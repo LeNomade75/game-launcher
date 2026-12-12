@@ -493,9 +493,11 @@ fn request_auto_clip(
     if let Some(p) = slot.as_mut() {
         if p.game == game {
             extend_pending_clip(p, now, label, priority, min_priority, post_roll);
+            return;
         }
-        return;
     }
+    // A previous game's pending clip must not consume this game's events.
+    *slot = None;
     *slot = Some(PendingAutoClip {
         game,
         label,
