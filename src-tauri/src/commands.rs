@@ -2591,6 +2591,12 @@ pub fn open_captures_folder(app: AppHandle) -> Result<(), String> {
     capture::open_captures_folder(&app)
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn get_microphone_input_level(device_name: String) -> Result<f32, String> {
+    crate::macos_capture::microphone_input_level(&device_name)
+}
+
 #[tauri::command]
 pub fn list_audio_devices() -> Vec<String> {
     capture::list_audio_devices()
