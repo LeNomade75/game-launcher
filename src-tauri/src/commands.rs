@@ -2562,6 +2562,16 @@ pub fn trim_clip(
 }
 
 #[tauri::command]
+pub fn apply_clip_audio_volumes(
+    app: AppHandle,
+    path: String,
+    system_volume: f64,
+    microphone_volume: f64,
+) -> Result<CaptureItem, String> {
+    capture::apply_clip_audio_volumes(&app, path, system_volume, microphone_volume)
+}
+
+#[tauri::command]
 pub fn take_screenshot(app: AppHandle) -> Result<CaptureItem, String> {
     capture::take_screenshot(&app)
 }
@@ -2579,6 +2589,23 @@ pub fn delete_capture(app: AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn open_captures_folder(app: AppHandle) -> Result<(), String> {
     capture::open_captures_folder(&app)
+}
+
+#[tauri::command]
+pub fn get_microphone_input_level(device_name: String) -> Result<f32, String> {
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos_capture::microphone_input_level(&device_name);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return capture::microphone_input_level(&device_name);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = device_name;
+        Err("Le vumètre microphone est disponible uniquement sur macOS et Windows.".to_string())
+    }
 }
 
 #[tauri::command]
@@ -2674,12 +2701,16 @@ pub fn update_capture_settings(
 
     capture::sync_global_shortcuts(&app, &capture_settings)?;
 
+    let capture_is_enabled = capture_settings.enabled;
     let mut next = prev;
     next.capture = capture_settings;
     save_settings_to_disk(&app, &next)?;
     capture::enforce_storage_limit(&app);
 
-    if need_restart {
+    if !capture_is_enabled {
+        // A disabled master switch must stop an existing buffer immediately.
+        capture::stop_replay_buffer_process();
+    } else if need_restart {
         capture::stop_replay_buffer_process();
         let _ = capture::start_replay_buffer(&app);
     }

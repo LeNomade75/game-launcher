@@ -295,7 +295,9 @@ pub struct PlatformInfo {
 }
 
 pub fn platform_info() -> PlatformInfo {
-    let ffmpeg = has_tool("ffmpeg");
+    // Execute FFmpeg to verify it really works. On Windows this also restores
+    // the installed app-local FFmpeg directory from the persisted user PATH.
+    let ffmpeg = crate::ffmpeg::is_available();
 
     #[cfg(target_os = "windows")]
     {
@@ -359,11 +361,12 @@ pub fn platform_info() -> PlatformInfo {
             ram_trim: false,
             eco_qos: false,
             cpu_sets: false,
-            replay_capture: false,
+            // ScreenCaptureKit Replay is implemented for macOS 13+ (the bundle minimum).
+            replay_capture: ffmpeg,
             ffmpeg,
             ocr: has_tool("tesseract"),
             screenshot: true,
-            system_audio_capture: false,
+            system_audio_capture: ffmpeg,
         }
     }
 }

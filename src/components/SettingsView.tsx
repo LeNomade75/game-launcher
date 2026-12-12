@@ -345,6 +345,7 @@ export function SettingsView({
     });
   };
   const { pick, lang } = useI18n();
+  const platform = usePlatformInfo();
   useEffect(() => {
     let active = true;
     void api.getAppVersion().then((version) => {
@@ -378,7 +379,12 @@ export function SettingsView({
     }
   };
   const [captureError, setCaptureError] = useState<string | null>(null);
+  const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
+  const [ffmpegInstalled, setFfmpegInstalled] = useState(false);
+  const [ffmpegInstallNotice, setFfmpegInstallNotice] = useState<{ kind: "success" | "error"; message: string } | null>(null);
   const [audioDevices, setAudioDevices] = useState<string[]>([]);
+  const [microphoneLevel, setMicrophoneLevel] = useState<number | null>(null);
+  const [microphoneMeterError, setMicrophoneMeterError] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState<string>(
     settings.discord_webhook_url ?? ""
   );
@@ -599,6 +605,41 @@ export function SettingsView({
       .then((devs) => setAudioDevices(devs))
       .catch(() => setAudioDevices([]));
   }, [tab]);
+
+  useEffect(() => {
+    const device = settings.capture.mic_device ?? "none";
+    if (tab !== "captures" || (platform?.os !== "macos" && platform?.os !== "windows") || device === "none") {
+      setMicrophoneLevel(null);
+      setMicrophoneMeterError(null);
+      return;
+    }
+    let active = true;
+    let busy = false;
+    const poll = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const level = await api.getMicrophoneInputLevel(device);
+        if (active) {
+          setMicrophoneLevel(Math.max(0, Math.min(1, level)));
+          setMicrophoneMeterError(null);
+        }
+      } catch (error) {
+        if (active) {
+          setMicrophoneLevel(null);
+          setMicrophoneMeterError(String(error));
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 700);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [tab, platform?.os, settings.capture.mic_device]);
 
   useEffect(() => {
     if (tab !== "boost") return;
@@ -959,12 +1000,15 @@ export function SettingsView({
     }
   };
 
-  const platform = usePlatformInfo();
   useEffect(() => {
     dlog("settings", `tab = ${tab}`, { platformLoaded: !!platform, os: platform?.os });
   }, [tab, platform]);
   const tabs = TABS.filter((t) => {
-    if (t.id === "captures") return !!platform && (platform.replay_capture || platform.screenshot);
+    // Windows users must be able to open capture settings even if FFmpeg is
+    // missing from PATH; otherwise there is no way to diagnose the issue.
+    if (t.id === "captures") {
+      return platform?.os === "windows" || !!platform && (platform.replay_capture || platform.screenshot);
+    }
     if (t.id === "boost") return !!platform?.hyperboost;
     return true;
   });
@@ -1408,9 +1452,94 @@ export function SettingsView({
                     {captureError}
                   </div>
                 )}
+                {platform?.os === "macos" && !platform.ffmpeg && (
+                  <div role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/[0.08] px-4 py-3 flex flex-col gap-2 text-xs leading-relaxed text-amber-200">
+                    <div>
+                      {pick(
+                        "FFmpeg est requis pour le Replay et l'export des clips sur macOS.",
+                        "FFmpeg is required for Replay and clip export on macOS.",
+                        "FFmpeg es necesario para Replay y exportar clips en macOS.",
+                        "FFmpeg wird für Replay und Clip-Export unter macOS benötigt."
+                      )}
+                    </div>
+                    <code className="w-fit rounded bg-black/30 px-2.5 py-1.5 text-white">brew install ffmpeg</code>
+                  </div>
+                )}
+                {platform?.os === "windows" && !platform.ffmpeg && !ffmpegInstalled && (
+                  <div role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/[0.08] px-4 py-3 flex flex-col gap-3 text-xs leading-relaxed text-amber-200">
+                    <div>
+                      {pick(
+                        "FFmpeg n’est pas détecté dans le PATH Windows. Installez-le automatiquement pour activer Replay, les clips et l’export vidéo.",
+                        "FFmpeg was not found in the Windows PATH. Install it automatically to enable Replay, clips and video export.",
+                        "FFmpeg no se detecta en PATH de Windows. Instálalo automáticamente para activar Replay, clips y exportación de vídeo.",
+                        "FFmpeg wurde im Windows-PATH nicht gefunden. Installieren Sie es automatisch, um Replay, Clips und Videoexport zu aktivieren."
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={installingFfmpeg}
+                      onClick={async () => {
+                        setInstallingFfmpeg(true);
+                        setFfmpegInstallNotice(null);
+                        try {
+                          const installedPath = await api.installFfmpeg();
+                          setFfmpegInstalled(true);
+                          setFfmpegInstallNotice({
+                            kind: "success",
+                            message: pick(
+                              `FFmpeg installé et ajouté au PATH utilisateur : ${installedPath}. Replay et clips sont prêts.`,
+                              `FFmpeg installed and added to your user PATH: ${installedPath}. Replay and clips are ready.`,
+                              `FFmpeg instalado y añadido al PATH de usuario: ${installedPath}. Replay y clips están listos.`,
+                              `FFmpeg installiert und zum Benutzer-PATH hinzugefügt: ${installedPath}. Replay und Clips sind bereit.`
+                            ),
+                          });
+                        } catch (error) {
+                          setFfmpegInstallNotice({
+                            kind: "error",
+                            message: String(error),
+                          });
+                        } finally {
+                          setInstallingFfmpeg(false);
+                        }
+                      }}
+                      className="inline-flex w-fit items-center gap-2 rounded-full bg-white px-4 py-2.5 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-50"
+                    >
+                      {installingFfmpeg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                      {installingFfmpeg
+                        ? pick("Téléchargement et installation…", "Downloading and installing…", "Descargando e instalando…", "Wird heruntergeladen und installiert…")
+                        : pick("Installer FFmpeg automatiquement", "Install FFmpeg automatically", "Instalar FFmpeg automáticamente", "FFmpeg automatisch installieren")}
+                    </button>
+                  </div>
+                )}
+                {ffmpegInstallNotice && (
+                  <div role={ffmpegInstallNotice.kind === "error" ? "alert" : "status"} className={`rounded-xl border px-4 py-3 text-xs leading-relaxed ${ffmpegInstallNotice.kind === "success" ? "border-emerald-400/20 bg-emerald-400/[0.08] text-emerald-200" : "border-rose-400/20 bg-rose-400/[0.08] text-rose-200"}`}>
+                    {ffmpegInstallNotice.message}
+                  </div>
+                )}
+
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Activer les captures", "Enable captures", "Activar capturas", "Aufnahmen aktivieren")}
+                    </div>
+                    <div className="text-xs text-white/50 mt-0.5">
+                      {pick(
+                        "Désactive entièrement le Replay, les clips, les screenshots, les captures automatiques et leurs raccourcis.",
+                        "Completely disables Replay, clips, screenshots, automatic captures and their hotkeys.",
+                        "Desactiva Replay, clips, capturas de pantalla, capturas automáticas y sus atajos.",
+                        "Deaktiviert Replay, Clips, Screenshots, automatische Aufnahmen und Tastenkürzel."
+                      )}
+                    </div>
+                  </div>
+                  <CorbelSwitch
+                    on={settings.capture.enabled ?? true}
+                    label={pick("Captures activées", "Captures enabled", "Capturas activadas", "Aufnahmen aktiviert")}
+                    onChange={(v) => void applyCapturePatch({ enabled: v })}
+                  />
+                </div>
 
                 {/* Global Hotkeys */}
-                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
+                <div className={`rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5 ${settings.capture.enabled === false ? "opacity-45 pointer-events-none" : ""}`}>
                   <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
                     {pick(
                       "Raccourcis globaux (actifs en jeu)",
@@ -1918,10 +2047,10 @@ export function SettingsView({
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
                         {pick(
-                          "Enregistre le son système / jeu en stéréo (AAC 128 kbps)",
-                          "Records system / game audio in stereo (AAC 128 kbps)",
-                          "Graba el audio del sistema / juego en estéreo (AAC 128 kbps)",
-                          "Nimmt System-/Spielaudio in Stereo auf (AAC 128 kbps)"
+                          "Enregistre le son du Mac ; il sera mixé avec le micro si celui-ci est activé.",
+                          "Records Mac system audio and mixes it with the microphone when enabled.",
+                          "Graba el audio del Mac y lo mezcla con el micrófono si está activado.",
+                          "Nimmt Mac-Systemaudio auf und mischt es bei Bedarf mit dem Mikrofon."
                         )}
                       </div>
                     </div>
@@ -1935,9 +2064,23 @@ export function SettingsView({
                             : "bg-white/[0.06] text-white/65 hover:text-white"
                         }`}
                       >
-                        {pick("Auto (Son PC)", "Auto (PC Audio)", "Auto (Audio PC)", "Auto (PC-Audio)")}
+                        {platform?.os === "windows"
+                          ? pick(
+                              "Auto (WASAPI — son PC)",
+                              "Auto (WASAPI — PC audio)",
+                              "Auto (WASAPI — audio del PC)",
+                              "Auto (WASAPI — PC-Audio)"
+                            )
+                          : platform?.os === "macos"
+                            ? pick(
+                                "Auto (Son du Mac)",
+                                "Auto (Mac Audio)",
+                                "Auto (Audio del Mac)",
+                                "Auto (Mac-Audio)"
+                              )
+                            : pick("Auto (Son PC)", "Auto (PC Audio)", "Auto (Audio PC)", "Auto (PC-Audio)")}
                       </button>
-                      {audioDevices.slice(0, 4).map((dev) => {
+                      {platform?.os !== "macos" && audioDevices.slice(0, 4).map((dev) => {
                         const on = settings.capture.audio_device === dev;
                         const shortLabel = dev.length > 26 ? `${dev.slice(0, 24)}…` : dev;
                         return (
@@ -1974,19 +2117,26 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
-                          "Microphone (Double piste mixée)",
-                          "Microphone (Dual mixed track)",
-                          "Micrófono (Doble pista mezclada)",
-                          "Mikrofon (Gemischte Doppelspur)"
+                          "Microphone (mixé au son du Mac)",
+                          "Microphone (mixed with Mac audio)",
+                          "Micrófono (mezclado con el audio del Mac)",
+                          "Mikrofon (mit Mac-Audio gemischt)"
                         )}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
-                        {pick(
-                          "Ajoute votre voix dans les clips en plus du son du jeu",
-                          "Adds your voice to clips alongside game audio",
-                          "Añade tu voz a los clips junto al sonido del juego",
-                          "Fügt deine Stimme zusätzlich zum Spielton hinzu"
-                        )}
+                        {platform?.os === "macos"
+                          ? pick(
+                              "Optionnel : ajoute votre voix au son du Mac dans la même piste audio.",
+                              "Optional: mixes your voice with Mac system audio into one track.",
+                              "Opcional: mezcla tu voz con el audio del Mac en una sola pista.",
+                              "Optional: mischt deine Stimme mit dem Mac-Systemaudio in einer Spur."
+                            )
+                          : pick(
+                              "Ajoute votre voix dans les clips en plus du son du jeu",
+                              "Adds your voice to clips alongside game audio",
+                              "Añade tu voz a los clips junto al sonido del juego",
+                              "Fügt deine Stimme zusätzlich zum Spielton hinzu"
+                            )}
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -2001,11 +2151,12 @@ export function SettingsView({
                       >
                         {pick("Désactivé", "Disabled", "Desactivado", "Deaktiviert")}
                       </button>
-                      {audioDevices
-                        .filter((d) =>
-                          /mic|micro|voicemod|fifine|headset|casque/i.test(d)
-                        )
-                        .slice(0, 4)
+                      {(platform?.os === "macos"
+                        ? audioDevices
+                        : audioDevices.filter((d) =>
+                            /mic|micro|voicemod|fifine|headset|casque/i.test(d)
+                          ))
+                        .slice(0, platform?.os === "macos" ? 8 : 4)
                         .map((dev) => {
                           const on = settings.capture.mic_device === dev;
                           const shortLabel =
@@ -2030,6 +2181,34 @@ export function SettingsView({
                         })}
                     </div>
                   </div>
+
+                  {(platform?.os === "macos" || platform?.os === "windows") && (settings.capture.mic_device ?? "none") !== "none" && (
+                    <div className="border-t border-white/10 pt-4 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Test du microphone", "Microphone test", "Prueba del micrófono", "Mikrofontest")}
+                        </div>
+                        <div className={`text-xs font-medium ${microphoneMeterError ? "text-red-300" : microphoneLevel !== null && microphoneLevel > 0.008 ? "text-emerald-300" : "text-white/50"}`}>
+                          {microphoneMeterError
+                            ? pick("Aucun signal détecté", "No input detected", "No se detecta entrada", "Kein Eingang erkannt")
+                            : microphoneLevel !== null && microphoneLevel > 0.008
+                              ? pick("Signal reçu", "Input detected", "Señal recibida", "Signal erkannt")
+                              : pick("En attente de signal…", "Waiting for input…", "Esperando señal…", "Warte auf Signal…")}
+                        </div>
+                      </div>
+                      <div className="h-2.5 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-400 transition-[width] duration-150"
+                          style={{ width: `${Math.max(0, Math.min(100, (microphoneLevel ?? 0) * 500))}%` }}
+                        />
+                      </div>
+                      <div className="text-xs text-white/45">
+                        {microphoneMeterError
+                          ? microphoneMeterError
+                          : pick("Parlez ou tapotez le micro : le niveau doit réagir. Ce test vérifie l'entrée audio, indépendamment de l'enregistrement des clips.", "Speak or tap the mic: the meter should react. This checks microphone input independently from clip recording.", "Habla o toca el micrófono: el medidor debe reaccionar. Comprueba CoreAudio independientemente de la grabación.", "Sprich oder tippe ans Mikrofon: der Pegel sollte reagieren. Prüft CoreAudio unabhängig von der Aufnahme.")}
+                      </div>
+                    </div>
+                  )}
 
                   {(settings.capture.mic_device ?? "none") !== "none" && (
                     <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">

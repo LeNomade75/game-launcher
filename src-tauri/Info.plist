@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Game Launcher capture votre écran et le son du système pour créer des clips Replay à la demande.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Game Launcher utilise le microphone sélectionné pour mélanger votre voix au son des clips Replay, uniquement lorsque cette option est activée.</string>
+</dict>
+</plist>

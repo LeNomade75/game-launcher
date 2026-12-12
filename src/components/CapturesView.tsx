@@ -3,8 +3,10 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
+  Check,
   Bookmark,
   Camera,
+  Download as DownloadIcon,
   Copy,
   FolderOpen,
   Loader2,
@@ -22,7 +24,7 @@ import type { CaptureItem, ReplayStatus } from "../types";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { usePlatformInfo } from "../lib/platformInfo";
-import { formatSize, resolveImageSrc } from "../lib/tauri";
+import { api, formatSize, resolveImageSrc } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 import { ClipIcon } from "./BrandLogo";
 import { CustomVideoPlayer } from "./CustomVideoPlayer";
@@ -45,6 +47,11 @@ interface CapturesViewProps {
   onSendToDiscord: (path: string) => Promise<void>;
   onTakeScreenshot: () => Promise<void>;
   onDeleteCapture: (path: string) => Promise<void>;
+  onApplyAudioVolumes: (
+    path: string,
+    systemVolume: number,
+    microphoneVolume: number
+  ) => Promise<CaptureItem>;
   onOpenFolder: () => Promise<void>;
   onOpenCaptureSettings: () => void;
   onClose: () => void;
@@ -111,6 +118,7 @@ export function CapturesView({
   onSendToDiscord,
   onTakeScreenshot,
   onDeleteCapture,
+  onApplyAudioVolumes,
   onOpenFolder,
   onOpenCaptureSettings,
   onClose,
@@ -124,7 +132,28 @@ export function CapturesView({
   const [filter, setFilter] = useState<CaptureFilter>("all");
   const [gameFilter, setGameFilter] = useState<string>("ALL");
   const [previewItem, setPreviewItem] = useState<CaptureItem | null>(null);
+  const [audioVolumes, setAudioVolumes] = useState({ system: 100, microphone: 100 });
+  const [applyingAudioVolumes, setApplyingAudioVolumes] = useState(false);
+  const [audioVolumeError, setAudioVolumeError] = useState<string | null>(null);
+  const [audioVolumeNotice, setAudioVolumeNotice] = useState<string | null>(null);
   const [sendingPath, setSendingPath] = useState<string | null>(null);
+  const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
+  const [ffmpegInstalled, setFfmpegInstalled] = useState(false);
+  const [ffmpegInstallError, setFfmpegInstallError] = useState<string | null>(null);
+  const needsFfmpegInstall =
+    platform?.os === "windows" &&
+    !platform.ffmpeg &&
+    !replayStatus.ffmpeg_available &&
+    !ffmpegInstalled;
+  const needsFfmpegOnMac =
+    platform?.os === "macos" &&
+    !platform.ffmpeg &&
+    !replayStatus.ffmpeg_available;
+  const replayCaptureAvailable = Boolean(
+    platform?.replay_capture ||
+      (platform?.os === "windows" && (replayStatus.ffmpeg_available || ffmpegInstalled)) ||
+      (platform?.os === "macos" && replayStatus.ffmpeg_available)
+  );
 
   const handleSendDiscordClick = async (path: string) => {
     setSendingPath(path);
@@ -134,6 +163,38 @@ export function CapturesView({
       setSendingPath((cur) => (cur === path ? null : cur));
     }
   };
+
+  const handleApplyAudioVolumes = async () => {
+    if (!previewItem || previewItem.kind !== "clip") return;
+    setApplyingAudioVolumes(true);
+    setAudioVolumeError(null);
+    setAudioVolumeNotice(null);
+    try {
+      await onApplyAudioVolumes(
+        previewItem.path,
+        audioVolumes.system / 100,
+        audioVolumes.microphone / 100
+      );
+      setAudioVolumeNotice(
+        pick(
+          "Nouvelle copie exportée. Le clip original est conservé.",
+          "A new copy was exported. The original clip is unchanged.",
+          "Se exportó una nueva copia. El clip original no se modificó.",
+          "Eine neue Kopie wurde exportiert. Der Originalclip bleibt unverändert."
+        )
+      );
+    } catch (error) {
+      setAudioVolumeError(String(error));
+    } finally {
+      setApplyingAudioVolumes(false);
+    }
+  };
+
+  useEffect(() => {
+    setAudioVolumes({ system: 100, microphone: 100 });
+    setAudioVolumeError(null);
+    setAudioVolumeNotice(null);
+  }, [previewItem?.path]);
 
   useEffect(() => {
     if (!previewItem) return;
@@ -245,7 +306,7 @@ export function CapturesView({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Replay Switch */}
-            {platform?.replay_capture && (
+            {replayCaptureAvailable && (
             <div className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/[0.06]">
               <span className="text-xs font-medium text-white/85">
                 Replay {replayStatus.replay_duration}s
@@ -254,7 +315,7 @@ export function CapturesView({
                 type="button"
                 role="switch"
                 aria-checked={replayStatus.active}
-                disabled={togglingReplay || !replayStatus.ffmpeg_available}
+                disabled={togglingReplay || (!replayStatus.ffmpeg_available && !ffmpegInstalled)}
                 onClick={() => void onToggleReplay()}
                 title={
                   replayStatus.ffmpeg_available
@@ -308,7 +369,7 @@ export function CapturesView({
               </button>
             )}
 
-            {platform?.replay_capture && (
+            {replayCaptureAvailable && (
             <button
               onClick={() => void onSaveClip()}
               disabled={!replayStatus.active || savingClip}
@@ -473,16 +534,88 @@ export function CapturesView({
             )}
           </div>
 
-          <div className="flex items-center gap-2 text-white/50 font-mono truncate max-w-sm">
-            {replayStatus.last_error ? (
-              <span className="inline-flex items-center gap-1.5 text-amber-300">
+          <div className="flex flex-wrap items-center justify-end gap-2 max-w-full">
+            {needsFfmpegInstall ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-wrap items-center justify-end gap-2 text-amber-200"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px]">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  {pick(
+                    "FFmpeg requis pour activer les clips et le Replay.",
+                    "FFmpeg is required to enable clips and Replay.",
+                    "FFmpeg es necesario para activar clips y Replay.",
+                    "FFmpeg wird benötigt, um Clips und Replay zu aktivieren."
+                  )}
+                </span>
+                <button
+                  type="button"
+                  disabled={installingFfmpeg}
+                  onClick={async () => {
+                    setInstallingFfmpeg(true);
+                    setFfmpegInstallError(null);
+                    try {
+                      await api.installFfmpeg();
+                      setFfmpegInstalled(true);
+                    } catch (error) {
+                      setFfmpegInstallError(String(error));
+                    } finally {
+                      setInstallingFfmpeg(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {installingFfmpeg ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <DownloadIcon className="h-3.5 w-3.5" />
+                  )}
+                  {installingFfmpeg
+                    ? pick("Installation…", "Installing…", "Instalando…", "Installation…")
+                    : pick("Installer FFmpeg", "Install FFmpeg", "Instalar FFmpeg", "FFmpeg installieren")}
+                </button>
+                {ffmpegInstallError && (
+                  <span className="w-full text-right text-[10px] text-rose-300">
+                    {ffmpegInstallError}
+                  </span>
+                )}
+              </div>
+            ) : needsFfmpegOnMac ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-end gap-2 text-amber-200"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px]">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  {pick(
+                    "FFmpeg est requis pour le Replay macOS. Installez-le avec Homebrew :",
+                    "FFmpeg is required for macOS Replay. Install it with Homebrew:",
+                    "FFmpeg es necesario para Replay en macOS. Instálalo con Homebrew:",
+                    "FFmpeg wird für macOS-Replay benötigt. Installiere es mit Homebrew:"
+                  )}
+                </span>
+                <code className="rounded bg-black/30 px-2 py-1 text-[11px] text-white">brew install ffmpeg</code>
+              </div>
+            ) : ffmpegInstalled ? (
+              <span className="text-[11px] text-emerald-300">
+                {pick(
+                  "FFmpeg installé — Replay et clips prêts.",
+                  "FFmpeg installed — Replay and clips are ready.",
+                  "FFmpeg instalado — Replay y clips están listos.",
+                  "FFmpeg installiert — Replay und Clips sind bereit."
+                )}
+              </span>
+            ) : replayStatus.last_error ? (
+              <span className="inline-flex items-center gap-1.5 text-amber-300 text-[11px]">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{replayStatus.last_error}</span>
               </span>
             ) : replayStatus.last_event ? (
-              <span className="truncate">{replayStatus.last_event}</span>
+              <span className="truncate text-[11px] text-white/50 font-mono">{replayStatus.last_event}</span>
             ) : (
-              <span>
+              <span className="text-[11px] text-white/50">
                 {pick(
                   "Segra Studio prêt",
                   "Segra Studio ready",
@@ -805,11 +938,94 @@ export function CapturesView({
                       />
                     </div>
                   ) : (
-                    <CustomVideoPlayer
-                      src={resolveImageSrc(previewItem.path)}
-                      markers={previewItem.markers}
-                      loop
-                    />
+                    <>
+                      <CustomVideoPlayer
+                        src={resolveImageSrc(previewItem.path)}
+                        markers={previewItem.markers}
+                        loop
+                      />
+                      {previewItem.audio_tracks.length > 0 && (
+                      <div className="shrink-0 mt-3 rounded-2xl border border-white/10 bg-black/55 backdrop-blur-xl px-5 py-4 shadow-xl">
+                        <div className="flex items-center justify-between gap-4 mb-3">
+                          <div>
+                            <div className="text-sm font-semibold text-white">
+                              {pick("Volumes des pistes audio", "Audio track volumes", "Volumen de las pistas de audio", "Lautstärke der Audiospuren")}
+                            </div>
+                            <div className="text-[11px] text-white/50 mt-0.5">
+                              {pick("Chaque source reste sur sa propre piste.", "Each source stays on its own track.", "Cada fuente permanece en su propia pista.", "Jede Quelle bleibt auf einer eigenen Spur.")}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleApplyAudioVolumes()}
+                            disabled={applyingAudioVolumes}
+                            className="shrink-0 inline-flex items-center gap-2 rounded-full bg-white px-4 h-9 text-xs font-semibold text-zinc-950 hover:bg-zinc-100 transition disabled:opacity-50"
+                          >
+                            {applyingAudioVolumes ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5" />
+                            )}
+                            {applyingAudioVolumes
+                              ? pick("Export...", "Exporting...", "Exportando...", "Exportiere...")
+                              : pick("Exporter une copie", "Export a copy", "Exportar una copia", "Kopie exportieren")}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {previewItem.audio_tracks.includes("system") && (
+                            <label className="block min-w-0">
+                              <div className="flex items-center justify-between gap-3 text-xs mb-2">
+                                <span className="font-medium text-white/85">
+                                  {pick("Audio de l'ordinateur", "Computer audio", "Audio del ordenador", "Computer-Audio")}
+                                </span>
+                                <span className="font-mono tabular-nums text-white">{audioVolumes.system}%</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={200}
+                                step={1}
+                                value={audioVolumes.system}
+                                onChange={(event) => setAudioVolumes((current) => ({ ...current, system: Number(event.target.value) }))}
+                                className="w-full accent-white cursor-pointer"
+                                aria-label={pick("Volume de l'audio de l'ordinateur", "Computer audio volume", "Volumen del audio del ordenador", "Computer-Audio-Lautstärke")}
+                              />
+                            </label>
+                          )}
+                          {previewItem.audio_tracks.includes("microphone") && (
+                            <label className="block min-w-0">
+                              <div className="flex items-center justify-between gap-3 text-xs mb-2">
+                                <span className="font-medium text-white/85">
+                                  {pick("Microphone", "Microphone", "Micrófono", "Mikrofon")}
+                                </span>
+                                <span className="font-mono tabular-nums text-white">{audioVolumes.microphone}%</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={200}
+                                step={1}
+                                value={audioVolumes.microphone}
+                                onChange={(event) => setAudioVolumes((current) => ({ ...current, microphone: Number(event.target.value) }))}
+                                className="w-full accent-white cursor-pointer"
+                                aria-label={pick("Volume du microphone", "Microphone volume", "Volumen del micrófono", "Mikrofonlautstärke")}
+                              />
+                            </label>
+                          )}
+                        </div>
+                        <div className="mt-2 text-[10px] text-white/45">
+                          {pick("100 % = volume d'origine · 0 % = muet · 200 % = +6 dB environ. L'original n'est jamais modifié.", "100% = original level · 0% = mute · 200% = about +6 dB. The source clip is never changed.", "100 % = nivel original · 0 % = silencio · 200 % = unos +6 dB. El clip original no se modifica.", "100 % = Originalpegel · 0 % = stumm · 200 % = ca. +6 dB. Das Original bleibt unverändert.")}
+                        </div>
+                        {audioVolumeNotice && (
+                          <div className="mt-2 text-xs text-emerald-300">{audioVolumeNotice}</div>
+                        )}
+                        {audioVolumeError && (
+                          <div className="mt-2 text-xs text-rose-300">{audioVolumeError}</div>
+                        )}
+                      </div>
+                      )}
+                    </>
                   )}
                 </div>
               </motion.div>

@@ -156,6 +156,9 @@ fn default_overlay_position() -> String {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CaptureSettings {
+    /// Master switch for all recording, screenshots, replay and capture hotkeys.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
     #[serde(default = "default_clip_hotkey")]
     pub clip_hotkey: String,
     #[serde(default = "default_screen_hotkey")]
@@ -211,6 +214,7 @@ pub struct CaptureSettings {
 impl Default for CaptureSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
             clip_hotkey: default_clip_hotkey(),
             screenshot_hotkey: default_screen_hotkey(),
             bookmark_hotkey: default_bookmark_hotkey(),
@@ -518,6 +522,9 @@ pub struct CaptureItem {
     pub custom_title: Option<String>,
     #[serde(default)]
     pub markers: Vec<ClipMarker>,
+    /// Source order of independent audio streams: "system", then "microphone".
+    #[serde(default)]
+    pub audio_tracks: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

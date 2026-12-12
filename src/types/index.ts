@@ -136,6 +136,7 @@ export type VideoCodec = "h264" | "hevc" | "av1";
 export type OverlayPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
 
 export interface CaptureSettings {
+  enabled: boolean;
   clip_hotkey: string;
   screenshot_hotkey: string;
   bookmark_hotkey: string;
@@ -299,6 +300,8 @@ export interface CaptureItem {
   pinned: boolean;
   custom_title: string | null;
   markers: ClipMarker[];
+  /** Independent Replay audio streams available for post-recording volume adjustment. */
+  audio_tracks: string[];
 }
 
 export interface ReplayStatus {

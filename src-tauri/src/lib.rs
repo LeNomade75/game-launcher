@@ -1,7 +1,10 @@
 mod auth;
 mod igdb;
 mod capture;
+#[cfg(target_os = "macos")]
+mod macos_capture;
 mod commands;
+mod ffmpeg;
 mod diagnostics;
 mod discord_rpc;
 mod epic_local;
@@ -31,7 +34,7 @@ use commands::{
     get_app_version, get_discord_rpc_status, get_epic_path, get_launcher_diagnostics, export_launcher_diagnostics, get_game_achievements, get_game_details, get_games,
     get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_prism_instance_details, export_playtime_csv, get_replay_status, get_storage_overview,
     get_running_games, get_plugins, set_plugin_enabled, get_settings, get_steam_path, get_steam_social, get_uninstalled_steam_games, install_steam_game, import_playnite_custom_games, install_cs2_gsi,
-    debug_log, get_debug_log_path, get_platform_info, install_dota2_gsi, launch_game, list_audio_devices, list_captures, open_app_data_folder,
+    debug_log, get_debug_log_path, get_platform_info, get_microphone_input_level, install_dota2_gsi, launch_game, list_audio_devices, list_captures, open_app_data_folder,
     open_captures_folder, open_game_folder, remove_custom_game, set_custom_game_logo, set_game_discord_rpc_profile, rename_capture,
     reset_custom_heroes, reset_local_playtime_data, restore_boost, run_manual_boost, save_replay_clip, save_settings,
     send_capture_to_discord_webhook, set_custom_hero, set_game_boost_config, share_clip_link,
@@ -39,6 +42,7 @@ use commands::{
     test_overlay_notification, toggle_favorite, toggle_pin_capture, trim_clip, uninstall_app,
     update_boost_settings, update_capture_settings, update_discord_settings, update_preferences,
     update_profile_customization, update_cloud_sync_settings, test_supabase_connection,
+    apply_clip_audio_volumes,
 };
 use tauri_plugin_global_shortcut::ShortcutState;
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -246,7 +250,9 @@ pub fn run() {
             install_cs2_gsi,
             install_dota2_gsi,
             list_audio_devices,
+            get_microphone_input_level,
             get_platform_info,
+            ffmpeg::install_ffmpeg,
             igdb::get_igdb_status,
             igdb::set_igdb_credentials,
             igdb::clear_igdb_credentials,
@@ -261,6 +267,7 @@ pub fn run() {
             stop_replay_buffer,
             save_replay_clip,
             trim_clip,
+            apply_clip_audio_volumes,
             compress_for_discord,
             share_clip_link,
             get_clip_waveform,

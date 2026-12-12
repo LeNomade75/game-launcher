@@ -58,9 +58,13 @@ export function LeftDock({
       icon: SlidersHorizontal,
     },
   ];
-  // Captures & Clips needs recording or screenshots on this machine
+  // Keep the entry point available on Windows even when FFmpeg is not detected.
+  // This lets users reach capture settings and see/fix the missing dependency.
   const navItems = navItemsAll.filter(
-    (n) => n.id !== "captures" || (platform && (platform.replay_capture || platform.screenshot))
+    (n) =>
+      n.id !== "captures" ||
+      platform?.os === "windows" ||
+      (platform !== null && (platform.replay_capture || platform.screenshot))
   );
 
   return (

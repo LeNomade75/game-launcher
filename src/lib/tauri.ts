@@ -82,6 +82,7 @@ export interface PlayniteImportResult {
 
 export const api = {
   getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
+  installFfmpeg: () => invoke<string>("install_ffmpeg"),
   saveManagerStatus: () => invoke<SaveManagerStatus>("save_manager_status"),
   saveManagerSetLudusaviPath: (path: string) =>
     invoke<SaveManagerStatus>("save_manager_set_ludusavi_path", { path }),
@@ -214,12 +215,20 @@ export const api = {
   installCs2Gsi: () => invoke<string>("install_cs2_gsi"),
   installDota2Gsi: () => invoke<string>("install_dota2_gsi"),
   listAudioDevices: () => invoke<string[]>("list_audio_devices"),
+  getMicrophoneInputLevel: (deviceName: string) =>
+    invoke<number>("get_microphone_input_level", { deviceName }),
   getReplayStatus: () => invoke<ReplayStatus>("get_replay_status"),
   startReplayBuffer: () => invoke<ReplayStatus>("start_replay_buffer"),
   stopReplayBuffer: () => invoke<ReplayStatus>("stop_replay_buffer"),
   saveReplayClip: () => invoke<CaptureItem>("save_replay_clip"),
   trimClip: (path: string, startSec: number, endSec: number) =>
     invoke<CaptureItem>("trim_clip", { path, startSec, endSec }),
+  applyClipAudioVolumes: (path: string, systemVolume: number, microphoneVolume: number) =>
+    invoke<CaptureItem>("apply_clip_audio_volumes", {
+      path,
+      systemVolume,
+      microphoneVolume,
+    }),
   compressForDiscord: (path: string) =>
     invoke<CaptureItem>("compress_for_discord", { path }),
   shareClipLink: (path: string, expireMinutes: number) =>
