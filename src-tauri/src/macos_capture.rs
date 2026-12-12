@@ -8,6 +8,7 @@
 use screencapturekit::cm::CMSampleBufferExt;
 use screencapturekit::cv::CVPixelBufferLockFlags;
 use screencapturekit::prelude::*;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,82 @@ const FIFO_OPEN_TIMEOUT: Duration = Duration::from_secs(12);
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 const AUDIO_SAMPLE_RATE: u32 = 48_000;
 const AUDIO_CHANNELS: u32 = 2;
+
+/// A selected CoreAudio input's default PCM format, shared with FFmpeg so the
+/// microphone FIFO is decoded without resampling or format assumptions.
+#[derive(Clone, Copy)]
+pub struct MicrophoneSpec {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub ffmpeg_format: &'static str,
+    sample_format: cpal::SampleFormat,
+}
+
+fn find_input_device(device_name: &str) -> Result<cpal::Device, String> {
+    let host = cpal::default_host();
+    let devices = host
+        .input_devices()
+        .map_err(|error| format!("Énumération des entrées microphone impossible : {error}"))?;
+    for device in devices {
+        if device
+            .name()
+            .map(|name| name.eq_ignore_ascii_case(device_name))
+            .unwrap_or(false)
+        {
+            return Ok(device);
+        }
+    }
+    Err(format!(
+        "Entrée microphone « {device_name} » introuvable. Vérifiez le périphérique dans les réglages audio de macOS."
+    ))
+}
+
+/// Lists CoreAudio input devices for the microphone selector in Capture settings.
+pub fn list_microphone_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    let Ok(devices) = host.input_devices() else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for device in devices {
+        if let Ok(name) = device.name() {
+            if !name.trim().is_empty() && !names.iter().any(|existing| existing == &name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+pub fn microphone_spec(device_name: &str) -> Result<MicrophoneSpec, String> {
+    let device = find_input_device(device_name)?;
+    let config = device.default_input_config().map_err(|error| {
+        format!(
+            "Impossible de lire le format de l'entrée microphone « {device_name} » : {error}"
+        )
+    })?;
+    let ffmpeg_format = match config.sample_format() {
+        cpal::SampleFormat::F32 => "f32le",
+        cpal::SampleFormat::F64 => "f64le",
+        cpal::SampleFormat::I16 => "s16le",
+        cpal::SampleFormat::I32 => "s32le",
+        cpal::SampleFormat::I8 => "s8",
+        cpal::SampleFormat::U8 => "u8",
+        cpal::SampleFormat::U16 => "u16le",
+        _ => {
+            return Err(format!(
+                "Le format microphone {:?} de « {device_name} » n'est pas encore pris en charge.",
+                config.sample_format()
+            ));
+        }
+    };
+    Ok(MicrophoneSpec {
+        sample_rate: config.sample_rate().0,
+        channels: config.channels(),
+        ffmpeg_format,
+        sample_format: config.sample_format(),
+    })
+}
 
 /// Returns an even-sized capture resolution while preserving the display aspect ratio.
 pub fn display_dimensions(resolution: &str) -> Result<(u32, u32), String> {
@@ -56,12 +133,18 @@ pub fn display_dimensions(resolution: &str) -> Result<(u32, u32), String> {
 pub struct MacCapturePipes {
     video: PathBuf,
     audio: Option<PathBuf>,
+    microphone: Option<PathBuf>,
 }
 
 impl MacCapturePipes {
-    pub fn create(buffer_dir: &Path, with_audio: bool) -> Result<Self, String> {
+    pub fn create(
+        buffer_dir: &Path,
+        with_audio: bool,
+        with_microphone: bool,
+    ) -> Result<Self, String> {
         let video = buffer_dir.join("macos_video.pipe");
         let audio = with_audio.then(|| buffer_dir.join("macos_audio.pipe"));
+        let microphone = with_microphone.then(|| buffer_dir.join("macos_microphone.pipe"));
         create_fifo(&video)?;
         if let Some(path) = &audio {
             if let Err(error) = create_fifo(path) {
@@ -69,7 +152,16 @@ impl MacCapturePipes {
                 return Err(error);
             }
         }
-        Ok(Self { video, audio })
+        if let Some(path) = &microphone {
+            if let Err(error) = create_fifo(path) {
+                let _ = fs::remove_file(&video);
+                if let Some(audio) = &audio {
+                    let _ = fs::remove_file(audio);
+                }
+                return Err(error);
+            }
+        }
+        Ok(Self { video, audio, microphone })
     }
 
     pub fn video_path(&self) -> &Path {
@@ -79,12 +171,19 @@ impl MacCapturePipes {
     pub fn audio_path(&self) -> Option<&Path> {
         self.audio.as_deref()
     }
+
+    pub fn microphone_path(&self) -> Option<&Path> {
+        self.microphone.as_deref()
+    }
 }
 
 impl Drop for MacCapturePipes {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.video);
         if let Some(path) = &self.audio {
+            let _ = fs::remove_file(path);
+        }
+        if let Some(path) = &self.microphone {
             let _ = fs::remove_file(path);
         }
     }
@@ -218,6 +317,118 @@ fn audio_writer_loop(
         }
     }
     Ok(())
+}
+
+struct MacMicrophoneCapture {
+    stream: Option<cpal::Stream>,
+    writer: Option<JoinHandle<Result<(), String>>>,
+    stopping: Arc<AtomicBool>,
+    runtime_error: Arc<Mutex<Option<String>>>,
+}
+
+impl MacMicrophoneCapture {
+    fn stop(mut self) -> Result<(), String> {
+        // Stop the CoreAudio callback before closing the FIFO writer.
+        self.stream.take();
+        self.stopping.store(true, Ordering::Release);
+        let writer_result = match self.writer.take().map(JoinHandle::join) {
+            Some(Ok(result)) => result,
+            Some(Err(_)) => Err("Le writer du microphone macOS s'est interrompu.".into()),
+            None => Ok(()),
+        };
+        let runtime_error = self
+            .runtime_error
+            .lock()
+            .ok()
+            .and_then(|error| error.clone());
+        match runtime_error {
+            Some(error) => Err(format!("Erreur du microphone macOS : {error}")),
+            None => writer_result,
+        }
+    }
+}
+
+impl Drop for MacMicrophoneCapture {
+    fn drop(&mut self) {
+        self.stream.take();
+        self.stopping.store(true, Ordering::Release);
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
+}
+
+fn start_microphone_capture(
+    path: PathBuf,
+    device_name: &str,
+    expected: MicrophoneSpec,
+) -> Result<MacMicrophoneCapture, String> {
+    let device = find_input_device(device_name)?;
+    let supported = device.default_input_config().map_err(|error| {
+        format!(
+            "Impossible d'ouvrir l'entrée microphone « {device_name} ». Vérifiez l'autorisation Microphone dans Réglages Système > Confidentialité et sécurité. Détail : {error}"
+        )
+    })?;
+    if supported.sample_rate().0 != expected.sample_rate
+        || supported.channels() != expected.channels
+        || supported.sample_format() != expected.sample_format
+    {
+        return Err(format!(
+            "Le format de l'entrée microphone « {device_name} » a changé depuis le démarrage. Relancez le Replay."
+        ));
+    }
+
+    let config: cpal::StreamConfig = supported.into();
+    let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(64);
+    let stopping = Arc::new(AtomicBool::new(false));
+    let writer_stopping = Arc::clone(&stopping);
+    let writer = thread::spawn(move || {
+        audio_writer_loop(path, receiver, writer_stopping)
+    });
+    let runtime_error = Arc::new(Mutex::new(None));
+    let callback_error = Arc::clone(&runtime_error);
+
+    let stream = match device.build_input_stream_raw(
+        &config,
+        expected.sample_format,
+        move |data, _| {
+            let bytes = data.bytes();
+            if !bytes.is_empty() {
+                let _ = sender.try_send(bytes.to_vec());
+            }
+        },
+        move |error| {
+            if let Ok(mut slot) = callback_error.lock() {
+                *slot = Some(error.to_string());
+            }
+        },
+        Some(Duration::from_secs(5)),
+    ) {
+        Ok(stream) => stream,
+        Err(error) => {
+            stopping.store(true, Ordering::Release);
+            let _ = writer.join();
+            return Err(format!(
+                "Impossible de démarrer le microphone « {device_name} ». Vérifiez l'autorisation Microphone dans Réglages Système > Confidentialité et sécurité. Détail : {error}"
+            ));
+        }
+    };
+
+    if let Err(error) = stream.play() {
+        stopping.store(true, Ordering::Release);
+        drop(stream);
+        let _ = writer.join();
+        return Err(format!(
+            "Impossible d'activer le microphone « {device_name} ». Vérifiez l'autorisation Microphone dans Réglages Système > Confidentialité et sécurité. Détail : {error}"
+        ));
+    }
+
+    Ok(MacMicrophoneCapture {
+        stream: Some(stream),
+        writer: Some(writer),
+        stopping,
+        runtime_error,
+    })
 }
 
 struct ScreenCaptureHandler {
@@ -413,12 +624,22 @@ impl MacCaptureSession {
         height: u32,
         fps: u32,
         include_cursor: bool,
+        microphone_source: Option<(String, MicrophoneSpec)>,
         child: &mut Child,
     ) -> Result<Self, String> {
         let (stop_tx, stop_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
         let join = thread::spawn(move || {
-            run_capture(pipes, width, height, fps, include_cursor, stop_rx, ready_tx)
+            run_capture(
+                pipes,
+                width,
+                height,
+                fps,
+                include_cursor,
+                microphone_source,
+                stop_rx,
+                ready_tx,
+            )
         });
 
         let deadline = Instant::now() + START_TIMEOUT;
@@ -494,6 +715,7 @@ fn run_capture(
     height: u32,
     fps: u32,
     include_cursor: bool,
+    microphone_source: Option<(String, MicrophoneSpec)>,
     stop_rx: Receiver<()>,
     ready_tx: mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
@@ -629,14 +851,54 @@ fn run_capture(
         }
     };
 
-    // The video FIFO is now flowing. FFmpeg can advance to its audio input,
-    // where the independent audio writer will complete the second handshake.
+    // The video FIFO is now flowing. FFmpeg can advance through its audio
+    // inputs. The microphone uses its own callback and writer, so it never
+    // blocks ScreenCaptureKit's video/system-audio delivery.
+    let microphone_capture = if let Some((device_name, spec)) = microphone_source {
+        let Some(path) = pipes.microphone_path().map(Path::to_path_buf) else {
+            let _ = stream.stop_capture();
+            drop(stream);
+            stopping.store(true, Ordering::Release);
+            drop(video_tx);
+            drop(audio_tx);
+            let _ = video_writer.join();
+            if let Some(writer) = audio_writer {
+                let _ = writer.join();
+            }
+            let error = "Le tube du microphone macOS n'a pas été créé.".to_string();
+            let _ = ready_tx.send(Err(error.clone()));
+            return Err(error);
+        };
+        match start_microphone_capture(path, &device_name, spec) {
+            Ok(capture) => Some(capture),
+            Err(error) => {
+                let _ = stream.stop_capture();
+                drop(stream);
+                stopping.store(true, Ordering::Release);
+                drop(video_tx);
+                drop(audio_tx);
+                let _ = video_writer.join();
+                if let Some(writer) = audio_writer {
+                    let _ = writer.join();
+                }
+                let _ = ready_tx.send(Err(error.clone()));
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
+
     let _ = ready_tx.send(Ok(()));
     let _ = stop_rx.recv();
     let stop_result = stream
         .stop_capture()
         .map_err(|error| format!("Arrêt ScreenCaptureKit impossible : {error}"));
     drop(stream);
+    let microphone_result = match microphone_capture {
+        Some(capture) => capture.stop(),
+        None => Ok(()),
+    };
     drop(video_tx);
     drop(audio_tx);
     stopping.store(true, Ordering::Release);
@@ -653,5 +915,8 @@ fn run_capture(
         None => Ok(()),
     };
 
-    stop_result.and(video_result).and(audio_result)
+    stop_result
+        .and(video_result)
+        .and(audio_result)
+        .and(microphone_result)
 }
