@@ -525,7 +525,8 @@ fn run_capture(
             .with_shows_cursor(include_cursor)
             .with_captures_audio(pipes.audio.is_some())
             .with_sample_rate(AUDIO_SAMPLE_RATE as i32)
-            .with_channel_count(AUDIO_CHANNELS as i32);
+            .with_channel_count(AUDIO_CHANNELS as i32)
+            .with_excludes_current_process_audio(true);
         let mut stream = SCStream::new(&filter, &config)
             .map_err(|error| format!("Initialisation ScreenCaptureKit impossible : {error}"))?;
         let handler = ScreenCaptureHandler {
