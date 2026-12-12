@@ -1412,6 +1412,16 @@ export function SettingsView({
                     {captureError}
                   </div>
                 )}
+                {platform?.os === "windows" && !platform.ffmpeg && (
+                  <div role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/[0.08] px-4 py-3 text-xs leading-relaxed text-amber-200">
+                    {pick(
+                      "FFmpeg n’est pas détecté dans le PATH Windows. Les menus restent accessibles, mais le Replay et l’export des clips ne fonctionneront pas tant que ffmpeg.exe n’est pas installé et accessible depuis le PATH.",
+                      "FFmpeg was not found in the Windows PATH. These settings remain available, but Replay and clip export will not work until ffmpeg.exe is installed and available on PATH.",
+                      "FFmpeg no se detecta en PATH de Windows. Los ajustes siguen disponibles, pero Replay y la exportación de clips no funcionarán hasta instalar ffmpeg.exe y añadirlo a PATH.",
+                      "FFmpeg wurde im Windows-PATH nicht gefunden. Die Einstellungen bleiben verfügbar, aber Replay und Clip-Export funktionieren erst, wenn ffmpeg.exe installiert und über PATH erreichbar ist."
+                    )}
+                  </div>
+                )}
 
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex items-center justify-between gap-4">
                   <div>
