@@ -413,6 +413,9 @@ fn emit_auto_clip(
     delay_ms: u64,
     until: Option<SystemTime>,
 ) {
+    if !load_settings(app).capture.enabled {
+        return;
+    }
     let app_clone = app.clone();
     std::thread::spawn(move || {
         if delay_ms > 0 {
