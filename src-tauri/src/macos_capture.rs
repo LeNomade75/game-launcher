@@ -53,11 +53,6 @@ pub fn display_dimensions(resolution: &str) -> Result<(u32, u32), String> {
     Ok((width, height))
 }
 
-enum CapturePacket {
-    Video(Vec<u8>),
-    Audio(Vec<u8>),
-}
-
 pub struct MacCapturePipes {
     video: PathBuf,
     audio: Option<PathBuf>,
@@ -148,10 +143,9 @@ fn open_fifo_writer(path: &Path, stopping: &AtomicBool) -> io::Result<File> {
     }
 }
 
-fn writer_loop(
+fn video_writer_loop(
     video_path: PathBuf,
-    audio_path: Option<PathBuf>,
-    receiver: Receiver<CapturePacket>,
+    receiver: Receiver<Vec<u8>>,
     stopping: Arc<AtomicBool>,
     fps: u32,
     ready: mpsc::Sender<Result<(), String>>,
@@ -164,39 +158,17 @@ fn writer_loop(
             return Err(message);
         }
     };
-    let mut audio = if let Some(path) = audio_path {
-        match open_fifo_writer(&path, &stopping) {
-            Ok(file) => Some(file),
-            Err(error) => {
-                let message = format!("Ouverture du flux audio macOS impossible : {error}");
-                let _ = ready.send(Err(message.clone()));
-                return Err(message);
-            }
-        }
-    } else {
-        None
-    };
-
     let _ = ready.send(Ok(()));
+
     let frame_interval = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
     let mut next_frame = Instant::now();
     let mut latest_frame: Option<Vec<u8>> = None;
     loop {
         let wait = next_frame.saturating_duration_since(Instant::now());
         match receiver.recv_timeout(wait) {
-            Ok(CapturePacket::Video(bytes)) => latest_frame = Some(bytes),
-            Ok(CapturePacket::Audio(bytes)) => {
-                if let Some(writer) = audio.as_mut() {
-                    if let Err(error) = writer.write_all(&bytes) {
-                        if stopping.load(Ordering::Acquire) {
-                            break;
-                        }
-                        return Err(format!("Écriture du flux audio macOS impossible : {error}"));
-                    }
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(bytes) => latest_frame = Some(bytes),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
 
         // ScreenCaptureKit may report idle frames without pixel data. Repeat the
@@ -220,8 +192,37 @@ fn writer_loop(
     Ok(())
 }
 
+fn audio_writer_loop(
+    audio_path: PathBuf,
+    receiver: Receiver<Vec<u8>>,
+    stopping: Arc<AtomicBool>,
+) -> Result<(), String> {
+    let mut audio = open_fifo_writer(&audio_path, &stopping)
+        .map_err(|error| format!("Ouverture du flux audio macOS impossible : {error}"))?;
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(100)) {
+            Ok(bytes) => {
+                if let Err(error) = audio.write_all(&bytes) {
+                    if stopping.load(Ordering::Acquire) {
+                        break;
+                    }
+                    return Err(format!("Écriture du flux audio macOS impossible : {error}"));
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if stopping.load(Ordering::Acquire) {
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    Ok(())
+}
+
 struct ScreenCaptureHandler {
-    sender: SyncSender<CapturePacket>,
+    video_sender: SyncSender<Vec<u8>>,
+    audio_sender: Option<SyncSender<Vec<u8>>>,
     expected_width: usize,
     expected_height: usize,
 }
@@ -277,11 +278,13 @@ impl SCStreamOutputTrait for ScreenCaptureHandler {
                     let start = row.saturating_mul(uv_stride);
                     packed.extend_from_slice(&uv_data[start..start + self.expected_width]);
                 }
-                let _ = self.sender.try_send(CapturePacket::Video(packed));
+                let _ = self.video_sender.try_send(packed);
             }
             SCStreamOutputType::Audio => {
-                if let Some(bytes) = audio_sample_to_f32_stereo(&sample) {
-                    let _ = self.sender.try_send(CapturePacket::Audio(bytes));
+                if let (Some(sender), Some(bytes)) =
+                    (self.audio_sender.as_ref(), audio_sample_to_f32_stereo(&sample))
+                {
+                    let _ = sender.try_send(bytes);
                 }
             }
             _ => {}
@@ -495,31 +498,52 @@ fn run_capture(
     ready_tx: mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
     let stopping = Arc::new(AtomicBool::new(false));
-    // Keep callback back-pressure bounded: at 4K one NV12 frame is ~12 MB.
-    let (packet_tx, packet_rx) = mpsc::sync_channel::<CapturePacket>(4);
-    let (writer_ready_tx, writer_ready_rx) = mpsc::channel();
 
+    // Use independent bounded queues and writer threads for video and audio.
+    // FFmpeg may not open its audio FIFO until it has received the first video
+    // packets, so waiting for both FIFO opens before starting ScreenCaptureKit
+    // would create a circular startup wait.
+    let (video_tx, video_rx) = mpsc::sync_channel::<Vec<u8>>(4);
+    let (video_ready_tx, video_ready_rx) = mpsc::channel();
     let video_path = pipes.video.clone();
-    let audio_path = pipes.audio.clone();
-    let writer_stopping = Arc::clone(&stopping);
-    let writer = thread::spawn(move || {
-        writer_loop(video_path, audio_path, packet_rx, writer_stopping, fps, writer_ready_tx)
+    let video_stopping = Arc::clone(&stopping);
+    let video_writer = thread::spawn(move || {
+        video_writer_loop(video_path, video_rx, video_stopping, fps, video_ready_tx)
     });
 
-    match writer_ready_rx.recv_timeout(FIFO_OPEN_TIMEOUT + Duration::from_secs(2)) {
+    let (audio_tx, audio_writer) = if let Some(audio_path) = pipes.audio.clone() {
+        let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(64);
+        let audio_stopping = Arc::clone(&stopping);
+        let writer = thread::spawn(move || {
+            audio_writer_loop(audio_path, receiver, audio_stopping)
+        });
+        (Some(sender), Some(writer))
+    } else {
+        (None, None)
+    };
+
+    match video_ready_rx.recv_timeout(FIFO_OPEN_TIMEOUT + Duration::from_secs(2)) {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
             stopping.store(true, Ordering::Release);
-            drop(packet_tx);
-            let _ = writer.join();
+            drop(video_tx);
+            drop(audio_tx);
+            let _ = video_writer.join();
+            if let Some(writer) = audio_writer {
+                let _ = writer.join();
+            }
             let _ = ready_tx.send(Err(error.clone()));
             return Err(error);
         }
         Err(error) => {
             stopping.store(true, Ordering::Release);
-            drop(packet_tx);
-            let _ = writer.join();
-            let message = format!("Les tubes FFmpeg macOS ne sont pas prêts : {error}");
+            drop(video_tx);
+            drop(audio_tx);
+            let _ = video_writer.join();
+            if let Some(writer) = audio_writer {
+                let _ = writer.join();
+            }
+            let message = format!("Le tube vidéo FFmpeg macOS n'est pas prêt : {error}");
             let _ = ready_tx.send(Err(message.clone()));
             return Err(message);
         }
@@ -565,7 +589,8 @@ fn run_capture(
         let mut stream = SCStream::new(&filter, &config)
             .map_err(|error| format!("Initialisation ScreenCaptureKit impossible : {error}"))?;
         let handler = ScreenCaptureHandler {
-            sender: packet_tx.clone(),
+            video_sender: video_tx.clone(),
+            audio_sender: audio_tx.clone(),
             expected_width: width as usize,
             expected_height: height as usize,
         };
@@ -574,7 +599,8 @@ fn run_capture(
             .map_err(|error| format!("Activation de la capture vidéo impossible : {error}"))?;
         if pipes.audio.is_some() {
             let handler = ScreenCaptureHandler {
-                sender: packet_tx.clone(),
+                video_sender: video_tx.clone(),
+                audio_sender: audio_tx.clone(),
                 expected_width: width as usize,
                 expected_height: height as usize,
             };
@@ -592,25 +618,40 @@ fn run_capture(
         Ok(stream) => stream,
         Err(error) => {
             stopping.store(true, Ordering::Release);
-            drop(packet_tx);
-            let _ = writer.join();
+            drop(video_tx);
+            drop(audio_tx);
+            let _ = video_writer.join();
+            if let Some(writer) = audio_writer {
+                let _ = writer.join();
+            }
             let _ = ready_tx.send(Err(error.clone()));
             return Err(error);
         }
     };
 
+    // The video FIFO is now flowing. FFmpeg can advance to its audio input,
+    // where the independent audio writer will complete the second handshake.
     let _ = ready_tx.send(Ok(()));
     let _ = stop_rx.recv();
     let stop_result = stream
         .stop_capture()
         .map_err(|error| format!("Arrêt ScreenCaptureKit impossible : {error}"));
     drop(stream);
-    drop(packet_tx);
+    drop(video_tx);
+    drop(audio_tx);
     stopping.store(true, Ordering::Release);
-    let writer_result = match writer.join() {
+
+    let video_result = match video_writer.join() {
         Ok(result) => result,
-        Err(_) => Err("Le writer des flux ScreenCaptureKit s'est interrompu.".into()),
+        Err(_) => Err("Le writer vidéo ScreenCaptureKit s'est interrompu.".into()),
+    };
+    let audio_result = match audio_writer {
+        Some(writer) => match writer.join() {
+            Ok(result) => result,
+            Err(_) => Err("Le writer audio ScreenCaptureKit s'est interrompu.".into()),
+        },
+        None => Ok(()),
     };
 
-    stop_result.and(writer_result)
+    stop_result.and(video_result).and(audio_result)
 }
