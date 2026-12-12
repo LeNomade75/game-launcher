@@ -82,6 +82,7 @@ export interface PlayniteImportResult {
 
 export const api = {
   getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
+  installFfmpeg: () => invoke<string>("install_ffmpeg"),
   saveManagerStatus: () => invoke<SaveManagerStatus>("save_manager_status"),
   saveManagerSetLudusaviPath: (path: string) =>
     invoke<SaveManagerStatus>("save_manager_set_ludusavi_path", { path }),
