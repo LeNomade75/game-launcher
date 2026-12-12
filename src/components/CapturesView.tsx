@@ -948,7 +948,7 @@ export function CapturesView({
                         <div className="flex items-center justify-between gap-4 mb-3">
                           <div>
                             <div className="text-sm font-semibold text-white">
-                              {pick("Mixage audio après enregistrement", "Post-recording audio mix", "Mezcla de audio tras la grabación", "Audiomix nach der Aufnahme")}
+                              {pick("Volumes des pistes audio", "Audio track volumes", "Volumen de las pistas de audio", "Lautstärke der Audiospuren")}
                             </div>
                             <div className="text-[11px] text-white/50 mt-0.5">
                               {pick("Chaque source reste sur sa propre piste.", "Each source stays on its own track.", "Cada fuente permanece en su propia pista.", "Jede Quelle bleibt auf einer eigenen Spur.")}
