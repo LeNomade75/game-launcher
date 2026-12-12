@@ -818,6 +818,24 @@ export default function App() {
     }
   };
 
+  const handleApplyCaptureAudioVolumes = async (
+    path: string,
+    systemVolume: number,
+    microphoneVolume: number
+  ): Promise<CaptureItem> => {
+    const adjusted = await api.applyClipAudioVolumes(path, systemVolume, microphoneVolume);
+    setCaptures((prev) => [adjusted, ...prev]);
+    showToast(
+      pick(
+        "Copie du clip exportée avec les volumes séparés",
+        "Clip copy exported with separate track volumes",
+        "Copia del clip exportada con volúmenes separados",
+        "Clipkopie mit getrennten Spurlautstärken exportiert"
+      )
+    );
+    return adjusted;
+  };
+
   const handleTakeScreenshot = async () => {
     setTakingScreen(true);
     try {
@@ -1291,6 +1309,7 @@ export default function App() {
               onSendToDiscord={handleSendToDiscord}
               onTakeScreenshot={handleTakeScreenshot}
               onDeleteCapture={handleDeleteCapture}
+              onApplyAudioVolumes={handleApplyCaptureAudioVolumes}
               onOpenFolder={handleOpenCapturesFolder}
               onOpenCaptureSettings={() => {
                 setSettingsTab("captures");
