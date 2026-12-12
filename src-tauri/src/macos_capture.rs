@@ -28,8 +28,11 @@ const AUDIO_CHANNELS: u32 = 2;
 
 /// Returns an even-sized capture resolution while preserving the display aspect ratio.
 pub fn display_dimensions(resolution: &str) -> Result<(u32, u32), String> {
-    let content = SCShareableContent::get()
-        .map_err(|error| format!("Autorisation de capture d'écran requise : {error}"))?;
+    let content = SCShareableContent::get().map_err(|error| {
+        format!(
+            "Autorisation macOS requise : ouvrez Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, autorisez Game Launcher, puis relancez le Replay. Détail : {error}"
+        )
+    })?;
     let display = content
         .displays()
         .into_iter()
@@ -494,8 +497,11 @@ fn run_capture(
     }
 
     let stream_result = (|| -> Result<SCStream, String> {
-        let content = SCShareableContent::get()
-            .map_err(|error| format!("Autorisation de capture d'écran requise : {error}"))?;
+        let content = SCShareableContent::get().map_err(|error| {
+            format!(
+                "Autorisation macOS requise : ouvrez Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, autorisez Game Launcher, puis relancez le Replay. Détail : {error}"
+            )
+        })?;
         let display = content
             .displays()
             .into_iter()
