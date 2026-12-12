@@ -1809,13 +1809,24 @@ pub fn save_replay_clip_with_meta(
     let filename = format!("{prefix}_{ts}_{seq}.mp4");
     let out_path = out_dir.join(&filename);
 
-    let mut result = Command::new("ffmpeg")
+    let mut copy_command = Command::new("ffmpeg");
+    copy_command
         .args([
             "-y", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt",
             "-f", "concat", "-safe", "0", "-i",
         ])
         .arg(&concat_path)
-        .args(["-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
+        // Explicit maps are important: FFmpeg's automatic stream selection
+        // otherwise keeps only one of the separate system/microphone tracks.
+        .args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy",
+            "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"]);
+    for (track_index, source) in audio_tracks.iter().enumerate() {
+        let title = if source == "system" { "Son de l'ordinateur" } else { "Microphone" };
+        copy_command
+            .arg(format!("-metadata:s:a:{track_index}"))
+            .arg(format!("title={title}"));
+    }
+    let mut result = copy_command
         .arg(&out_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1823,23 +1834,33 @@ pub fn save_replay_clip_with_meta(
         .no_window()
         .status();
 
-    // Kuro uses a lean stream-copy path. If this particular Windows FFmpeg
-    // build rejects MP4 muxing or timestamps, retry with portable H.264/AAC.
+    // Kuro uses a lean stream-copy path. If this particular FFmpeg build
+    // rejects MP4 muxing or timestamps, retry with portable H.264/AAC while
+    // retaining every audio stream.
     let copied_ok = matches!(&result, Ok(status) if status.success())
         && fs::metadata(&out_path).map(|meta| meta.len() > 4096).unwrap_or(false);
     if !copied_ok {
         let _ = fs::remove_file(&out_path);
-        result = Command::new("ffmpeg")
+        let mut fallback_command = Command::new("ffmpeg");
+        fallback_command
             .args([
                 "-y", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt",
                 "-f", "concat", "-safe", "0", "-i",
             ])
             .arg(&concat_path)
             .args([
+                "-map", "0:v:0", "-map", "0:a?",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
                 "-movflags", "+faststart",
-            ])
+            ]);
+        for (track_index, source) in audio_tracks.iter().enumerate() {
+            let title = if source == "system" { "Son de l'ordinateur" } else { "Microphone" };
+            fallback_command
+                .arg(format!("-metadata:s:a:{track_index}"))
+                .arg(format!("title={title}"));
+        }
+        result = fallback_command
             .arg(&out_path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
