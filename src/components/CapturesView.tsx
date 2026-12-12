@@ -134,9 +134,14 @@ export function CapturesView({
     !platform.ffmpeg &&
     !replayStatus.ffmpeg_available &&
     !ffmpegInstalled;
+  const needsFfmpegOnMac =
+    platform?.os === "macos" &&
+    !platform.ffmpeg &&
+    !replayStatus.ffmpeg_available;
   const replayCaptureAvailable = Boolean(
     platform?.replay_capture ||
-      (platform?.os === "windows" && (replayStatus.ffmpeg_available || ffmpegInstalled))
+      (platform?.os === "windows" && (replayStatus.ffmpeg_available || ffmpegInstalled)) ||
+      (platform?.os === "macos" && replayStatus.ffmpeg_available)
   );
 
   const handleSendDiscordClick = async (path: string) => {
@@ -533,6 +538,22 @@ export function CapturesView({
                     {ffmpegInstallError}
                   </span>
                 )}
+              </div>
+            ) : needsFfmpegOnMac ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-end gap-2 text-amber-200"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px]">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  {pick(
+                    "FFmpeg est requis pour le Replay macOS. Installez-le avec Homebrew :",
+                    "FFmpeg is required for macOS Replay. Install it with Homebrew:",
+                    "FFmpeg es necesario para Replay en macOS. Instálalo con Homebrew:",
+                    "FFmpeg wird für macOS-Replay benötigt. Installiere es mit Homebrew:"
+                  )}
+                </span>
+                <code className="rounded bg-black/30 px-2 py-1 text-[11px] text-white">brew install ffmpeg</code>
               </div>
             ) : ffmpegInstalled ? (
               <span className="text-[11px] text-emerald-300">
