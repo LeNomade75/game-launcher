@@ -1121,12 +1121,11 @@ pub fn start_background_watcher(app: AppHandle) {
             let mut settings = load_settings(&app);
             let cooldown_secs = settings.capture.auto_clip_cooldown_secs.max(10) as u64;
 
-            // 1. Auto-Record GPU Replay Buffer whenever a Steam or external game runs
-            if settings.capture.auto_record_on_game {
+            // 1. Replay buffer lifecycle: start when a game is detected, stop when the
+            // game closes, and retry once for system audio if the silent desktop start
+            // did not acquire a loopback source. The master switch remains authoritative.
+            if settings.capture.enabled && settings.capture.auto_record_on_game {
                 let status = get_replay_status(&app);
-                // Started on a silent desktop, the replay falls back to video only
-                // (loopback audio sends nothing until something plays). A game
-                // always has an audio stream: restart once it runs to get its sound.
                 if any_game_running
                     && status.active
                     && !status.audio_active
@@ -1152,6 +1151,11 @@ pub fn start_background_watcher(app: AppHandle) {
                     auto_started_replay = false;
                     let _ = app.emit("replay-status-changed", get_replay_status(&app));
                 }
+            } else if !settings.capture.enabled && auto_started_replay {
+                // Capture settings can be toggled while a game is running.
+                stop_replay_buffer_process();
+                auto_started_replay = false;
+                let _ = app.emit("replay-status-changed", get_replay_status(&app));
             }
 
             // Finalize sessions as soon as their process disappears. This keeps
