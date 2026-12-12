@@ -1415,6 +1415,19 @@ export function SettingsView({
                     {captureError}
                   </div>
                 )}
+                {platform?.os === "macos" && !platform.ffmpeg && (
+                  <div role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/[0.08] px-4 py-3 flex flex-col gap-2 text-xs leading-relaxed text-amber-200">
+                    <div>
+                      {pick(
+                        "FFmpeg est requis pour le Replay et l'export des clips sur macOS.",
+                        "FFmpeg is required for Replay and clip export on macOS.",
+                        "FFmpeg es necesario para Replay y exportar clips en macOS.",
+                        "FFmpeg wird für Replay und Clip-Export unter macOS benötigt."
+                      )}
+                    </div>
+                    <code className="w-fit rounded bg-black/30 px-2.5 py-1.5 text-white">brew install ffmpeg</code>
+                  </div>
+                )}
                 {platform?.os === "windows" && !platform.ffmpeg && !ffmpegInstalled && (
                   <div role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/[0.08] px-4 py-3 flex flex-col gap-3 text-xs leading-relaxed text-amber-200">
                     <div>
