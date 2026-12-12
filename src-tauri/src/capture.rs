@@ -1072,7 +1072,6 @@ fn macos_video_encoder_candidates(codec: &str, quality: &str) -> Vec<(String, Ve
                 "-c:v".into(), "hevc_videotoolbox".into(),
                 "-b:v".into(), bitrate.into(),
                 "-realtime".into(), "1".into(),
-                "-tag:v".into(), "hvc1".into(),
                 "-pix_fmt".into(), "nv12".into(),
             ],
         ));
