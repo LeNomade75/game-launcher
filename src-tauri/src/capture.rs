@@ -2227,6 +2227,7 @@ pub fn apply_clip_audio_volumes(
             audio_tracks: audio_tracks.clone(),
         },
     );
+    enforce_storage_limit(app);
 
     Ok(CaptureItem {
         id: filename.clone(),
