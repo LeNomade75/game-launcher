@@ -1109,6 +1109,9 @@ pub fn save_replay_clip_with_meta(
     until: Option<SystemTime>,
 ) -> Result<CaptureItem, String> {
     let status = get_replay_status(app);
+    if !load_settings(app).capture.enabled {
+        return Err("La capture est désactivée dans les paramètres".to_string());
+    }
     if !status.active {
         return Err("Activez d'abord le Replay pour sauvegarder un clip".to_string());
     }
