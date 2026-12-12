@@ -1074,6 +1074,7 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
     }
 
     let mut last_stderr_msg = String::new();
+    let mut last_audio_error: Option<String> = None;
 
     for spec in pipelines {
         let mut cmd = Command::new("ffmpeg");
@@ -1177,7 +1178,13 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
             guard.mic_active = spec.has_mic;
             guard.audio_device = audio_label;
             guard.buffer_dir = Some(buf_dir);
-            guard.last_error = None;
+            guard.last_error = if !spec.has_audio {
+                last_audio_error
+                    .as_ref()
+                    .map(|error| format!("Audio système indisponible : {error}"))
+            } else {
+                None
+            };
             guard.last_event = Some(format!(
                 "Buffer actif ({}{}{})",
                 spec.label,
@@ -1195,7 +1202,10 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         let _ = child.wait();
         if let Some(thread) = audio_thread.take() {
             match thread.join() {
-                Ok(Err(error)) => last_stderr_msg = format!("WASAPI Loopback : {error}"),
+                Ok(Err(error)) => {
+                    last_audio_error = Some(error.clone());
+                    last_stderr_msg = format!("WASAPI Loopback : {error}");
+                },
                 Err(_) => last_stderr_msg = "Le thread WASAPI Loopback s’est interrompu.".into(),
                 Ok(Ok(())) => {}
             }
