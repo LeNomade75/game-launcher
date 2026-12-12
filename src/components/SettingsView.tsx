@@ -2021,7 +2021,14 @@ export function SettingsView({
                               "Auto (WASAPI — audio del PC)",
                               "Auto (WASAPI — PC-Audio)"
                             )
-                          : pick("Auto (Son PC)", "Auto (PC Audio)", "Auto (Audio PC)", "Auto (PC-Audio)")}
+                          : platform?.os === "macos"
+                            ? pick(
+                                "Auto (Son du Mac)",
+                                "Auto (Mac Audio)",
+                                "Auto (Audio del Mac)",
+                                "Auto (Mac-Audio)"
+                              )
+                            : pick("Auto (Son PC)", "Auto (PC Audio)", "Auto (Audio PC)", "Auto (PC-Audio)")}
                       </button>
                       {audioDevices.slice(0, 4).map((dev) => {
                         const on = settings.capture.audio_device === dev;
