@@ -30,7 +30,7 @@ const AUDIO_CHANNELS: u32 = 2;
 pub fn display_dimensions(resolution: &str) -> Result<(u32, u32), String> {
     let content = SCShareableContent::get().map_err(|error| {
         format!(
-            "Autorisation macOS requise : ouvrez Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, autorisez Game Launcher, puis relancez le Replay. Détail : {error}"
+            "Autorisation macOS requise : ouvrez Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, autorisez Game Launcher, quittez-le complètement puis relancez-le. Détail : {error}"
         )
     })?;
     let display = content
@@ -499,7 +499,7 @@ fn run_capture(
     let stream_result = (|| -> Result<SCStream, String> {
         let content = SCShareableContent::get().map_err(|error| {
             format!(
-                "Autorisation macOS requise : ouvrez Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, autorisez Game Launcher, puis relancez le Replay. Détail : {error}"
+                "Autorisation macOS requise : ouvrez Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, autorisez Game Launcher, quittez-le complètement puis relancez-le. Détail : {error}"
             )
         })?;
         let display = content
