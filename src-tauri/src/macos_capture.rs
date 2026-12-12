@@ -149,6 +149,7 @@ fn writer_loop(
     audio_path: Option<PathBuf>,
     receiver: Receiver<CapturePacket>,
     stopping: Arc<AtomicBool>,
+    fps: u32,
     ready: mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
     let mut video = match open_fifo_writer(&video_path, &stopping) {
@@ -173,19 +174,43 @@ fn writer_loop(
     };
 
     let _ = ready.send(Ok(()));
-    while let Ok(packet) = receiver.recv() {
-        let result = match packet {
-            CapturePacket::Video(bytes) => video.write_all(&bytes),
-            CapturePacket::Audio(bytes) => match audio.as_mut() {
-                Some(writer) => writer.write_all(&bytes),
-                None => continue,
-            },
-        };
-        if let Err(error) = result {
-            if stopping.load(Ordering::Acquire) {
-                break;
+    let frame_interval = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
+    let mut next_frame = Instant::now();
+    let mut latest_frame: Option<Vec<u8>> = None;
+    loop {
+        let wait = next_frame.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(wait) {
+            Ok(CapturePacket::Video(bytes)) => latest_frame = Some(bytes),
+            Ok(CapturePacket::Audio(bytes)) => {
+                if let Some(writer) = audio.as_mut() {
+                    if let Err(error) = writer.write_all(&bytes) {
+                        if stopping.load(Ordering::Acquire) {
+                            break;
+                        }
+                        return Err(format!("Écriture du flux audio macOS impossible : {error}"));
+                    }
+                }
             }
-            return Err(format!("Écriture du flux de capture macOS impossible : {error}"));
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+
+        // ScreenCaptureKit may report idle frames without pixel data. Repeat the
+        // latest complete frame at a constant frame rate so rawvideo timestamps
+        // stay aligned with the continuous audio stream.
+        let now = Instant::now();
+        if now >= next_frame {
+            if let Some(frame) = latest_frame.as_ref() {
+                if let Err(error) = video.write_all(frame) {
+                    if stopping.load(Ordering::Acquire) {
+                        break;
+                    }
+                    return Err(format!("Écriture du flux vidéo macOS impossible : {error}"));
+                }
+            }
+            while next_frame <= now {
+                next_frame += frame_interval;
+            }
         }
     }
     Ok(())
@@ -426,7 +451,7 @@ fn run_capture(
     let audio_path = pipes.audio.clone();
     let writer_stopping = Arc::clone(&stopping);
     let writer = thread::spawn(move || {
-        writer_loop(video_path, audio_path, packet_rx, writer_stopping, writer_ready_tx)
+        writer_loop(video_path, audio_path, packet_rx, writer_stopping, fps, writer_ready_tx)
     });
 
     match writer_ready_rx.recv_timeout(FIFO_OPEN_TIMEOUT + Duration::from_secs(2)) {
