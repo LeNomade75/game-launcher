@@ -2203,6 +2203,7 @@ pub fn capture_clip_frame(
             pinned: false,
             custom_title: None,
             markers: Vec::new(),
+            audio_tracks: Vec::new(),
         },
     );
 
@@ -2227,6 +2228,7 @@ pub fn capture_clip_frame(
         pinned: false,
         custom_title: None,
         markers: Vec::new(),
+        audio_tracks: Vec::new(),
     })
 }
 
@@ -2328,9 +2330,17 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
             pinned: false,
             custom_title: custom_title.clone(),
             markers: markers.clone(),
+            audio_tracks: prev_meta
+                .as_ref()
+                .map(|meta| meta.audio_tracks.clone())
+                .unwrap_or_default(),
         },
     );
 
+    let audio_tracks = prev_meta
+        .as_ref()
+        .map(|meta| meta.audio_tracks.clone())
+        .unwrap_or_default();
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
         id: filename.clone(),
@@ -2345,6 +2355,7 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
         pinned: false,
         custom_title,
         markers,
+        audio_tracks,
     })
 }
 
@@ -2963,6 +2974,7 @@ pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
                 pinned: false,
                 custom_title: None,
                 markers: Vec::new(),
+                audio_tracks: Vec::new(),
             },
         );
     }
@@ -2982,6 +2994,7 @@ pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
         pinned: false,
         custom_title: None,
         markers: Vec::new(),
+        audio_tracks: Vec::new(),
     })
 }
 
@@ -3038,6 +3051,7 @@ pub fn list_captures(app: &AppHandle) -> Vec<CaptureItem> {
             pinned: cap_meta.map(|m| m.pinned).unwrap_or(false),
             custom_title: cap_meta.and_then(|m| m.custom_title.clone()),
             markers: cap_meta.map(|m| m.markers.clone()).unwrap_or_default(),
+            audio_tracks: cap_meta.map(|m| m.audio_tracks.clone()).unwrap_or_default(),
         });
     }
 
